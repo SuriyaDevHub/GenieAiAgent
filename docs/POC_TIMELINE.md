@@ -76,5 +76,7 @@ directly), blue/green deployments, Teams notifications (email only), the automat
    and share only the masked output).
 2. The **Jira CSV column names** of the reference export, so the default mapping matches.
 3. The **write-step messages** for the pilot task (the log lines that mean records are being created in ICON).
-4. The AI platform's **embedding endpoint style** (OpenAI-compatible or Azure), auth (API key or OpenAM) and the
-   **embedding price** per 1M tokens.
+4. ~~Embedding endpoint style and auth~~ – **answered:** OpenAI-compatible; OpenAM login first, then the DSP Auth token
+   service (use case id + subscribed model name + service account user id + key) issues a token per model. Built as
+   auth mode `openam_dsp` with a **Test AI platform connection** button. Still needed: the DSP request/response field
+   names (a sample request with secrets blanked) and the **embedding price** per 1M tokens.

@@ -192,6 +192,13 @@ server disk with versions in S3 (D-11). Python connects with `pyodbc` + Windows 
 
 **D-19 Guardrails** are defined in [`GUARDRAILS.md`](GUARDRAILS.md) and are an exit criterion before the pilot.
 
+**D-20 AI platform authentication (2026-12-10).** The platform is OpenAI-compatible. Each call needs a token from
+the **DSP Auth token service**, requested with the **use case id**, the **subscribed model name**, the **service
+account user id** and its **key**, after a separate **OpenAM login** with the service account. The service keeps one
+cached token per model (embedding model and GPT model), refreshes it before expiry or on a 401, and logs in to OpenAM
+again if the DSP service rejects the session. The OpenAM password and DSP key are service secrets, never in files
+or Git; error messages never include them. Implemented as `GENIE_AI_AUTH_MODE=openam_dsp` (`backend/src/genie_ai/ai_auth.py`).
+
 ### Still open after round 2
 - Write-step markers per bot (D-13) · client names / fund codes / amounts – mask or not (D1) ·
   exact GPT model name and embedding price · SQL Server version · Entra ID app registration owner (Graph) ·

@@ -7,6 +7,9 @@ import { ErrorBar, JobStatus, Kpi } from "./common";
 
 interface Estimate { documents: number; already_embedded: number; to_embed: number; est_tokens: number;
                      est_cost_usd: number; provider: string; model: string; dimensions: number }
+interface ConnTest { ok: boolean; error: string | null; provider: string; model: string; dimensions: number | null;
+                    expected_dimensions: number; usage_tokens: number; latency_ms: number;
+                    auth: { mode: string; openam_cached: boolean; dsp_models_cached: string[] } }
 interface Version { version: number; created_at: string; created_by: string; provider: string; model: string;
                     dimensions: number; doc_count: number; is_active: boolean; tokens_used: number; cost_usd: number }
 
@@ -20,6 +23,7 @@ export default function KbIndex() {
     mutationFn: () => api.post<{ job_id: number }>("/kb/index/build", {}),
     onSuccess: (r) => setJobId(r.job_id),
   });
+  const conn = useMutation({ mutationFn: () => api.post<ConnTest>("/kb/embedding/test") });
   const activate = useMutation({
     mutationFn: (v: number) => api.post(`/kb/index/versions/${v}/activate`),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["versions"] }); qc.invalidateQueries({ queryKey: ["meta"] }); },
@@ -60,7 +64,25 @@ export default function KbIndex() {
           <Button appearance="primary" disabled={!e?.documents || build.isPending || job.data?.status === "running"}
                   onClick={() => build.mutate()}>Build new index version</Button>
           <Button onClick={() => estimate.refetch()}>Refresh estimate</Button>
+          <Button onClick={() => conn.mutate()} disabled={conn.isPending}>
+            {conn.isPending ? "Testing…" : "Test AI platform connection"}
+          </Button>
         </div>
+        {conn.data && (
+          <MessageBar intent={conn.data.ok ? "success" : "error"} style={{ marginTop: 8 }}>
+            <MessageBarBody>
+              {conn.data.ok
+                ? `Connected: ${conn.data.model} returned ${conn.data.dimensions} dimensions in ${conn.data.latency_ms} ms` +
+                  (conn.data.usage_tokens ? ` · ${conn.data.usage_tokens} tokens` : "") +
+                  ` · auth ${conn.data.auth.mode}` +
+                  (conn.data.auth.mode === "openam_dsp"
+                    ? ` (OpenAM ${conn.data.auth.openam_cached ? "✓" : "–"}, DSP token: ${conn.data.auth.dsp_models_cached.join(", ") || "–"})`
+                    : "") +
+                  (conn.data.dimensions !== conn.data.expected_dimensions ? ` · WARNING: expected ${conn.data.expected_dimensions}` : "")
+                : `Failed (${conn.data.auth.mode}): ${conn.data.error}`}
+            </MessageBarBody>
+          </MessageBar>
+        )}
         <ErrorBar error={estimate.error || build.error || activate.error} />
         <JobStatus job={job.data} />
         {job.data?.status === "succeeded" && (

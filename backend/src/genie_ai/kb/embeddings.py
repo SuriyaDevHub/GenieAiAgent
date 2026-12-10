@@ -11,13 +11,13 @@ from __future__ import annotations
 
 import hashlib
 import re
-import threading
 import time
 from typing import Protocol
 
 import httpx
 import numpy as np
 
+from genie_ai.ai_auth import get_ai_auth
 from genie_ai.config import Settings
 from genie_ai.masking.masker import LeakGate
 
@@ -56,52 +56,6 @@ class LocalHashEmbedder:
         return normalise(out)
 
 
-class TokenProvider:
-    """Bearer token for the AI platform: static key or OpenAM session token (cached)."""
-
-    def __init__(self, settings: Settings, client: httpx.Client):
-        self.s = settings
-        self.client = client
-        self._token: str | None = None
-        self._expires = 0.0
-        self._lock = threading.Lock()
-
-    def headers(self) -> dict[str, str]:
-        mode = self.s.ai_auth_mode
-        if mode == "none":
-            return {}
-        if mode == "static":
-            key = self.s.ai_api_key.get_secret_value() if self.s.ai_api_key else ""
-            return {self.s.ai_token_header: f"{self.s.ai_token_prefix}{key}"}
-        return {self.s.ai_token_header: f"{self.s.ai_token_prefix}{self._openam_token()}"}
-
-    def invalidate(self) -> None:
-        with self._lock:
-            self._token = None
-
-    def _openam_token(self) -> str:
-        with self._lock:
-            if self._token and time.time() < self._expires:
-                return self._token
-            resp = self.client.post(
-                self.s.openam_auth_url,
-                headers={
-                    "X-OpenAM-Username": self.s.openam_username,
-                    "X-OpenAM-Password": self.s.openam_password.get_secret_value() if self.s.openam_password else "",
-                    "Content-Type": "application/json",
-                    "Accept-API-Version": "resource=2.0, protocol=1.0",
-                },
-                json={},
-            )
-            resp.raise_for_status()
-            token = resp.json().get(self.s.openam_token_field)
-            if not token:
-                raise RuntimeError(f"OpenAM response has no '{self.s.openam_token_field}' field")
-            self._token = token
-            self._expires = time.time() + self.s.openam_token_ttl_s
-            return token
-
-
 class HttpEmbedder:
     def __init__(self, settings: Settings):
         self.s = settings
@@ -110,7 +64,8 @@ class HttpEmbedder:
         self.dimensions = settings.embedding_dimensions
         verify: bool | str = settings.ca_bundle or settings.verify_tls
         self.client = httpx.Client(timeout=settings.embedding_timeout_s, verify=verify)
-        self.tokens = TokenProvider(settings, self.client)
+        self.auth = get_ai_auth(settings)
+        self.last_usage_tokens = 0
         self.leak_gate = LeakGate()
 
     def _url(self) -> str:
@@ -130,14 +85,16 @@ class HttpEmbedder:
         delay = 1.0
         for attempt in range(self.s.embedding_max_retries + 1):
             try:
-                resp = self.client.post(self._url(), json=body, headers=self.tokens.headers())
+                resp = self.client.post(self._url(), json=body, headers=self.auth.headers(self.model))
                 if resp.status_code == 401 and attempt == 0:
-                    self.tokens.invalidate()
+                    self.auth.invalidate(self.model)  # token expired early → fetch a new one once
                     continue
                 if resp.status_code in (429, 500, 502, 503, 504):
                     raise httpx.HTTPStatusError("retryable", request=resp.request, response=resp)
                 resp.raise_for_status()
-                data = sorted(resp.json()["data"], key=lambda d: d["index"])
+                payload = resp.json()
+                self.last_usage_tokens = int((payload.get("usage") or {}).get("prompt_tokens") or 0)
+                data = sorted(payload["data"], key=lambda d: d["index"])
                 vecs = np.array([d["embedding"] for d in data], dtype=np.float32)
                 if vecs.shape[1] != self.dimensions:
                     raise RuntimeError(

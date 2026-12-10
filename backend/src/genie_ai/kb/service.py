@@ -300,12 +300,13 @@ def build_index_job(import_ids: list[int] | None, user: str) -> int:
         for start in range(0, len(todo), batch):
             chunk = todo[start : start + batch]
             vecs = embedder.embed([t for _, t, _ in chunk])
+            reported = getattr(embedder, "last_usage_tokens", 0)  # real count from the platform when available
+            tokens_used += reported or sum(tok for _, _, tok in chunk)
             with session_scope() as s:
-                for (h, _, tok), v in zip(chunk, vecs, strict=True):
+                for (h, _, _), v in zip(chunk, vecs, strict=True):
                     cache[h] = v
                     s.merge(EmbeddingCache(model=embedder.model, text_hash=h, dimensions=embedder.dimensions,
                                            vector=v.astype(np.float32).tobytes()))
-                    tokens_used += tok
             _update_job(job_id, progress=0.9 * (start + len(chunk)) / max(1, len(todo)),
                         message=f"embedded {start + len(chunk)}/{len(todo)} new documents")
 
@@ -359,6 +360,39 @@ def load_active_index() -> None:
             active_index.load(v.version, Path(v.path), v.checksum, v.model)
         except Exception:  # noqa: BLE001 – service still starts; readiness shows the problem
             active_index.clear()
+
+
+TEST_SENTENCE = "Connection test: TestStack.White.AutomationException Couldn't find window for <ISIN_1>"
+
+
+def check_embedding_connection() -> dict:
+    """Embed one fixed, already-masked sentence to prove the auth chain and model work. Costs ~20 tokens."""
+    import time as _t
+
+    from genie_ai.ai_auth import AiAuthError, get_ai_auth
+
+    settings = get_settings()
+    started = _t.perf_counter()
+    try:
+        embedder = get_embedder(settings)
+        vec = embedder.embed([TEST_SENTENCE])[0]
+        ok, error = True, None
+        dims = int(vec.shape[0])
+    except (AiAuthError, RuntimeError, ValueError) as e:
+        ok, error, dims = False, str(e), None
+    except Exception as e:  # noqa: BLE001 – show the type only; messages may contain URLs
+        ok, error, dims = False, f"{type(e).__name__}: {str(e)[:200]}", None
+    return {
+        "ok": ok,
+        "error": error,
+        "provider": settings.embedding_provider,
+        "model": settings.embedding_model,
+        "dimensions": dims,
+        "expected_dimensions": settings.embedding_dimensions,
+        "usage_tokens": getattr(locals().get("embedder"), "last_usage_tokens", 0) if ok else 0,
+        "latency_ms": round((_t.perf_counter() - started) * 1000),
+        "auth": get_ai_auth(settings).describe(),
+    }
 
 
 def search(text: str, top_k: int | None = None) -> dict:

@@ -27,4 +27,6 @@ npm run dev                                              # http://localhost:5173
 npm run build                                            # outputs to backend/static, served by the API at :8000
 ```
 
+For offline development set `GENIE_EMBEDDING_PROVIDER=local_hash` and `GENIE_AI_AUTH_MODE=none` in `.env`.
+The AI platform uses `openam_dsp` auth (OpenAM login → DSP token per model → OpenAI call); see `.env.example`.
 `local_hash` embeddings are for development only; the service refuses to start in PROD with them.

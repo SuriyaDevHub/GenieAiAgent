@@ -115,6 +115,14 @@ def patch_document(doc_id: int, body: DocumentPatch, user: User = Depends(curren
         return {"id": d.id, "included": d.included, "exclude_reason": d.exclude_reason}
 
 
+@router.post("/embedding/test")
+def embedding_test(user: User = Depends(current_user)) -> dict:
+    result = service.check_embedding_connection()
+    with session_scope() as s:
+        audit(s, user.id, "ai.embedding.test", "ai_platform", "", ok=result["ok"], model=result["model"])
+    return result
+
+
 @router.post("/index/estimate")
 def estimate(body: IndexRequest) -> dict:
     return _wrap(service.estimate_index, body.import_ids)
