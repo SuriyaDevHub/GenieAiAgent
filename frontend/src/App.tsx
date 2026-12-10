@@ -12,6 +12,7 @@ import Incidents from "./pages/Incidents";
 import IncidentDetail from "./pages/IncidentDetail";
 import Outages from "./pages/Outages";
 import IntakeUsage from "./pages/IntakeUsage";
+import ReviewQueue from "./pages/ReviewQueue";
 
 export default function App() {
   const meta = useQuery({ queryKey: ["meta"], queryFn: () => api.get<Meta>("/meta") });
@@ -30,7 +31,7 @@ export default function App() {
         <NavLink to="/incidents">Incidents</NavLink>
         <NavLink to="/outages">Systems &amp; outages</NavLink>
         <NavLink to="/intake">Intake &amp; AI cost</NavLink>
-        <a className="disabled">Review queue (W4)</a>
+        <NavLink to="/review">Review queue</NavLink>
         <a className="disabled">Dashboard (W5)</a>
         <div className="section">Preparation</div>
         <NavLink to="/lab">Log Lab</NavLink>
@@ -48,6 +49,7 @@ export default function App() {
           <Route path="/incidents/:id" element={<IncidentDetail />} />
           <Route path="/outages" element={<Outages />} />
           <Route path="/intake" element={<IntakeUsage />} />
+          <Route path="/review" element={<ReviewQueue />} />
           <Route path="/lab" element={<LogLab />} />
           <Route path="/kb/imports" element={<KbImports />} />
           <Route path="/kb/documents" element={<KbDocuments />} />

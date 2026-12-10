@@ -157,6 +157,13 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
               source=decision.source, origin=origin)
         inc_id = inc.id
     record_usage("diagnosis", settings.llm_model, decision.tokens_in, decision.tokens_out, decision.cost_usd, inc_id)
+    if origin != "replay":
+        from genie_ai.intake.followup import create_ticket_request, mark_parent_failed
+
+        if inp.parent_run_id:
+            mark_parent_failed(inp.parent_run_id)
+        if decision.ticket.get("auto_submit"):  # unattended: nobody can review it – raise it for L2 directly
+            create_ticket_request(run_id, source="auto", user_id=inp.user_id, actor="system")
 
     if origin == "guard":
         store = store or get_store(settings)

@@ -1,0 +1,31 @@
+{
+  "Enabled": true,
+  "Mailbox": {
+    "Type": "s3",
+    "Bucket": "<genie-bucket>",
+    "Prefix": "uat/",
+    "Region": "<region>",
+    "TimeoutSeconds": 20,
+    "Credentials": {
+      "Mode": "genie_server",
+      "Url": "https://<genie-server>/<s3-keys-endpoint>",
+      "Method": "POST",
+      "PasskeySource": "env:GENIE_PASSKEY",
+      "PasskeyField": "passkey",
+      "AccessKeyField": "accessKeyId",
+      "SecretKeyField": "secretAccessKey",
+      "SessionTokenField": "sessionToken"
+    }
+  },
+  "HangMinutes": 15,
+  "StuckAfterErrorSeconds": 120,
+  "StatusTimeoutSeconds": 120,
+  "AutoRerun": true,
+  "MaxAutoReruns": 1,
+  "PreflightEnabled": true,
+  "SupportEmail": "<prod-support-mailbox>",
+  "WriteStepMarkers": ["Creating ICON record", "Saving to ICON"],
+  "Tasks": {
+    "IM PROD": { "LogFolder": "Logs", "LogPattern": "*.log", "HangMinutes": 20 }
+  }
+}

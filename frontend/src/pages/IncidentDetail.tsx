@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Checkbox, Dropdown, Field, Input, MessageBar, MessageBarBody, Option, Textarea } from "@fluentui/react-components";
 import { api, Category, IncidentDetail as Detail } from "../api/client";
-import { CATEGORY, RERUN, SOURCE } from "./catalog";
+import { CATEGORY, RERUN, SOURCE, STATE } from "./catalog";
 import { CountChips, ErrorBar, Masked } from "./common";
 
 export default function IncidentDetail() {
@@ -23,6 +23,7 @@ export default function IncidentDetail() {
           <Badge appearance="outline">{SOURCE[i.source] ?? i.source}{i.rule_id ? ` · ${i.rule_id}` : ""}</Badge>
           {i.verified ? <Badge color="success">verified</Badge> : <Badge color="warning">not verified</Badge>}
           {i.verified_answer && <Badge color="informative">signature has a verified answer</Badge>}
+          <Badge appearance="tint" color={STATE[i.state]?.color ?? "subtle"}>{STATE[i.state]?.label ?? i.state}</Badge>
         </div>
         <p className="muted">
           run {i.run_id} · {i.origin} · {i.mode} · {new Date(i.created_at).toLocaleString()} · {i.duration_ms} ms ·
@@ -81,6 +82,7 @@ export default function IncidentDetail() {
           ))}
         </div>
       </div>
+      <FollowUp detail={i} />
       {i.signature && <VerifyForm detail={i} />}
     </>
   );
@@ -121,6 +123,100 @@ function VerifyForm({ detail }: { detail: Detail }) {
       </div>
       {save.isSuccess && <MessageBar intent="success"><MessageBarBody>Approved for signature {detail.signature.slice(0, 12)}.</MessageBarBody></MessageBar>}
       <ErrorBar error={save.error} />
+    </div>
+  );
+}
+
+const OUTCOME: Record<string, string> = {
+  success: "Rerun succeeded – the advice fixed it",
+  failed: "Rerun failed again – the advice did not fix it",
+  not_rerun: "User did not rerun",
+};
+
+function FollowUp({ detail }: { detail: Detail }) {
+  const qc = useQueryClient();
+  const refresh = () => { qc.invalidateQueries({ queryKey: ["incident", String(detail.id)] }); qc.invalidateQueries({ queryKey: ["review"] }); };
+  const t = detail.ticket_request;
+  const [verdict, setVerdict] = useState(detail.review.verdict || "");
+  const [corrected, setCorrected] = useState<string>(detail.review.corrected_category || "");
+  const [note, setNote] = useState(detail.review.note || "");
+  const [jira, setJira] = useState(t?.jira_key ?? "");
+  const [tnote, setTnote] = useState(t?.note ?? "");
+  const [reason, setReason] = useState("");
+  const review = useMutation({
+    mutationFn: () => api.post(`/incidents/${detail.id}/review`, { verdict, corrected_category: corrected, note }),
+    onSuccess: refresh,
+  });
+  const ticket = useMutation({
+    mutationFn: (status: string) => api.post(`/ticket-requests/${t!.id}`, { status, jira_key: jira.trim().toUpperCase(), note: tnote }),
+    onSuccess: refresh,
+  });
+  const close = useMutation({ mutationFn: () => api.post(`/incidents/${detail.id}/close`, { reason }), onSuccess: refresh });
+
+  return (
+    <div className="grid2">
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>Follow-up</h3>
+        <table className="t"><tbody>
+          <tr><th>Fix check</th><td>{detail.outcome?.result
+            ? <>{OUTCOME[detail.outcome.result]}<div className="muted">{detail.outcome.trigger}{detail.outcome.rerun_run_id ? ` · run ${detail.outcome.rerun_run_id}` : ""} · {new Date(detail.outcome.at).toLocaleString()}</div></>
+            : <span className="muted">Waiting for the next run of this task</span>}</td></tr>
+          <tr><th>Ticket request</th><td>{t
+            ? <>{t.source === "auto" ? "Automatic (unattended run)" : "Requested by the user"} · {t.urgency} · <strong>{t.status}</strong>
+                {t.jira_key && <> · <span className="mono">{t.jira_key}</span></>}
+                {t.comments && <div className="muted">User comments: <Masked text={t.comments} /></div>}</>
+            : <span className="muted">None</span>}</td></tr>
+          {detail.closed_reason && <tr><th>Closed</th><td>{detail.closed_reason}</td></tr>}
+        </tbody></table>
+        {t && t.status === "pending" && (
+          <>
+            <h4>Raise in Jira</h4>
+            <p className="muted">POC: create the ticket in the Genie L2 Jira project, then record its key here. Automatic creation comes in W5.</p>
+            <div className="row">
+              <Field label="Jira key"><Input placeholder="GEN-123" value={jira} onChange={(_, o) => setJira(o.value)} /></Field>
+              <Field label="Note"><Input value={tnote} onChange={(_, o) => setTnote(o.value)} /></Field>
+            </div>
+            <div className="row" style={{ marginTop: 8 }}>
+              <Button appearance="primary" disabled={!jira.trim() || ticket.isPending} onClick={() => ticket.mutate("handled")}>Mark raised</Button>
+              <Button disabled={ticket.isPending} onClick={() => ticket.mutate("rejected")}>Reject (not a bot issue)</Button>
+            </div>
+            <ErrorBar error={ticket.error} />
+          </>
+        )}
+        {detail.state !== "CLOSED" && (
+          <div className="row" style={{ marginTop: 12 }}>
+            <Input placeholder="Reason for closing" value={reason} onChange={(_, o) => setReason(o.value)} />
+            <Button disabled={reason.trim().length < 3 || close.isPending} onClick={() => close.mutate()}>Close incident</Button>
+          </div>
+        )}
+        <ErrorBar error={close.error} />
+      </div>
+
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>Review the diagnosis</h3>
+        <p className="muted">Was the category right? This is the POC accuracy measure (target ≥ 80%).</p>
+        {detail.review.verdict && <MessageBar intent={detail.review.verdict === "correct" ? "success" : "warning"}>
+          <MessageBarBody>Reviewed as <strong>{detail.review.verdict}</strong>{detail.review.corrected_category ? ` → ${CATEGORY[detail.review.corrected_category as Category]?.label}` : ""} by {detail.review.by}</MessageBarBody>
+        </MessageBar>}
+        <div className="row" style={{ marginTop: 8 }}>
+          <Button appearance={verdict === "correct" ? "primary" : "secondary"} onClick={() => setVerdict("correct")}>Correct</Button>
+          <Button appearance={verdict === "wrong" ? "primary" : "secondary"} onClick={() => setVerdict("wrong")}>Wrong</Button>
+        </div>
+        {verdict === "wrong" && (
+          <Field label="Correct category">
+            <Dropdown placeholder="Choose" value={corrected ? CATEGORY[corrected as Category].label : ""} selectedOptions={[corrected]}
+                      onOptionSelect={(_, o) => setCorrected(o.optionValue ?? "")}>
+              {Object.entries(CATEGORY).map(([k, v]) => <Option key={k} value={k}>{v.label}</Option>)}
+            </Dropdown>
+          </Field>
+        )}
+        <Field label="Note (optional)"><Textarea value={note} onChange={(_, o) => setNote(o.value)} /></Field>
+        <div className="row" style={{ marginTop: 8 }}>
+          <Button appearance="primary" disabled={!verdict || (verdict === "wrong" && !corrected) || review.isPending}
+                  onClick={() => review.mutate()}>Save review</Button>
+        </div>
+        <ErrorBar error={review.error} />
+      </div>
     </div>
   );
 }

@@ -16,6 +16,7 @@ from genie_ai.db import (
     Incident,
     IntakeObject,
     Run,
+    TicketRequest,
     TokenUsage,
     VerifiedAnswer,
     audit,
@@ -82,8 +83,19 @@ def get_incident(incident_id: int) -> dict:
                         "exit_code": r.exit_code, "last_step": r.last_step,
                         "write_step_reached": r.write_step_reached, "started_at": r.started_at,
                         "ended_at": r.ended_at, "source_key": r.source_key} if r else None,
-                   verified_answer=bool(i.signature and s.get(VerifiedAnswer, i.signature)))
+                   verified_answer=bool(i.signature and s.get(VerifiedAnswer, i.signature)),
+                   outcome=i.outcome or None, review={"by": i.reviewed_by, "at": i.reviewed_at, "verdict": i.review_verdict,
+                                              "corrected_category": i.corrected_category, "note": i.review_note},
+                   closed_reason=i.closed_reason, ticket_request=_ticket(s.scalar(
+                       select(TicketRequest).where(TicketRequest.incident_id == i.id))))
         return out
+
+
+def _ticket(t: TicketRequest | None) -> dict | None:
+    if t is None:
+        return None
+    return {"id": t.id, "source": t.source, "urgency": t.urgency, "comments": t.comments_masked, "status": t.status,
+            "jira_key": t.jira_key, "submitted_at": t.submitted_at, "handled_by": t.handled_by, "note": t.note}
 
 
 @router.post("/incidents/replay")
@@ -142,6 +154,125 @@ def verify(incident_id: int, body: VerifyIn, user: User = Depends(current_user))
         audit(s, user.id, "verified_answer.approved", "signature", i.signature, incident=incident_id,
               category=body.category)
     return {"signature": i.signature}
+
+
+# ── review queue (Prod Support / Genie L2) ───────────────────────────────────────────
+QUEUES = {
+    "tickets": "Tickets to raise",
+    "fix_failed": "Advice did not fix it",
+    "ai": "AI answers to check",
+    "unknown": "Not identified",
+}
+
+
+def _queue_filter(kind: str):
+    open_ = Incident.state != "CLOSED"
+    if kind == "tickets":
+        return [open_, TicketRequest.status == "pending"]
+    if kind == "fix_failed":
+        return [open_, Incident.state == "FIX_FAILED"]
+    if kind == "ai":
+        return [open_, Incident.source == "ai", Incident.review_verdict == ""]
+    if kind == "unknown":
+        return [open_, Incident.category == "UNKNOWN", Incident.review_verdict == ""]
+    raise HTTPException(400, "unknown queue")
+
+
+@router.get("/review/queue")
+def review_queue(kind: str = "tickets", include_replays: bool = False, limit: int = Query(100, ge=1, le=500)) -> dict:
+    with session_scope() as s:
+        def base(k: str):
+            q = (select(Incident, Run, TicketRequest).join(Run, Run.run_id == Incident.run_id)
+                 .outerjoin(TicketRequest, TicketRequest.incident_id == Incident.id).where(*_queue_filter(k)))
+            return q if include_replays else q.where(Run.origin != "replay")
+
+        counts = {k: s.scalar(select(func.count()).select_from(base(k).subquery())) for k in QUEUES}
+        rows = s.execute(base(kind).order_by(Incident.id.desc()).limit(limit)).all()
+        items = []
+        for i, r, t in rows:
+            item = _summary(i, r)
+            item.update(ticket_request=_ticket(t), outcome=i.outcome or None, review_verdict=i.review_verdict)
+            items.append(item)
+    return {"kind": kind, "queues": [{"kind": k, "label": v, "count": counts[k]} for k, v in QUEUES.items()],
+            "items": items}
+
+
+class ReviewIn(BaseModel):
+    verdict: str = Field(..., pattern="^(correct|wrong)$")
+    corrected_category: str = ""
+    note: str = Field("", max_length=1000)
+
+
+@router.post("/incidents/{incident_id}/review")
+def review(incident_id: int, body: ReviewIn, user: User = Depends(current_user)) -> dict:
+    """Prod Support's judgement of the diagnosis – feeds the 'correct category' POC metric."""
+    if body.verdict == "wrong" and body.corrected_category not in CATEGORIES:
+        raise HTTPException(400, "Choose the correct category")
+    with session_scope() as s:
+        i = s.get(Incident, incident_id)
+        if i is None:
+            raise HTTPException(404, "Incident not found")
+        i.review_verdict, i.reviewed_by, i.reviewed_at = body.verdict, user.id, utcnow()
+        i.corrected_category = body.corrected_category if body.verdict == "wrong" else ""
+        i.review_note = body.note
+        audit(s, user.id, "incident.reviewed", "incident", incident_id, verdict=body.verdict,
+              corrected=i.corrected_category)
+    return {"id": incident_id, "verdict": body.verdict}
+
+
+class CloseIn(BaseModel):
+    reason: str = Field(..., min_length=3, max_length=200)
+
+
+@router.post("/incidents/{incident_id}/close")
+def close(incident_id: int, body: CloseIn, user: User = Depends(current_user)) -> dict:
+    with session_scope() as s:
+        i = s.get(Incident, incident_id)
+        if i is None:
+            raise HTTPException(404, "Incident not found")
+        i.state, i.closed_reason = "CLOSED", body.reason
+        audit(s, user.id, "incident.closed", "incident", incident_id, reason=body.reason)
+    return {"id": incident_id, "state": "CLOSED"}
+
+
+class TicketUpdateIn(BaseModel):
+    status: str = Field(..., pattern="^(handled|rejected)$")
+    note: str = Field("", max_length=1000)
+    jira_key: str = Field("", max_length=50, pattern=r"^([A-Z][A-Z0-9]+-\d+)?$")
+
+
+@router.post("/ticket-requests/{ticket_id}")
+def update_ticket(ticket_id: int, body: TicketUpdateIn, user: User = Depends(current_user)) -> dict:
+    """POC: L2 raises the Jira ticket by hand and records the key here. Automatic Jira creation comes in W5."""
+    with session_scope() as s:
+        t = s.get(TicketRequest, ticket_id)
+        if t is None:
+            raise HTTPException(404, "Ticket request not found")
+        t.status, t.note, t.handled_by = body.status, body.note, user.id
+        if body.jira_key:
+            t.jira_key = body.jira_key
+        inc = s.get(Incident, t.incident_id)
+        if inc is not None and body.status == "handled" and body.jira_key:
+            inc.state = "TICKET_RAISED"
+        audit(s, user.id, "ticket.updated", "ticket_request", ticket_id, status=body.status, jira_key=body.jira_key)
+    return {"id": ticket_id, "status": body.status}
+
+
+@router.post("/intake/simulate-submission/{incident_id}")
+def simulate_submission(incident_id: int, user: User = Depends(current_user)) -> dict:
+    """Dev/UAT helper: behave as if the user clicked 'Raise ticket' in GenieGuard."""
+    if get_settings().env == "prod":
+        raise HTTPException(403, "Not available in PROD")
+    from genie_ai.intake.followup import create_ticket_request
+
+    with session_scope() as s:
+        i = s.get(Incident, incident_id)
+        if i is None:
+            raise HTTPException(404, "Incident not found")
+        run_id = i.run_id
+    tid = create_ticket_request(run_id, source="user", user_id=user.id, comments="(simulated from the console)",
+                                actor=user.id)
+    return {"ticket_request_id": tid}
 
 
 # ── intake ───────────────────────────────────────────────────────────────────────────
@@ -239,7 +370,20 @@ def usage_summary(days: int = Query(7, ge=1, le=90)) -> dict:
         by_category = dict(s.execute(select(Incident.category, func.count()).join(Run, Run.run_id == Incident.run_id)
                                      .where(Incident.created_at >= since, Run.origin != "replay")
                                      .group_by(Incident.category)).all())
+        live = (select(Incident).join(Run, Run.run_id == Incident.run_id)
+                .where(Incident.created_at >= since, Run.origin != "replay"))
+        outcomes: dict[str, dict[str, int]] = {}
+        verdicts = {"correct": 0, "wrong": 0}
+        for inc in s.scalars(live):
+            res = inc.outcome.get("result") if inc.outcome else None
+            if res in ("success", "failed"):
+                outcomes.setdefault(inc.source, {"success": 0, "failed": 0})[res] += 1
+            if inc.review_verdict in verdicts:
+                verdicts[inc.review_verdict] += 1
+    reviewed = verdicts["correct"] + verdicts["wrong"]
     return {"days": days, "llm_enabled": settings.llm_provider != "none", "llm_model": settings.llm_model,
+            "fix_verification": outcomes,
+            "review": {**verdicts, "accuracy": round(verdicts["correct"] / reviewed, 3) if reviewed else None},
             "daily_cap": settings.llm_daily_token_cap, "used_last_24h": tokens_used_today(),
             "price_in_per_1m": settings.llm_price_in_per_1m, "price_out_per_1m": settings.llm_price_out_per_1m,
             "by_purpose": by_purpose, "incidents_by_source": by_source, "incidents_by_category": by_category}

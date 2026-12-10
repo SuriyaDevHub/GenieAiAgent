@@ -134,7 +134,23 @@ export interface IncidentSummary {
   tokens: number; cost_usd: number; duration_ms: number;
 }
 
+export interface TicketRequest {
+  id: number; source: "user" | "auto"; urgency: string; comments: string; status: "pending" | "handled" | "rejected";
+  jira_key: string; submitted_at: string; handled_by: string; note: string;
+}
+
+export interface Outcome { result: "success" | "failed" | "not_rerun"; rerun_run_id: string | null; trigger: string;
+                           exit_code: number | null; at: string }
+
+export interface QueueItem extends IncidentSummary {
+  ticket_request: TicketRequest | null; outcome: Outcome | null; review_verdict: string;
+}
+
 export interface IncidentDetail extends IncidentSummary {
+  outcome: Outcome | null;
+  review: { by: string; at: string | null; verdict: string; corrected_category: string; note: string };
+  closed_reason: string;
+  ticket_request: TicketRequest | null;
   error_message: string;
   status_written: boolean;
   verified_answer: boolean;

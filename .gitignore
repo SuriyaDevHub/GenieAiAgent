@@ -18,3 +18,9 @@ frontend/dist/
 *.log
 !backend/src/genie_ai/samples/*.log
 *.tsbuildinfo
+# .NET (desktop/GenieGuard)
+desktop/**/bin/
+desktop/**/obj/
+desktop/**/TestResults/
+*.user
+.vs/

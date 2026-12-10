@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 
 from genie_ai.config import get_settings
 from genie_ai.db import IntakeObject, session_scope
+from genie_ai.intake.followup import poll_outcomes, poll_submissions
 from genie_ai.intake.processor import IntakeError, process_run, validate_run_id
 from genie_ai.storage import ObjectStore, get_store
 
@@ -30,7 +31,7 @@ def _seen(key: str, etag: str, max_attempts: int) -> bool:
         o = s.get(IntakeObject, key)
         if o is None:
             return False
-        if o.status in ("done", "skipped") and (not etag or o.etag == etag or o.kind == "incoming"):
+        if o.status in ("done", "skipped") and (not etag or o.etag == etag or o.kind != "log"):
             return True
         return o.status == "failed" and o.attempts >= max_attempts
 
@@ -116,7 +117,9 @@ class IntakePoller:
         settings = get_settings()
         with self._lock:  # never two polls at once (API "poll now" + background thread)
             store = get_store(settings)
-            result = {"incoming": poll_incoming(store)}
+            result = {"incoming": poll_incoming(store),
+                      "outcomes": poll_outcomes(store, _seen, _mark),
+                      "submitted": poll_submissions(store, _seen, _mark)}
             if settings.intake_log_fallback_enabled:
                 result["logs"] = poll_logs(store)
             self.status.update(last_poll=datetime.now(UTC).isoformat(), last_result=result, last_error=None)

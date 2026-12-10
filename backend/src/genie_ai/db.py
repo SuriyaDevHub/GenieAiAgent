@@ -171,7 +171,40 @@ class Incident(Base):
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     duration_ms: Mapped[int] = mapped_column(Integer, default=0)
     status_written: Mapped[bool] = mapped_column(Boolean, default=False)
+    # fix verification: rerun_run_id, result (success | failed), trigger, at
+    outcome: Mapped[dict] = mapped_column(JSON, default=dict)
+    # human review (Prod Support): was the category right?
+    reviewed_by: Mapped[str] = mapped_column(String(100), default="")
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_verdict: Mapped[str] = mapped_column(String(20), default="")  # correct | wrong
+    corrected_category: Mapped[str] = mapped_column(String(30), default="")
+    review_note: Mapped[str] = mapped_column(Text, default="")
+    closed_reason: Mapped[str] = mapped_column(String(200), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+INCIDENT_STATES = ("DIAGNOSED", "RESOLVED", "FIX_FAILED", "TICKET_REQUESTED", "TICKET_RAISED", "CLOSED")
+
+
+class TicketRequest(Base):
+    """A ticket the user submitted from GenieGuard (or auto-submitted for an unattended run). Jira creation: W5."""
+
+    __tablename__ = "ticket_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    incident_id: Mapped[int] = mapped_column(ForeignKey("incidents.id"), unique=True)
+    run_id: Mapped[str] = mapped_column(String(64), index=True)
+    source: Mapped[str] = mapped_column(String(20), default="user")  # user | auto
+    user_id: Mapped[str] = mapped_column(String(100), default="")
+    urgency: Mapped[str] = mapped_column(String(20), default="normal")
+    comments_raw: Mapped[str] = mapped_column(Text, default="")  # for the Jira ticket only; never sent to the AI
+    comments_masked: Mapped[str] = mapped_column(Text, default="")  # shown in the console
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending | raised | handled | rejected
+    jira_key: Mapped[str] = mapped_column(String(50), default="")
+    handled_by: Mapped[str] = mapped_column(String(100), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 

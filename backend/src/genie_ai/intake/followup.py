@@ -1,0 +1,123 @@
+"""What happens after the answer: fix verification (outcome files) and ticket submissions (TECHNICAL_WORKFLOW §16).
+
+* incidents/outcome/<failed run_id>.json   – GenieGuard: the rerun after our advice succeeded or failed
+* incidents/submitted/<run_id>.json        – GenieGuard: the user reviewed the pre-filled ticket and submitted it
+"""
+
+from __future__ import annotations
+
+import json
+
+from sqlalchemy import select
+
+from genie_ai.config import get_settings
+from genie_ai.db import Incident, TicketRequest, VerifiedAnswer, audit, session_scope, utcnow
+from genie_ai.intake.processor import IntakeError, validate_run_id
+from genie_ai.masking.masker import get_masker
+from genie_ai.storage import ObjectStore
+
+MAX_DOC_BYTES = 64 * 1024
+OUTCOME_RESULTS = {"success", "failed", "not_rerun"}
+
+
+def apply_outcome(doc: dict, actor: str = "guard") -> int | None:
+    """Fix verification. Returns the incident id, or None when the run is unknown."""
+    run_id = validate_run_id(str(doc.get("run_id", "")))
+    result = str(doc.get("result", ""))
+    if result not in OUTCOME_RESULTS:
+        raise IntakeError("unknown outcome result")
+    rerun = doc.get("rerun_run_id")
+    if rerun:
+        validate_run_id(str(rerun))
+    with session_scope() as s:
+        inc = s.scalar(select(Incident).where(Incident.run_id == run_id))
+        if inc is None:
+            return None
+        inc.outcome = {"result": result, "rerun_run_id": rerun, "trigger": str(doc.get("trigger", ""))[:30],
+                       "exit_code": doc.get("exit_code"), "at": utcnow().isoformat()}
+        if inc.state not in ("TICKET_REQUESTED", "TICKET_RAISED", "CLOSED"):
+            inc.state = {"success": "RESOLVED", "failed": "FIX_FAILED"}.get(result, inc.state)
+        # a verified answer that keeps failing is switched off for review (it must not keep sending users in circles)
+        if result == "failed" and inc.source == "verified" and inc.signature:
+            va = s.get(VerifiedAnswer, inc.signature)
+            if va is not None:
+                failures = sum(1 for i in s.scalars(select(Incident).where(
+                    Incident.signature == inc.signature, Incident.source == "verified")) if i.outcome.get("result") == "failed")
+                if failures >= 3:
+                    va.enabled = False
+        audit(s, actor, "incident.outcome", "incident", inc.id, result=result, trigger=inc.outcome["trigger"])
+        return inc.id
+
+
+def mark_parent_failed(parent_run_id: str) -> None:
+    """A new failure that names a parent run = the advice for the parent did not fix it."""
+    with session_scope() as s:
+        inc = s.scalar(select(Incident).where(Incident.run_id == parent_run_id))
+        if inc is not None and inc.state == "DIAGNOSED":
+            inc.state = "FIX_FAILED"
+
+
+def create_ticket_request(run_id: str, *, source: str, user_id: str = "", comments: str = "",
+                          urgency: str = "normal", actor: str = "guard") -> int | None:
+    validate_run_id(run_id)
+    with session_scope() as s:
+        inc = s.scalar(select(Incident).where(Incident.run_id == run_id))
+        if inc is None:
+            return None
+        existing = s.scalar(select(TicketRequest).where(TicketRequest.incident_id == inc.id))
+        if existing:
+            return existing.id
+        comments = comments[:2000]
+        tr = TicketRequest(incident_id=inc.id, run_id=run_id, source=source, user_id=user_id[:100],
+                           urgency="urgent" if urgency == "urgent" else "normal", comments_raw=comments,
+                           comments_masked=get_masker().mask(comments).text if comments else "")
+        s.add(tr)
+        if inc.state not in ("TICKET_RAISED", "CLOSED"):
+            inc.state = "TICKET_REQUESTED"
+        s.flush()
+        audit(s, actor, "ticket.requested", "incident", inc.id, source=source, urgency=tr.urgency)
+        return tr.id
+
+
+def poll_outcomes(store: ObjectStore, seen, mark) -> dict:
+    settings = get_settings()
+    done = failed = 0
+    for obj in store.list("incidents/outcome/"):
+        if not obj.key.endswith(".json") or seen(obj.key, obj.etag, settings.intake_max_attempts):
+            continue
+        try:
+            doc = json.loads(store.get(obj.key, MAX_DOC_BYTES))
+            if not isinstance(doc, dict):
+                raise IntakeError("outcome is not an object")
+            if doc.get("run_id") != obj.key.rsplit("/", 1)[-1][:-5]:
+                raise IntakeError("outcome run_id does not match the file name")
+            inc_id = apply_outcome(doc)
+            mark(obj.key, "outcome", "done" if inc_id else "skipped", obj.etag, doc["run_id"])
+            done += 1
+        except Exception as e:  # noqa: BLE001
+            mark(obj.key, "outcome", "failed", obj.etag, "", f"{type(e).__name__}: {e}")
+            failed += 1
+    return {"processed": done, "failed": failed}
+
+
+def poll_submissions(store: ObjectStore, seen, mark) -> dict:
+    settings = get_settings()
+    done = failed = 0
+    for obj in store.list("incidents/submitted/"):
+        if not obj.key.endswith(".json") or seen(obj.key, obj.etag, settings.intake_max_attempts):
+            continue
+        run_id = obj.key.rsplit("/", 1)[-1][:-5]
+        try:
+            doc = json.loads(store.get(obj.key, MAX_DOC_BYTES))
+            if not isinstance(doc, dict) or doc.get("run_id") != run_id:
+                raise IntakeError("submission does not match the file name")
+            tr = create_ticket_request(run_id, source="user", user_id=str(doc.get("user_id", "")),
+                                       comments=str(doc.get("comments", "")), urgency=str(doc.get("urgency", "")))
+            if tr is None:
+                raise IntakeError("unknown run – incident not processed yet")  # retried next poll
+            mark(obj.key, "submitted", "done", obj.etag, run_id)
+            done += 1
+        except Exception as e:  # noqa: BLE001
+            mark(obj.key, "submitted", "failed", obj.etag, run_id, f"{type(e).__name__}: {e}")
+            failed += 1
+    return {"processed": done, "failed": failed}

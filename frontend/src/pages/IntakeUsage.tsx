@@ -7,7 +7,9 @@ import { ErrorBar, Kpi } from "./common";
 interface Intake { enabled: boolean; backend: string; bucket: string; prefix: string; interval_s: number; log_fallback: boolean;
                    running: boolean; last_poll: string | null; last_result: unknown; last_error: string | null; polls: number;
                    counts: Record<string, number>; recent_failures: { key: string; attempts: number; error: string; at: string }[] }
-interface Usage { llm_enabled: boolean; llm_model: string; daily_cap: number; used_last_24h: number;
+interface Usage { fix_verification: Record<string, { success: number; failed: number }>;
+                 review: { correct: number; wrong: number; accuracy: number | null };
+                 llm_enabled: boolean; llm_model: string; daily_cap: number; used_last_24h: number;
                   price_in_per_1m: number; price_out_per_1m: number;
                   by_purpose: { purpose: string; model: string; calls: number; tokens_in: number; tokens_out: number; cost_usd: number }[];
                   incidents_by_source: Record<string, number>; incidents_by_category: Record<string, number> }
@@ -57,6 +59,11 @@ export default function IntakeUsage() {
               <Kpi label="AI tokens last 24h" value={`${u.used_last_24h.toLocaleString()} / ${u.daily_cap.toLocaleString()}`} />
               <Kpi label="Cost (7 days)" value={`$${totalCost.toFixed(4)}`} />
               <Kpi label="LLM" value={u.llm_enabled ? u.llm_model : "off"} />
+              <Kpi label="Diagnosis accuracy (reviewed)" value={u.review.accuracy == null ? "–" : `${Math.round(100 * u.review.accuracy)}% of ${u.review.correct + u.review.wrong}`} />
+              <Kpi label="Fixes verified by rerun" value={(() => {
+                const v = Object.values(u.fix_verification); const ok = v.reduce((a, b) => a + b.success, 0); const n = ok + v.reduce((a, b) => a + b.failed, 0);
+                return n ? `${ok} / ${n}` : "–";
+              })()} />
             </div>
             <div className="grid2" style={{ marginTop: 12 }}>
               <table className="t"><thead><tr><th>Answer source</th><th>Incidents</th></tr></thead>

@@ -1,0 +1,34 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GenieGuard.Core", "GenieGuard.Core\GenieGuard.Core.csproj", "{4D1F476D-BF7C-4853-B51F-CFCD6452B7A9}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GenieGuard", "GenieGuard\GenieGuard.csproj", "{0C984EAA-BE15-43B0-B23F-376B957ADAA2}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GenieGuard.Tests", "GenieGuard.Tests\GenieGuard.Tests.csproj", "{D0A3FEE3-5BC5-4AE0-BFC3-88058A25ACEA}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{4D1F476D-BF7C-4853-B51F-CFCD6452B7A9}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{4D1F476D-BF7C-4853-B51F-CFCD6452B7A9}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{4D1F476D-BF7C-4853-B51F-CFCD6452B7A9}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{4D1F476D-BF7C-4853-B51F-CFCD6452B7A9}.Release|Any CPU.Build.0 = Release|Any CPU
+		{0C984EAA-BE15-43B0-B23F-376B957ADAA2}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{0C984EAA-BE15-43B0-B23F-376B957ADAA2}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{0C984EAA-BE15-43B0-B23F-376B957ADAA2}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{0C984EAA-BE15-43B0-B23F-376B957ADAA2}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D0A3FEE3-5BC5-4AE0-BFC3-88058A25ACEA}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D0A3FEE3-5BC5-4AE0-BFC3-88058A25ACEA}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D0A3FEE3-5BC5-4AE0-BFC3-88058A25ACEA}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D0A3FEE3-5BC5-4AE0-BFC3-88058A25ACEA}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+EndGlobal
