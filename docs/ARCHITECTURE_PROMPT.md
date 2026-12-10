@@ -5,6 +5,151 @@ Excalidraw AI, draw.io AI, etc.).
 
 ---
 
+## 00. Full system design version (v4 – latest, includes fix verification and ticket follow-up)
+
+```text
+Create a system-design-grade, landscape 16:9 architecture diagram, in the style of a cloud/enterprise
+reference architecture used in design reviews.
+
+TITLE: "Genie Bot – Future State Architecture: Agentic AI L1 Production Support"
+SUBTITLE: "C#/.NET RPA bots on user desktops • central AI triage service • AWS S3 • internal AI platform • closed-loop resolution"
+
+VISUAL RULES
+- White background, flat style, thin dark-grey outlines, rounded rectangles for services, cylinders for
+  data stores, folder icons for S3 prefixes, person icons for actors, generic icons only (no logos).
+- Draw TRUST BOUNDARIES as large dashed rectangles with a label in the top-left corner.
+- Every arrow is numbered (circled number) AND labelled with protocol + payload. Each number appears only once.
+- Solid arrow = synchronous call, dashed arrow = asynchronous / polling / event, dotted grey arrow = monitoring / reminders.
+- Colour coding: blue = desktop components, grey = existing Genie platform, teal = storage,
+  purple = AI support service, orange = external systems, red = security controls, green = user-facing outcomes.
+- A small red "MASKED" tag on every arrow that carries data out of the central service,
+  and a small grey "RAW" tag on arrows that carry raw logs inside the boundary.
+- Labels short and exact; minimum readable font; no spelling mistakes; no duplicated labels.
+- Legend in the bottom-left: arrow types, colours, MASKED/RAW tags, trust boundary.
+
+TRUST BOUNDARY 1 – "User Desktop (Windows 11) – per bot task" (blue, left)
+Top section (launch):
+  - Actor: "Business Ops User"
+  - "Genie batch file" → "Wrapper.exe (launcher)" → "Bot task list (tasks allocated to the user)"
+  - "Task package on C:\ : Bot.exe + config + GenieGuard.exe + guard.json + rules.yaml"
+  - "GenieGuard.exe (separate process, no AI)" → launches → "Bot.exe – WinForms RPA (ICON, Excel, APIs)"
+  - Data store icon: "Local log file" with a dashed arrow to GenieGuard labelled "tail (read-only)"
+Bottom section: a tall box "GenieGuard modules" with numbered chips connected top to bottom:
+  "GG-1 Process Supervisor – child process, exit code"
+  "GG-2 Log Tailer – line by line"
+  "GG-3 Hang & Loop Detector – Not Responding, no log, repeated error"
+  "GG-4 Pre-flight Dependency Check"
+  "GG-5 Incident Packager & Uploader"
+  "GG-6 Result Poller & Dialog – buttons: [Done – Rerun now] [Raise Ticket] [Close]"
+  "GG-7 Action Executor – safe auto-rerun, user rerun after fix, submit ticket"
+  "GG-8 Pending Incident Tracker – links next run of same task (24 h) to the open incident"
+  "GG-9 Run Outcome Reporter – success / failure of linked rerun"
+Two small dialog mock-ups beside the modules box:
+  Dialog A "Result": "Not a bot problem – Pricing API unavailable since 09:10. Owner informed. [Done – Rerun now] [Raise Ticket] [Close]"
+  Dialog B "After ticket submit": "Ticket GEN-456 raised • Genie L2 will respond within <SLA> • Email updates on every status change"
+Note chip on GenieGuard: "Never blocks the bot • stays responsive if bot freezes"
+
+TRUST BOUNDARY 2 – "Existing Genie Platform" (grey, top centre)
+  - "Genie Server": "task allocation • task package distribution • scoped S3 credentials (passkey)"
+
+TRUST BOUNDARY 3 – "AWS (S3 bucket, encrypted)" (teal, centre)
+  One bucket with prefixes as folder icons:
+  - "logs/ – end-of-run logs (existing)"
+  - "incidents/incoming/{run_id} – log + meta.json"
+  - "incidents/submitted/{run_id} – user-reviewed ticket"
+  - "incidents/status/{run_id}.json – diagnosis & actions"
+  - "incidents/outcome/{run_id}.json – rerun result"
+  - "status/dependencies.json – live dependency status"
+  - "status/users/{user}/tickets.json – user's ticket status"
+  - "faiss/v{n} – vector index snapshots"
+  Small note: "Desktop key: write incoming / submitted / outcome; read own status only"
+
+TRUST BOUNDARY 4 – "Central AI Support Service (Windows Server, Python, corporate network)" (purple, centre-right)
+  Services top to bottom:
+  - "Intake Poller (15–30 s, dedup by run_id)"
+  - "Log Parser – .NET stack traces, failed step, write-step flag"
+  - "PII Masking Engine + Egress Leak Gate (fail-closed)" (red shield)
+  - "Triage Orchestrator" with an inner ordered chain of chips:
+      "1 Dependency outage" → "2 Verified-answer cache" → "3 Rule engine" → "4 Vector search (FAISS)" → "5 LLM (only if needed, 1 call, JSON)"
+    with an attached small box "Token Budget & Metering – per-incident / daily cap • kill switch"
+  - "Decision Engine & Template Generator – category → action, pre-filled ticket"
+  - "Resolution Verifier – rerun success = RESOLVED • same error = FIX FAILED → ticket • no rerun in 24 h → follow-up"
+  - "Notification & Integration Service – Jira, Graph Mail, Teams; ticket dedup"
+  - "Ticket Tracker & SLA Watch – Jira status sync, user updates, auto-reopen, SLA reminders"
+  - "Dependency Monitor – health probes • outage correlation • outage lifecycle"
+  - "Review & Status Web UI (Prod Support)"
+  - "Feedback Loop – verified fixes → cache, fix success rate, resolved tickets → index"
+  Data stores at the bottom of this boundary:
+  - Cylinder "SQL Server – genie_ai (runs, incidents, outcomes, tickets, signatures, dependency incidents, audit, token usage)"
+  - Cylinder "FAISS index (local disk, masked ticket embeddings)"
+  - Config chips: "rules.yaml • dependencies.yaml • masking.yaml"
+
+TRUST BOUNDARY 5 – "Internal Organisation Services" (orange, right)
+  - "Internal AI Platform – GPT (chat) + text-embedding" (OpenAM token)
+  - "Jira (gojira) – Genie L2 queue"
+  - "Microsoft 365 – Graph Mail + Teams"
+  - "Active Directory (LDAP) – employee no. → email"
+  - "Bot dependencies – REST APIs, ICON, SSO"
+  Actors at the bottom: "Prod Support (L1)", "Genie L2 Team", "Dependency Owner Teams"
+
+NUMBERED FLOWS (label each arrow with number + protocol + payload)
+ Launch
+  1  User runs batch file → Wrapper.exe downloaded from Genie Server (HTTPS)
+  2  User selects a task from the Bot task list → task package downloaded to C:\ (HTTPS)
+  3  Wrapper.exe starts GenieGuard → pre-flight read of status/dependencies.json (S3 GET)
+  4  GenieGuard launches Bot.exe as child process; tails local log; monitors process state
+ Detection & triage
+  5  Error / exit code ≠ 0 / Not Responding / repeated error → GenieGuard stops the bot (consent if attended)
+  6  Incident package → incidents/incoming/{run_id} (S3 PUT, RAW)
+  7  Intake Poller reads new packages (S3 LIST/GET, async)
+  8  Parse → mask → leak gate
+  9  Triage chain 1→5; LLM only on miss (HTTPS, MASKED, JSON)
+ 10  Vector search (FAISS) + metadata (SQL, ODBC)
+ 11  Decision → incidents/status/{run_id}.json (S3 PUT)
+ 12  GenieGuard polls status (S3 GET) → Result dialog to user
+ Resolution & verification
+ 13  Verified fix + no write step reached → safe auto-rerun (max 1)
+ 14  User applies the fix → "Done – Rerun now" or relaunches task later → rerun linked to failed run (parent_run_id)
+ 15  GG-9 → incidents/outcome/{run_id}.json (S3 PUT)
+ 16  Resolution Verifier: success → RESOLVED (verified) | same error → FIX FAILED → offer ticket | no rerun → follow-up email
+ Ticket & follow-up
+ 17  Raise Ticket → user reviews pre-filled template → incidents/submitted (S3 PUT)
+ 18  Notification & Integration → Jira REST (PAT): create ticket, user as reporter/watcher; duplicate → add user to existing ticket; attach masked log
+ 19  Acknowledgement to user: dialog B + email with ticket key and SLA (Graph Mail; email via LDAP)
+ 20  Jira → Ticket Tracker (webhook / poll): Assigned, Needs info, Resolved → email/Teams to user + status/users/{user}/tickets.json → shown by GenieGuard at next launch
+ 21  Ticket resolved → user asked to rerun → verified by 15–16 → close, or auto-reopen ticket
+ 22  Ticket Tracker → Teams reminder to Genie L2 when SLA at risk (dotted)
+ Dependency outage
+ 23  Dependency Monitor probes APIs (HTTPS, dotted) + correlates failures across users → outage OPEN → one alert to Prod Support & owner team → status/dependencies.json (S3 PUT)
+ 24  Other users' GenieGuards see the outage in pre-flight; on RECOVERED → users notified, safe reruns released
+ Learning
+ 25  Verified resolutions & resolved tickets → Prod Support approval in Review UI → verified-answer cache (SQL) + FAISS re-index → snapshot faiss/v{n} (S3 PUT)
+
+INCIDENT LIFECYCLE STRIP (thin horizontal strip above the outcome strip)
+  Detected → Diagnosed → Fix suggested → Rerun → Verified resolved
+  Branch from "Rerun": Fix failed → Ticket raised → L2 in progress → Resolved → dashed arrow back to "Rerun"
+
+CROSS-CUTTING PANEL (right edge, narrow, titled "Non-functional & guardrails")
+  - "Security: PII masked before any egress • fail-closed leak gate • least-privilege S3 keys • secrets only on server"
+  - "AI safety: logs treated as untrusted data • JSON schema output • AI advises, rules act"
+  - "Reliability: GenieGuard never blocks the bot • fallback to email support • idempotent run_id • fixes verified by rerun • tickets never lost (ack + SLA watch)"
+  - "Cost: 0 tokens for most failures • ~2k tokens per AI diagnosis • daily cap + kill switch"
+  - "Observability: audit trail • token metering • fix success rate • ticket-avoidance metrics"
+  - "Latency: answer to user < 60 s"
+
+OUTCOME STRIP (bottom, green) titled "Failure category → owner → action":
+  "External dependency → owner team → wait & auto-rerun (no bot ticket)" |
+  "User machine → user → guided self-fix" |
+  "Access → user / access team → reset or request" |
+  "Data / input → user → fix input & rerun" |
+  "Bot defect → Genie L2 → Jira ticket" |
+  "Unknown → L2 → investigate"
+
+Do not add components that are not listed. Do not show real names, employee numbers, ISINs, hostnames or URLs.
+```
+
+---
+
 ## 0. System design version (v3 – recommended for architecture review)
 
 ```text
