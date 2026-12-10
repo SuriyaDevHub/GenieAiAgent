@@ -104,3 +104,95 @@ run as a Windows service (NSSM or Task Scheduler at start-up), review UI on an i
 ### Still open from round 1
 - Bot .NET version (M7) · exact S3 key layout (B1) · second pilot bot (L1) · Jira export
   size and quality (F1, F2) · exact GPT model, price and budget (E1, E2, E4).
+
+---
+
+## Round 2 (2026-12-10)
+
+### Facts confirmed
+
+| Topic | Answer | IDs |
+|---|---|---|
+| Rerun behaviour | Bot always **starts fresh**; it does not skip items already processed | J1, J2 |
+| Unattended detection | Our choice – "whatever is best and acceptable" | A11 |
+| Unattended notification | Both the bot's user and Prod Support | A11 |
+| User id | Windows AD login = employee number | C1 |
+| S3 key for GenieGuard | A key limited to `incidents/` can be provided | M5 |
+| Code signing | Not required for every exe | M8 |
+| Masking scope | Everything that counts as PII (plus the business identifiers already listed) | D1 |
+| AI platform | Approved for masked data; **it keeps prompts** | D2, E7 |
+| Jira content | Real failing ISIN wanted in the ticket | D3 |
+| AI advice to users | Allowed, labelled "not verified" | M12 |
+| Security | Guardrails must be in place before the pilot | D8 |
+| LLM price | Input $1 / 1M tokens · output $1.2 / 1M tokens | E2 |
+| SQL | Own database/schema OK; server version unknown | new |
+| Jira auth | Service account + Personal Access Token | G1 |
+| Windows Server | Python + packages allowed; Windows service OK; reviewers can open a web page | K3, K4 |
+| Email / Teams | Microsoft 365 allowed; Teams allowed | H1, C2 |
+
+### Design decisions
+
+**D-13 Rerun safety by step (replaces the "rerun_safe" flag in D-06).**
+Because the bot restarts from the beginning, a rerun is only safe if the failed run had **not yet
+written anything** to the target system. Each bot's `guard.json` lists the log messages that
+mark a **write step**:
+
+```json
+"write_step_markers": ["Creating asset", "Saving record", "Submitting request"]
+```
+
+GenieGuard checks the local log of the failed run:
+- No write marker reached (e.g. the IM PROD sample failed in *Duplicate check*, which only reads) → **auto-rerun allowed** under D-06.
+- A write marker was reached → **no auto-rerun**; the dialog says which step was reached and the ticket asks L2 to check for partial records first.
+
+The markers per bot come from the Genie team (round 3). Until a bot has markers, it gets **no** auto-rerun.
+
+**D-14 Detecting unattended runs (two layers).**
+1. The wrapper passes `--mode unattended` when the task is started by a scheduler / service account, otherwise `--mode attended`.
+2. Fallback: if an attended dialog gets no answer within 2 minutes (or no interactive desktop session exists), GenieGuard switches to unattended behaviour.
+
+**D-15 Notifications.**
+
+| Event | Bot user | Prod Support |
+|---|---|---|
+| Attended failure | GenieGuard dialog (+ email if a ticket is raised) | Ticket in Jira L2 queue / Teams post if escalated |
+| Unattended failure | Email: what happened, what was done (auto-rerun or ticket) | Email to Genie Support Mailbox + Teams channel post |
+| Auto-rerun succeeded | Short email / dialog "fixed by rerun" | Daily summary only |
+| Ticket resolved | Email | – |
+
+Email via **Microsoft Graph `sendMail`** from the Genie Support shared mailbox (needs an Entra ID
+app registration with `Mail.Send` limited to that mailbox by an application access policy).
+Teams via a **Workflows (Power Automate) webhook** into a Prod Support channel – no app registration needed.
+User email is looked up in **Active Directory** from the employee number (LDAP query from the Windows Server).
+
+**D-16 What is masked where.**
+
+| Data | LLM / embeddings | Jira ticket | Email to user | GenieGuard dialog | Teams / reports |
+|---|---|---|---|---|---|
+| Business identifiers of the failed items (ISIN, SEDOL, CUSIP, trade id, account no.) | Masked | **Real** (failed items only) | Real (own run) | Real (own run) | Masked |
+| Employee number / AD login, user name | Masked | Reporter field only | – | – | Masked |
+| App login ids, secrets, connection strings | Masked | Masked | Masked | Masked | Masked |
+| Emails, phones, hosts, IPs, file names, other PII | Masked | Masked | Masked | Masked | Masked |
+
+How real values get back into Jira without storing them: at ticket creation the central service
+re-reads the raw incident package from S3 (`incidents/incoming/<run_id>/`), applies the same
+deterministic masking to rebuild the placeholder → value map in memory, replaces only the
+allowed types (`JIRA_UNMASK_TYPES=ISIN,SEDOL,CUSIP,TRADE_ID,ACCOUNT`) and discards the map.
+The LLM **never** sees real values, and the platform keeping prompts (E7) therefore only ever keeps masked text.
+
+**D-17 Cost.** At $1 / 1M input and $1.2 / 1M output, one LLM diagnosis (≈ 2k in + 600 out)
+costs about **$0.003**. Pilot (5 failures/day) ≈ **$0.015/day**, under $1/month even if every
+failure used the LLM. One-time index build ≈ 1.5M embedding tokens (embedding price to confirm).
+Proposed caps: 3k tokens per incident, **200k tokens/day (≈ $0.25)**, alert at 80 %, kill switch.
+Cost is not a blocker; the caps protect against loops and misuse.
+
+**D-18 Storage.** SQL Server (version to confirm) with its own `genie_ai` schema; FAISS on the
+server disk with versions in S3 (D-11). Python connects with `pyodbc` + Windows authentication
+(service account) – no SQL password in config.
+
+**D-19 Guardrails** are defined in [`GUARDRAILS.md`](GUARDRAILS.md) and are an exit criterion before the pilot.
+
+### Still open after round 2
+- Write-step markers per bot (D-13) · client names / fund codes / amounts – mask or not (D1) ·
+  exact GPT model name and embedding price · SQL Server version · Entra ID app registration owner (Graph) ·
+  second pilot bot · Jira export size · bot .NET version.

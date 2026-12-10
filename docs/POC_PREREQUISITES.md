@@ -55,7 +55,7 @@
 | A8 | Is there a stable **run ID**, or can one be added to the log header (run ID, bot, user, machine, version)? | Today a run is detected from the `Bot triggered` line; a real run ID is more reliable. | P2 | Derive run ID from S3 key + "Bot triggered" line | | ☐ |
 | A9 | What time zone are log timestamps in? Why do some lines appear out of order (2:16:20 after 2:17:26)? | Correct times in tickets; ordering logic. | P1 (Phase 1) | Local machine time; order by line number | | ☐ |
 | A10 | Are screenshots or other artefacts (input workbooks, output files) produced on error and stored anywhere? | Extra diagnosis context; extra PII risk. | P2 | Not used in the POC | | ☐ |
-| A11 | Does the bot run attended (user watching) or unattended (scheduled / overnight)? | Decides whether user notification is immediate or next-morning, and who reruns. | P1 (Phase 0) | Attended, on the user's machine | Both attended and unattended runs | ☑ |
+| A11 | Does the bot run attended (user watching) or unattended (scheduled / overnight)? | Decides whether user notification is immediate or next-morning, and who reruns. | P1 (Phase 0) | Attended, on the user's machine | Both attended and unattended. Detection: wrapper flag + no-response fallback (D-14) | ☑ |
 
 ## B. Logs and AWS S3 — Owner: Genie team / Cloud team
 
@@ -74,8 +74,8 @@
 
 | ID | Question | Why it matters | Pri | Default if no answer | Answer | Status |
 |---|---|---|---|---|---|---|
-| C1 | How do we know **which user and machine** ran a bot (S3 key, log line, Windows user path)? How do we map that to the user's email / Teams ID (AD lookup, a mapping file)? | Needed to notify the user and for the "multi-user → higher priority" rule. | P0 | Mapping file maintained by Prod Support | User id and name are in the log; mapping to email to confirm (round 2) | ◐ |
-| C2 | Channel for user notifications: **email**, **Teams** (incoming webhook / Power Automate / Graph), or both? What is allowed? | Integration design. | P1 (Phase 5) | Email only | | ☐ |
+| C1 | How do we know **which user and machine** ran a bot (S3 key, log line, Windows user path)? How do we map that to the user's email / Teams ID (AD lookup, a mapping file)? | Needed to notify the user and for the "multi-user → higher priority" rule. | P0 | Mapping file maintained by Prod Support | User id = Windows AD login = employee number; email looked up in AD from the Windows Server | ☑ |
+| C2 | Channel for user notifications: **email**, **Teams** (incoming webhook / Power Automate / Graph), or both? What is allowed? | Integration design. | P1 (Phase 5) | Email only | Email (Graph) + Teams allowed | ☑ |
 | C3 | What should the user be told, and when? (a) "error detected, being analysed", (b) advice such as "rerun", (c) ticket created, (d) ticket resolved | Notification design and volume. | P1 (Phase 5) | (b), (c), (d) | | ☐ |
 | C4 | May users get advice **directly** when it comes from an approved rule or an earlier approved answer, or must Prod Support approve every message? | Speed vs control. | P1 (Phase 5) | Direct for approved rules/answers; LLM-generated advice only after review | | ☐ |
 | C5 | After "rerun recommended", **who reruns** – the user or Prod Support? | Message wording and process. | P1 (Phase 4) | The user | Automated rerun wanted where possible | ☑ |
@@ -86,28 +86,28 @@
 
 | ID | Question | Why it matters | Pri | Default if no answer | Answer | Status |
 |---|---|---|---|---|---|---|
-| D1 | Sign-off on the **data classification**: which data must be masked (employee IDs, login IDs, ISIN, SEDOL, CUSIP, trade IDs, account numbers, names, emails, hosts, IPs, file names, secrets)? Any others (client names, fund codes, amounts)? | Masking scope (plan §5.2). | P0 | Plan §5.2 list | | ☐ |
-| D2 | May **masked** log data be sent to the internal AI platform? Is the platform approved for this data class? Is data kept or used for training by the platform? | Whether the LLM step is allowed at all. | P0 | — (must be answered) | | ☐ |
-| D3 | May Jira tickets contain **real** identifiers (L2 may need the actual ISIN to fix data), or masked only? | Jira content; `JIRA_UNMASK_TYPES`. | P1 (Phase 5) | Masked only + S3 key to raw log | | ☐ |
+| D1 | Sign-off on the **data classification**: which data must be masked (employee IDs, login IDs, ISIN, SEDOL, CUSIP, trade IDs, account numbers, names, emails, hosts, IPs, file names, secrets)? Any others (client names, fund codes, amounts)? | Masking scope (plan §5.2). | P0 | Plan §5.2 list | Mask all PII + business identifiers in the plan list; client names / fund codes / amounts to confirm (round 3) | ◐ |
+| D2 | May **masked** log data be sent to the internal AI platform? Is the platform approved for this data class? Is data kept or used for training by the platform? | Whether the LLM step is allowed at all. | P0 | — (must be answered) | Approved for masked data | ☑ |
+| D3 | May Jira tickets contain **real** identifiers (L2 may need the actual ISIN to fix data), or masked only? | Jira content; `JIRA_UNMASK_TYPES`. | P1 (Phase 5) | Masked only + S3 key to raw log | Yes – failing business identifiers (ISIN etc.) may be in Jira; personal data stays masked (D-16) | ☑ |
 | D4 | May reviewers use a **Reveal** option (re-read raw values from S3 on screen, audited, nothing stored)? | Review UI design. | P1 (Phase 5) | Not allowed | | ☐ |
 | D5 | Is a local NER model (Microsoft Presidio + spaCy) allowed for detecting names? | Masking layer L4. | P1 (Phase 2) | Not used; regex + context only | | ☐ |
 | D6 | Where may the **golden corpus** (real failed logs, for masking tests) be stored, and who may access it? | Masking tests must use real data, but not in Git. | P0 | Secure share, dev team only | | ☐ |
 | D7 | Data residency / retention rules for agent data (SQLite incidents, FAISS index, audit) – how long may masked data be kept? | Retention jobs. | P1 (Phase 1) | 90 days | | ☐ |
-| D8 | Is a security review / DPIA / architecture approval needed before the pilot touches production logs? How long does it take? | Timeline – can block the pilot. | P0 | Required – start in week 1 | | ☐ |
+| D8 | Is a security review / DPIA / architecture approval needed before the pilot touches production logs? How long does it take? | Timeline – can block the pilot. | P0 | Required – start in week 1 | Guardrails must be in place before the pilot → GUARDRAILS.md is the review checklist | ☑ |
 | D9 | Where must secrets live (OpenAM credentials, Jira token, SMTP, HMAC key): vault, Windows Credential Manager, env vars? | Config design. | P1 (Phase 0) | Env vars on the POC host, not in Git | | ☐ |
-| D10 | Is a human approval step mandatory for any AI output that reaches users or Jira (AI governance policy)? | Confirms human-in-the-loop scope. | P1 (Phase 0) | Yes, as in the plan | | ☐ |
+| D10 | Is a human approval step mandatory for any AI output that reaches users or Jira (AI governance policy)? | Confirms human-in-the-loop scope. | P1 (Phase 0) | Yes, as in the plan | Human review for tickets; AI advice to users allowed with label; AI never triggers actions (GUARDRAILS.md) | ☑ |
 
 ## E. Internal AI platform and cost — Owner: AI platform team / Manager
 
 | ID | Question | Why it matters | Pri | Default if no answer | Answer | Status |
 |---|---|---|---|---|---|---|
 | E1 | Which **LLM** and **embedding** models are available? Context size, embedding dimension (config says 1536)? | Model choice, FAISS index setup. | P0 | — (must be answered) | GPT model(s) + text-embedding small / large; exact model, price, budget to confirm | ◐ |
-| E2 | **Price** per 1k input/output tokens per model, and how is it charged (per team, per call, monthly)? | Cost estimate and budget. | P0 | — | | ☐ |
+| E2 | **Price** per 1k input/output tokens per model, and how is it charged (per team, per call, monthly)? | Cost estimate and budget. | P0 | — | Input $1 per 1M tokens, output $1.2 per 1M tokens (embedding price to confirm) | ☑ |
 | E3 | Rate limits / quotas (requests per minute, tokens per day)? | Batching for index build, throttling. | P1 (Phase 3) | 60 RPM | | ☐ |
-| E4 | POC **token budget** (daily / total) and who approves spending above it? | `DAILY_TOKEN_BUDGET`, kill switch. | P0 | — | | ☐ |
+| E4 | POC **token budget** (daily / total) and who approves spending above it? | `DAILY_TOKEN_BUDGET`, kill switch. | P0 | — | No fixed budget given; proposed cap 200k tokens/day (≈ $0.25/day) – see D-17 | ◐ |
 | E5 | API details: auth flow (OpenAM `AUTH_URL` → token), token lifetime, endpoint format (OpenAI-compatible?), JSON / structured output support, TLS certificates. | `llm_client.py` design. | P1 (Phase 0) | OpenAI-compatible, bearer token | | ☐ |
 | E6 | Does the platform support **prompt caching** or batch (cheaper, slower) calls? | Extra cost savings. | P2 | No | | ☐ |
-| E7 | Does the platform log prompts/responses? Who can see them? Retention? | Data protection (links to D2). | P1 (Phase 0) | Logged, platform team access only | | ☐ |
+| E7 | Does the platform log prompts/responses? Who can see them? Retention? | Data protection (links to D2). | P1 (Phase 0) | Logged, platform team access only | Platform keeps prompts → masking + fail-closed leak gate are mandatory | ☑ |
 | E8 | Is there a non-production endpoint for development and testing? | Avoid spending production quota during development. | P1 (Phase 0) | Same endpoint, low budget | | ☐ |
 | E9 | Service account for the POC (instead of a personal login in `OPENAM_USERNAME`)? | Security; continuity. | P1 (Phase 0) | Service account | | ☐ |
 
@@ -126,7 +126,7 @@
 
 | ID | Question | Why it matters | Pri | Default if no answer | Answer | Status |
 |---|---|---|---|---|---|---|
-| G1 | Jira **Cloud** or **Server/Data Center**? Auth method (API token / Personal Access Token / service account)? | Integration code; config has a password field today. | P0 | Server/DC with PAT | | ☐ |
+| G1 | Jira **Cloud** or **Server/Data Center**? Auth method (API token / Personal Access Token / service account)? | Integration code; config has a password field today. | P0 | Server/DC with PAT | Service account + PAT | ☑ |
 | G2 | Is there a **test project** the POC may write to? | Phases 6–7 testing without touching the real queue. | P0 | — | Test project in Jira ("gojira") can be used | ☑ |
 | G3 | Target project key, issue type, **mandatory fields**, components, labels (`genie-…`), priority scheme for the L2 queue? | Ticket payload. | P1 (Phase 6) | — | | ☐ |
 | G4 | Attachment size limits and allowed file types? | Masked log excerpt attachment. | P1 (Phase 6) | 10 MB, `.txt` | | ☐ |
@@ -138,7 +138,7 @@
 
 | ID | Question | Why it matters | Pri | Default if no answer | Answer | Status |
 |---|---|---|---|---|---|---|
-| H1 | Send via **SMTP relay** or **Microsoft Graph**? Host, port, auth, sender address / shared mailbox? | Mailer code. | P1 (Phase 6) | SMTP relay, no auth, internal only | | ☐ |
+| H1 | Send via **SMTP relay** or **Microsoft Graph**? Host, port, auth, sender address / shared mailbox? | Mailer code. | P1 (Phase 6) | SMTP relay, no auth, internal only | Microsoft 365 → Graph API sendMail from a shared mailbox (needs Entra ID app registration) | ☑ |
 | H2 | Genie Support Mailbox address; distribution lists for L2? | Recipients. | P1 (Phase 6) | — | | ☐ |
 | H3 | Email format rules (HTML allowed, classification banner / footer required, external links)? | Template design. | P2 | HTML with classification footer | | ☐ |
 
@@ -156,8 +156,8 @@
 
 | ID | Question | Why it matters | Pri | Default if no answer | Answer | Status |
 |---|---|---|---|---|---|---|
-| J1 | Which processes are **safe to rerun** (read-only or idempotent, e.g. duplicate check) and which are not (creating records in ICON, sending files)? | "Rerun recommended" advice must never cause duplicate records. | P1 (Phase 4) | Rerun advice only for rules marked safe by L2 | | ☐ |
-| J2 | If a run fails half-way, can a rerun cause duplicates (e.g. some securities already created)? Is there a clean-up step? | Advice wording; possible manual check. | P1 (Phase 4) | Advice includes "check partial results first" | | ☐ |
+| J1 | Which processes are **safe to rerun** (read-only or idempotent, e.g. duplicate check) and which are not (creating records in ICON, sending files)? | "Rerun recommended" advice must never cause duplicate records. | P1 (Phase 4) | Rerun advice only for rules marked safe by L2 | Bot always starts fresh on rerun (does not skip processed items) → auto-rerun only if the failure happened before any write step (see DECISIONS D-13) | ☑ |
+| J2 | If a run fails half-way, can a rerun cause duplicates (e.g. some securities already created)? Is there a clean-up step? | Advice wording; possible manual check. | P1 (Phase 4) | Advice includes "check partial results first" | Fresh start required; duplicates possible if failure was after a write step → those runs are not auto-rerun | ☑ |
 | J3 | Is automatic rerun wanted later (Phase 2)? Who must approve it? | Long-term scope. | P2 | Not in POC | | ☐ |
 
 ## K. Hosting, network and access — Owner: Infra / Cloud / Network team
@@ -166,8 +166,8 @@
 |---|---|---|---|---|---|---|
 | K1 | Where does the POC run (VM, container, AWS EC2, on-prem server)? Windows or Linux? | Setup, scheduler, paths. | P0 | — (must be answered) | Windows Server | ☑ |
 | K2 | Can that host reach: S3, the AI platform, Jira, SMTP/Graph, and (if needed) Teams? Proxy settings, internal CA certificates (`VERIFY_TLS`)? | Every integration depends on it. | P0 | — | | ☐ |
-| K3 | Python version allowed; access to PyPI or an internal mirror (`faiss-cpu`, `boto3`, `streamlit`, …)? | Dependencies. | P0 | Python 3.11, internal mirror | | ☐ |
-| K4 | Can the review screen (Streamlit, port 8501) be opened by reviewers from their machines? | HITL access. | P1 (Phase 5) | Internal network only | | ☐ |
+| K3 | Python version allowed; access to PyPI or an internal mirror (`faiss-cpu`, `boto3`, `streamlit`, …)? | Dependencies. | P0 | Python 3.11, internal mirror | Python allowed, packages installable | ☑ |
+| K4 | Can the review screen (Streamlit, port 8501) be opened by reviewers from their machines? | HITL access. | P1 (Phase 5) | Internal network only | Yes – reviewers can open a web page on the server | ☑ |
 | K5 | Git repository, CI, and where the POC code may live (this repo / internal Git)? | Collaboration, secret scanning. | P1 (Phase 0) | This repo for planning; code in internal Git | | ☐ |
 | K6 | Backup of the FAISS index and SQLite file? Monitoring / alerting for the service? | Reliability during the pilot. | P2 | Daily file copy; log-based alerts | | ☐ |
 
@@ -181,14 +181,14 @@ See [`DESKTOP_INTEGRATION.md`](DESKTOP_INTEGRATION.md).
 | M2 | Can an extra `.exe` (GenieGuard + `guard.json` + `rules.yaml`) be shipped through the **same task download** as the bots? | Zero-install deployment to users. | P0 | Yes | Yes | ☑ |
 | M3 | Does each bot write a **local log file** before / while uploading to S3? Path and naming? Is it written line by line (flushed) or at the end? | GenieGuard tails the local log to detect errors in real time. | P0 | Local log written line by line | Yes – in the task folder on C:, written line by line | ☑ |
 | M4 | Do bots return a **non-zero exit code** on failure, or always 0? | Failure detection. | P1 (GG week 1) | Always 0 → rely on log + hang detection | Non-zero on failure | ☑ |
-| M5 | How does the bot get **S3 credentials** on the desktop today (embedded keys, profile, role, STS)? Can the same mechanism allow write to `incidents/incoming/` and read of `incidents/status/`? | S3-mailbox channel; security review. | P0 | — (must be answered) | Keys are fetched from the Genie server with a passkey; scope / lifetime to confirm (round 2) | ◐ |
+| M5 | How does the bot get **S3 credentials** on the desktop today (embedded keys, profile, role, STS)? Can the same mechanism allow write to `incidents/incoming/` and read of `incidents/status/`? | S3-mailbox channel; security review. | P0 | — (must be answered) | Keys from Genie server via passkey; a key limited to the incidents/ prefix can be provided | ☑ |
 | M6 | Alternatively, can desktops reach a central **HTTPS** endpoint (firewall, proxy, Windows auth)? | Option B channel. | P2 | Not in POC | | ☐ |
 | M7 | Target .NET version and Windows versions on user machines; are Windows toast notifications allowed? | GenieGuard build. | P1 (GG week 1) | .NET Framework 4.8, Windows 10/11, toasts allowed | Users on Windows 11; bot .NET version to be checked (default: build GenieGuard on .NET Framework 4.8) | ◐ |
-| M8 | **Code signing** and antivirus / EDR allow-listing for a tool that starts, monitors and kills processes and uploads files? Lead time? | Can block rollout. | P0 | Signing cert available; EDR request takes 2 weeks | | ☐ |
+| M8 | **Code signing** and antivirus / EDR allow-listing for a tool that starts, monitors and kills processes and uploads files? Lead time? | Can block rollout. | P0 | Signing cert available; EDR request takes 2 weeks | Code signing / allow-listing not required for all exes; sign GenieGuard if a cert is available and test on pilot machines | ☑ |
 | M9 | Is it safe to **stop a stuck bot** (kill process tree)? Should GenieGuard also close the target app (ICON)? Any bots where stopping mid-run is dangerous? | Hang handling. | P1 (GG week 2) | Stop bot only, with user consent; never touch target apps | Yes – exit the stuck process and restart after diagnosis | ☑ |
 | M10 | Hang thresholds per bot: longest normal step, normal run time? | Avoid false "stuck" alerts. | P1 (GG week 2) | UI not responding 60 s, no log 5 min, 3 identical errors | | ☐ |
-| M11 | May the result dialog show the user **their own** unmasked run details (e.g. which ISIN failed), or masked only? | User usefulness vs data rules. | P1 (Phase 5) | Masked only | | ☐ |
-| M12 | May **AI-generated** (LLM) advice be shown directly to users, labelled "not yet verified", or must Prod Support approve it first? | Speed vs governance (links to D10). | P0 | Shown labelled; ticket path unchanged | | ☐ |
+| M11 | May the result dialog show the user **their own** unmasked run details (e.g. which ISIN failed), or masked only? | User usefulness vs data rules. | P1 (Phase 5) | Masked only | User may see business identifiers of their own run; personal data of others never shown | ☑ |
+| M12 | May **AI-generated** (LLM) advice be shown directly to users, labelled "not yet verified", or must Prod Support approve it first? | Speed vs governance (links to D10). | P0 | Shown labelled; ticket path unchanged | Yes – shown labelled "AI suggestion – not verified" | ☑ |
 | M13 | Can several bots run at the same time on one machine? Does the wrapper run in the user's interactive session? | Process ownership, dialogs. | P1 (GG week 1) | One bot at a time, interactive session | Several different tasks can run at once via the wrapper, never the same task twice | ☑ |
 | M14 | Is a local copy of the incident package kept on the desktop if upload fails? Where, and for how long? | Reliability vs data on endpoint. | P2 | `%LOCALAPPDATA%\GenieGuard`, deleted after upload or 7 days | | ☐ |
 
