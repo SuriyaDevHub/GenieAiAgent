@@ -301,3 +301,52 @@ Do not add components that are not listed. Do not show real names, employee IDs,
 
 - **Side-by-side version:** "Now create a two-panel version: left panel 'Existing (As-Is)' – user runs batch file → wrapper menu → bot fails → window stuck → user fills template manually → emails Genie Support Mailbox → Prod Support searches S3 logs → manually creates Jira ticket (red 'manual bottleneck' labels); right panel = the future-state diagram above, simplified to its main boxes."
 - **Simplified executive version:** "Create a simplified version for executives with only 6 boxes: User & Task Menu → GenieGuard → AI Support Service (masking, triage) → Answer to user / Auto-rerun → Jira only for real bot defects → Outage alerts to owner teams."
+
+---
+
+## 3. Edit prompt – add fix verification and ticket follow-up to the generated v3 image
+
+Use with the generated v3 image attached (image-editing mode).
+
+```text
+Edit the attached architecture diagram. Keep the existing layout, style, colours, titles, trust
+boundaries, components, numbering 1–14 and legend EXACTLY as they are. Only make the changes below.
+All new arrows use the same style rules (solid = sync, dashed = async/polling) and continue the
+numbering from 15. Keep all text sharp, readable and correctly spelled.
+
+FIXES TO EXISTING ELEMENTS
+1. Trust Boundary 1: the second label "3 Launch & Monitor" is duplicated – rename the lower one to "Monitor & report".
+2. GG-6 "End-User Prompt & Dialog Box": change the buttons to [Done – Rerun now] [Raise Ticket] [Close].
+3. GG-7 "Action Executor": change the description to "Safe auto-rerun, user rerun after fix (linked to previous run), or submit ticket".
+
+NEW ELEMENTS
+4. Trust Boundary 1 – add two chips below GG-7:
+   "GG-8 Pending Incident Tracker – links the next run of the same task (24 h) to the open incident"
+   "GG-9 Run Outcome Reporter – sends success / failure of the linked rerun"
+   Add a second small dialog mock-up next to GG-6 titled "After ticket submit":
+   "Ticket GEN-456 raised • Genie L2 will respond within <SLA> • Email updates on every status change"
+5. Trust Boundary 3 (S3) – add two folder icons to the bucket list:
+   "incidents/outcome/{run_id}.json – rerun result"
+   "status/users/{user}/tickets.json – user's ticket status"
+6. Trust Boundary 4 (Central AI Support Service) – add two service boxes between "Notification & Integration Service" and "Dependency Monitor":
+   "Resolution Verifier – rerun success = RESOLVED • same error = FIX FAILED → ticket • no rerun in 24 h → follow-up email"
+   "Ticket Tracker & SLA Watch – Jira status sync, user updates, reopen, SLA reminders"
+7. Bottom of the diagram, above the "Failure category" strip, add a thin horizontal lifecycle strip titled "Incident lifecycle":
+   Detected → Diagnosed → Fix suggested → Rerun → Verified resolved
+   with a branch from "Rerun": "Fix failed" → "Ticket raised" → "L2 in progress" → "Resolved" → back to "Rerun" (dashed arrow)
+
+NEW NUMBERED FLOWS
+15  User applies the fix → clicks "Done – Rerun now" (or relaunches the task later) → GenieGuard reruns Bot.exe linked to the failed run (parent_run_id)
+16  GenieGuard GG-9 → incidents/outcome/{run_id}.json (S3 PUT, dashed)
+17  Intake Poller → Resolution Verifier: success → RESOLVED (verified) | same error → FIX FAILED → offer ticket | no rerun → follow-up email
+18  Raise Ticket → incidents/submitted → Notification & Integration Service → Jira: create ticket, user as reporter/watcher; duplicate → add user to existing ticket
+19  Immediate acknowledgement to user: dialog + email with ticket key and SLA (Graph Mail)
+20  Jira → Ticket Tracker (webhook / poll, dashed): Assigned, Needs info, Resolved → email/Teams to user + status/users/{user}/tickets.json → shown in GenieGuard at next launch
+21  Ticket resolved → user asked to rerun → result verified by flow 16–17 → close, or reopen ticket automatically
+22  Ticket Tracker → Teams reminder to Genie L2 when SLA is at risk (dotted)
+
+Add to the "Non-functional & guardrails" panel under Reliability:
+"• fixes verified by successful rerun • fix success rate tracked • tickets never lost (ack + SLA watch)"
+
+Do not change or remove anything else. Do not show real names, IDs, ISINs or URLs.
+```

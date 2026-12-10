@@ -522,3 +522,79 @@ Lifecycle: `incidents/` 30 days; `faiss/` keep last 5 versions.
 | N5 | Correlation thresholds acceptable (3 failures, 2 users, 15 min)? | Prod Support |
 | N6 | Who may declare / close an outage manually in the Review UI? | Prod Support lead |
 | N7 | Links for self-service: password reset, ICON access request, input template location | Prod Support / business |
+
+---
+
+## 16. Closing the loop – fix verification and ticket follow-up (added)
+
+Two gaps in the first version: (a) the service never learned whether a suggested fix actually
+worked, and (b) after "Raise ticket" the user had no visibility of L2 picking it up.
+
+### 16.1 How the service knows a fix worked
+
+A fix is **verified by evidence, not by assumption**: the next run of the same task by the same user.
+
+| Step | What happens |
+|---|---|
+| 1. Answer shown | Dialog buttons: **[Done – rerun now] [Raise ticket] [Close]**. GenieGuard writes a *pending incident* record locally (`%LOCALAPPDATA%\GenieGuard\pending.json`: task, incident_id, run_id, expires in 24 h). |
+| 2a. User fixes and clicks *Done – rerun now* | The same GenieGuard relaunches the bot with `parent_run_id` = failed run. The user does **not** need to stop GenieGuard or restart the task. |
+| 2b. User closes and starts the task again later via Wrapper.exe | The new GenieGuard finds the pending record for that task and links the new run (`parent_run_id`, `incident_id`). |
+| 3. Outcome reported | For every **linked** run, GenieGuard sends a small outcome record at the end – success or failure – to `incidents/outcome/{run_id}.json` (no log on success). |
+| 4. Resolution Verifier (central) | **Success** → incident `RESOLVED_VERIFIED` (by rerun). **Same error signature** → `FIX_FAILED` → dialog offers the pre-filled ticket at once ("The suggested fix didn't work – raise a ticket?"), unattended → ticket raised automatically. **Different error** → new incident linked to the old one. **No rerun within 24 h** → one follow-up email "Did you get it working? [Yes] [No – raise ticket]"; no answer in 3 days → `CLOSED_UNCONFIRMED`. |
+| 5. Optional confirmation | After a successful linked rerun (attended): one-click toast "Did this fix your issue? Yes / No". A *No* reopens the incident. |
+| 6. Learning | Each fix keeps a success rate per error signature. A verified answer whose success rate drops below 70 % (≥ 5 uses) is demoted from auto-advice and flagged for Prod Support review; only `RESOLVED_VERIFIED` cases promote a new answer to the verified cache. |
+
+```json
+// incidents/outcome/{run_id}.json
+{ "schema": 1, "run_id": "b77e…", "parent_run_id": "9f1c…", "incident_id": "INC-000123",
+  "bot": "IM_PROD", "result": "SUCCESS", "exit_code": 0, "signature": null,
+  "rerun_type": "user_after_fix", "ended_at": "2026-05-20T03:02:10+08:00" }
+```
+
+### 16.2 How the user knows L2 is handling the ticket
+
+| Stage | User sees | Source |
+|---|---|---|
+| Submit | Dialog: **"Ticket GEN-456 raised. The Genie L2 team will respond within <SLA>. You'll get email updates."** | Ticketing service response (status file) |
+| Duplicate | "This issue is already reported as **GEN-123** (in progress). You've been added to it and will get the updates." | Dedup by signature (open ticket) |
+| Acknowledgement | Email with ticket key, summary, SLA, link | Graph mail (user = reporter or watcher in Jira) |
+| Assigned / In progress | Email + Teams: "GEN-456 picked up by L2" | **Ticket Tracker** – Jira webhook (or 5-min poll) |
+| Needs info | Email: L2's question, reply link | Jira comment → Tracker |
+| Next task launch | GenieGuard banner: "Your ticket GEN-456 for IM PROD: In progress" | Tracker writes `status/users/{user_fp}/tickets.json` (masked, own tickets only) |
+| Resolved | Email: "GEN-456 resolved – please rerun the task" → the rerun is verified as in 16.1 → if it fails again the ticket is **reopened automatically** | Tracker + Resolution Verifier |
+| SLA watch | Not picked up within SLA → reminder to the L2 Teams channel; 2× SLA → Prod Support lead | Tracker |
+
+### 16.3 Incident lifecycle (complete)
+
+```mermaid
+stateDiagram-v2
+  [*] --> DETECTED
+  DETECTED --> DIAGNOSED
+  DIAGNOSED --> FIX_SUGGESTED: env / access / data / outage
+  DIAGNOSED --> TICKET_DRAFT: bot defect / unknown
+  FIX_SUGGESTED --> AWAITING_VERIFICATION: user fixes or auto-rerun
+  AWAITING_VERIFICATION --> RESOLVED_VERIFIED: linked rerun succeeds
+  AWAITING_VERIFICATION --> FIX_FAILED: same error again
+  AWAITING_VERIFICATION --> CLOSED_UNCONFIRMED: no rerun / no reply
+  FIX_FAILED --> TICKET_DRAFT
+  TICKET_DRAFT --> TICKET_OPEN: user submits (or auto when unattended)
+  TICKET_OPEN --> IN_PROGRESS: L2 picks up
+  IN_PROGRESS --> TICKET_RESOLVED
+  TICKET_RESOLVED --> AWAITING_VERIFICATION: user asked to rerun
+  RESOLVED_VERIFIED --> [*]
+```
+
+### 16.4 Other gaps closed in this revision
+
+| Gap | Fix |
+|---|---|
+| Successful runs were invisible | Outcome record for linked reruns (16.1); optionally all runs later for success-rate metrics |
+| Duplicate tickets when many users click *Raise ticket* | Dedup by signature → user added as watcher of the existing ticket |
+| No path back from Jira | Ticket Tracker (webhook / poll) → user updates, reopen, verified-answer promotion |
+| Central service unreachable | GenieGuard fallback: "Couldn't analyse automatically – email support" with run id; package retried later |
+| Unattended runs have no one to confirm | Outcome record is the confirmation; failed fix → automatic ticket |
+| End-of-run log (`logs/`) and incident package both arrive | Deduplicated by `run_id` |
+| User needs a Jira account to be reporter | If not, user is stored in a "Requester" field and all updates are sent by the Tracker by email (question G8) |
+
+New prerequisite questions: **G8** – do business users have Jira accounts (reporter / watcher)?
+**G9** – L2 first-response SLA to show users? **G10** – Jira webhooks allowed to the central server, or poll?
