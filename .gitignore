@@ -17,3 +17,4 @@ frontend/dist/
 !backend/src/genie_ai/samples/*.csv
 *.log
 !backend/src/genie_ai/samples/*.log
+*.tsbuildinfo

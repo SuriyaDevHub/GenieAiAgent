@@ -1,1 +1,0 @@
-{"root":["./src/App.tsx","./src/main.tsx","./src/api/client.ts","./src/api/useJob.ts","./src/pages/AuditPage.tsx","./src/pages/KbDocuments.tsx","./src/pages/KbImports.tsx","./src/pages/KbIndex.tsx","./src/pages/KbSearch.tsx","./src/pages/LogLab.tsx","./src/pages/Placeholder.tsx","./src/pages/common.tsx"],"version":"5.6.3"}
