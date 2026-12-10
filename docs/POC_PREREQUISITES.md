@@ -45,9 +45,9 @@
 
 | ID | Question | Why it matters | Pri | Default if no answer | Answer | Status |
 |---|---|---|---|---|---|---|
-| A1 | When is the log uploaded to S3: only at the end of a run, during the run, or right after an error? What happens if the bot **hangs** or the user **kills** it in Task Manager – is the log ever uploaded? | If logs only arrive at a clean end, hung or killed runs are never seen by the agent. This decides whether Genie changes are required. | P0 | Logs upload only at the end → hung/killed runs are out of scope until A6 is done | | ☐ |
-| A2 | Is a log file written once, or re-uploaded / appended under the same S3 key while the run continues? | Decides how the poller detects changes and avoids reading half-written logs. | P0 | Written once at the end | | ☐ |
-| A3 | Does Genie run the automation on its **UI thread**? Is that why the window freezes after an error? | Explains the "stuck window" problem; decides the C# fix. | P1 (Phase 0) | Yes – to be confirmed by code review | | ☐ |
+| A1 | When is the log uploaded to S3: only at the end of a run, during the run, or right after an error? What happens if the bot **hangs** or the user **kills** it in Task Manager – is the log ever uploaded? | If logs only arrive at a clean end, hung or killed runs are never seen by the agent. This decides whether Genie changes are required. | P0 | Logs upload only at the end → hung/killed runs are out of scope until A6 is done | Uploaded at the end of the run only. If the bot is stuck, the log stays local (never reaches S3) → GenieGuard must upload | ☑ |
+| A2 | Is a log file written once, or re-uploaded / appended under the same S3 key while the run continues? | Decides how the poller detects changes and avoids reading half-written logs. | P0 | Written once at the end | Uploaded once at the end | ☑ |
+| A3 | Does Genie run the automation on its **UI thread**? Is that why the window freezes after an error? | Explains the "stuck window" problem; decides the C# fix. | P1 (Phase 0) | Yes – to be confirmed by code review | Yes – automation runs on the WinForms UI thread (cause of the frozen window) | ☑ |
 | A4 | Does every bot use the same log format (`M/D/YYYY h:mm:ss AM [LEVEL] : message;`)? Are there other levels (WARN, FATAL, DEBUG)? Any bots with a different format? | Parser design and test coverage. | P0 | Same format for all bots | | ☐ |
 | A5 | Who owns the Genie code, how is it released to user machines, and can it take small changes during the POC (fail-fast, early log upload, heartbeat, background thread)? | Many improvements (stuck window, hung runs, in-app result display) need small C# changes. | P0 | No Genie changes in the POC – agent works from S3 only | | ☐ |
 | A6 | If changes are possible: can Genie (a) stop after N identical errors in a row, (b) upload the log immediately on error / crash / exit, (c) write a heartbeat to S3, (d) show a message instead of freezing? | Fixes the stuck window and makes hung runs visible. | P1 (Phase 1) | Recommended for Genie backlog, not a POC dependency | | ☐ |
@@ -55,14 +55,14 @@
 | A8 | Is there a stable **run ID**, or can one be added to the log header (run ID, bot, user, machine, version)? | Today a run is detected from the `Bot triggered` line; a real run ID is more reliable. | P2 | Derive run ID from S3 key + "Bot triggered" line | | ☐ |
 | A9 | What time zone are log timestamps in? Why do some lines appear out of order (2:16:20 after 2:17:26)? | Correct times in tickets; ordering logic. | P1 (Phase 1) | Local machine time; order by line number | | ☐ |
 | A10 | Are screenshots or other artefacts (input workbooks, output files) produced on error and stored anywhere? | Extra diagnosis context; extra PII risk. | P2 | Not used in the POC | | ☐ |
-| A11 | Does the bot run attended (user watching) or unattended (scheduled / overnight)? | Decides whether user notification is immediate or next-morning, and who reruns. | P1 (Phase 0) | Attended, on the user's machine | | ☐ |
+| A11 | Does the bot run attended (user watching) or unattended (scheduled / overnight)? | Decides whether user notification is immediate or next-morning, and who reruns. | P1 (Phase 0) | Attended, on the user's machine | Both attended and unattended runs | ☑ |
 
 ## B. Logs and AWS S3 — Owner: Genie team / Cloud team
 
 | ID | Question | Why it matters | Pri | Default if no answer | Answer | Status |
 |---|---|---|---|---|---|---|
-| B1 | Bucket name(s), region, and the **key layout** – e.g. `logs/<bot>/<yyyy-mm-dd>/<machine or user>/<run>.log`? One file per run or per day? | Poller listing strategy, run detection, user identification. | P0 | — (must be answered) | | ☐ |
-| B2 | Typical and maximum log size; number of log files per day; failed runs per day? | Poller sizing, cost, token budget. | P1 (Phase 0) | < 5 MB per file, < 1,000 files/day | | ☐ |
+| B1 | Bucket name(s), region, and the **key layout** – e.g. `logs/<bot>/<yyyy-mm-dd>/<machine or user>/<run>.log`? One file per run or per day? | Poller listing strategy, run detection, user identification. | P0 | — (must be answered) | Similar to logs/<bot>/<date>/<user or machine>/<file>.log – exact layout to confirm | ◐ |
+| B2 | Typical and maximum log size; number of log files per day; failed runs per day? | Poller sizing, cost, token budget. | P1 (Phase 0) | < 5 MB per file, < 1,000 files/day | About 5 failures per day | ☑ |
 | B3 | Log retention period in S3? | Back-fill window, links in Jira that must stay valid, golden-corpus collection. | P1 (Phase 0) | ≥ 30 days | | ☐ |
 | B4 | Can we get a **read-only IAM role** (`s3:ListBucket`, `s3:GetObject` on the log prefix) for the POC host, instead of access keys? | Security; current config has access keys. | P0 | — (must be answered) | | ☐ |
 | B5 | Is the bucket encrypted with KMS? Do we need `kms:Decrypt` too? | Access setup. | P1 (Phase 0) | SSE-S3, no extra permission | | ☐ |
@@ -74,11 +74,11 @@
 
 | ID | Question | Why it matters | Pri | Default if no answer | Answer | Status |
 |---|---|---|---|---|---|---|
-| C1 | How do we know **which user and machine** ran a bot (S3 key, log line, Windows user path)? How do we map that to the user's email / Teams ID (AD lookup, a mapping file)? | Needed to notify the user and for the "multi-user → higher priority" rule. | P0 | Mapping file maintained by Prod Support | | ☐ |
+| C1 | How do we know **which user and machine** ran a bot (S3 key, log line, Windows user path)? How do we map that to the user's email / Teams ID (AD lookup, a mapping file)? | Needed to notify the user and for the "multi-user → higher priority" rule. | P0 | Mapping file maintained by Prod Support | User id and name are in the log; mapping to email to confirm (round 2) | ◐ |
 | C2 | Channel for user notifications: **email**, **Teams** (incoming webhook / Power Automate / Graph), or both? What is allowed? | Integration design. | P1 (Phase 5) | Email only | | ☐ |
 | C3 | What should the user be told, and when? (a) "error detected, being analysed", (b) advice such as "rerun", (c) ticket created, (d) ticket resolved | Notification design and volume. | P1 (Phase 5) | (b), (c), (d) | | ☐ |
 | C4 | May users get advice **directly** when it comes from an approved rule or an earlier approved answer, or must Prod Support approve every message? | Speed vs control. | P1 (Phase 5) | Direct for approved rules/answers; LLM-generated advice only after review | | ☐ |
-| C5 | After "rerun recommended", **who reruns** – the user or Prod Support? | Message wording and process. | P1 (Phase 4) | The user | | ☐ |
+| C5 | After "rerun recommended", **who reruns** – the user or Prod Support? | Message wording and process. | P1 (Phase 4) | The user | Automated rerun wanted where possible | ☑ |
 | C6 | Should users still be able to report an issue themselves (e.g. a "Report issue" button or email), in addition to automatic detection? | Covers failures without error lines; extra intake path. | P2 | Existing email route stays as is | | ☐ |
 | C7 | For a known widespread issue (e.g. ICON down), may we send one **broadcast** to all affected users? | Reduces duplicate reports. | P2 | Yes, to affected users only | | ☐ |
 
@@ -101,7 +101,7 @@
 
 | ID | Question | Why it matters | Pri | Default if no answer | Answer | Status |
 |---|---|---|---|---|---|---|
-| E1 | Which **LLM** and **embedding** models are available? Context size, embedding dimension (config says 1536)? | Model choice, FAISS index setup. | P0 | — (must be answered) | | ☐ |
+| E1 | Which **LLM** and **embedding** models are available? Context size, embedding dimension (config says 1536)? | Model choice, FAISS index setup. | P0 | — (must be answered) | GPT model(s) + text-embedding small / large; exact model, price, budget to confirm | ◐ |
 | E2 | **Price** per 1k input/output tokens per model, and how is it charged (per team, per call, monthly)? | Cost estimate and budget. | P0 | — | | ☐ |
 | E3 | Rate limits / quotas (requests per minute, tokens per day)? | Batching for index build, throttling. | P1 (Phase 3) | 60 RPM | | ☐ |
 | E4 | POC **token budget** (daily / total) and who approves spending above it? | `DAILY_TOKEN_BUDGET`, kill switch. | P0 | — | | ☐ |
@@ -115,7 +115,7 @@
 
 | ID | Question | Why it matters | Pri | Default if no answer | Answer | Status |
 |---|---|---|---|---|---|---|
-| F1 | Can we get a **Jira export** of past Genie support tickets? How many tickets, which years? | Knowledge base for "similar past tickets". | P0 | — (must be answered) | | ☐ |
+| F1 | Can we get a **Jira export** of past Genie support tickets? How many tickets, which years? | Knowledge base for "similar past tickets". | P0 | — (must be answered) | Export exists; count unknown | ◐ |
 | F2 | Which fields are reliable – summary, description, root cause, resolution, component, bot name? Is the resolution actually written down, or just "fixed"? | Decides how useful FAISS search will be. | P0 | Summary + resolution only | | ☐ |
 | F3 | Are past tickets linked to the S3 log or error text, so we can match them to error signatures? | Builds the signature cache and evaluation set. | P1 (Phase 3) | No link – match by text | | ☐ |
 | F4 | Is there an existing known-errors list / runbook / FAQ for Genie? | Seeds the rule table → 0-token diagnoses from day one. | P1 (Phase 4) | None – build with L2 SME | | ☐ |
@@ -127,7 +127,7 @@
 | ID | Question | Why it matters | Pri | Default if no answer | Answer | Status |
 |---|---|---|---|---|---|---|
 | G1 | Jira **Cloud** or **Server/Data Center**? Auth method (API token / Personal Access Token / service account)? | Integration code; config has a password field today. | P0 | Server/DC with PAT | | ☐ |
-| G2 | Is there a **test project** the POC may write to? | Phases 6–7 testing without touching the real queue. | P0 | — | | ☐ |
+| G2 | Is there a **test project** the POC may write to? | Phases 6–7 testing without touching the real queue. | P0 | — | Test project in Jira ("gojira") can be used | ☑ |
 | G3 | Target project key, issue type, **mandatory fields**, components, labels (`genie-…`), priority scheme for the L2 queue? | Ticket payload. | P1 (Phase 6) | — | | ☐ |
 | G4 | Attachment size limits and allowed file types? | Masked log excerpt attachment. | P1 (Phase 6) | 10 MB, `.txt` | | ☐ |
 | G5 | Rules for duplicates: comment on the existing ticket, or link a new one? When is priority raised (number of users / runs)? | Dedup logic (`multi_user_priority_threshold` = 3). | P1 (Phase 6) | Comment on existing; raise at 3 users | | ☐ |
@@ -164,7 +164,7 @@
 
 | ID | Question | Why it matters | Pri | Default if no answer | Answer | Status |
 |---|---|---|---|---|---|---|
-| K1 | Where does the POC run (VM, container, AWS EC2, on-prem server)? Windows or Linux? | Setup, scheduler, paths. | P0 | — (must be answered) | | ☐ |
+| K1 | Where does the POC run (VM, container, AWS EC2, on-prem server)? Windows or Linux? | Setup, scheduler, paths. | P0 | — (must be answered) | Windows Server | ☑ |
 | K2 | Can that host reach: S3, the AI platform, Jira, SMTP/Graph, and (if needed) Teams? Proxy settings, internal CA certificates (`VERIFY_TLS`)? | Every integration depends on it. | P0 | — | | ☐ |
 | K3 | Python version allowed; access to PyPI or an internal mirror (`faiss-cpu`, `boto3`, `streamlit`, …)? | Dependencies. | P0 | Python 3.11, internal mirror | | ☐ |
 | K4 | Can the review screen (Streamlit, port 8501) be opened by reviewers from their machines? | HITL access. | P1 (Phase 5) | Internal network only | | ☐ |
@@ -177,26 +177,26 @@ See [`DESKTOP_INTEGRATION.md`](DESKTOP_INTEGRATION.md).
 
 | ID | Question | Why it matters | Pri | Default if no answer | Answer | Status |
 |---|---|---|---|---|---|---|
-| M1 | Can the **wrapper batch file** be changed to start `GenieGuard.exe` (which then starts the bot)? Who owns it and how is it released? | The whole desktop design hangs on this one-line change. | P0 | — (must be answered) | | ☐ |
-| M2 | Can an extra `.exe` (GenieGuard + `guard.json` + `rules.yaml`) be shipped through the **same task download** as the bots? | Zero-install deployment to users. | P0 | Yes | | ☐ |
-| M3 | Does each bot write a **local log file** before / while uploading to S3? Path and naming? Is it written line by line (flushed) or at the end? | GenieGuard tails the local log to detect errors in real time. | P0 | Local log written line by line | | ☐ |
-| M4 | Do bots return a **non-zero exit code** on failure, or always 0? | Failure detection. | P1 (GG week 1) | Always 0 → rely on log + hang detection | | ☐ |
-| M5 | How does the bot get **S3 credentials** on the desktop today (embedded keys, profile, role, STS)? Can the same mechanism allow write to `incidents/incoming/` and read of `incidents/status/`? | S3-mailbox channel; security review. | P0 | — (must be answered) | | ☐ |
+| M1 | Can the **wrapper batch file** be changed to start `GenieGuard.exe` (which then starts the bot)? Who owns it and how is it released? | The whole desktop design hangs on this one-line change. | P0 | — (must be answered) | Yes – our team owns the wrapper and can change it | ☑ |
+| M2 | Can an extra `.exe` (GenieGuard + `guard.json` + `rules.yaml`) be shipped through the **same task download** as the bots? | Zero-install deployment to users. | P0 | Yes | Yes | ☑ |
+| M3 | Does each bot write a **local log file** before / while uploading to S3? Path and naming? Is it written line by line (flushed) or at the end? | GenieGuard tails the local log to detect errors in real time. | P0 | Local log written line by line | Yes – in the task folder on C:, written line by line | ☑ |
+| M4 | Do bots return a **non-zero exit code** on failure, or always 0? | Failure detection. | P1 (GG week 1) | Always 0 → rely on log + hang detection | Non-zero on failure | ☑ |
+| M5 | How does the bot get **S3 credentials** on the desktop today (embedded keys, profile, role, STS)? Can the same mechanism allow write to `incidents/incoming/` and read of `incidents/status/`? | S3-mailbox channel; security review. | P0 | — (must be answered) | Keys are fetched from the Genie server with a passkey; scope / lifetime to confirm (round 2) | ◐ |
 | M6 | Alternatively, can desktops reach a central **HTTPS** endpoint (firewall, proxy, Windows auth)? | Option B channel. | P2 | Not in POC | | ☐ |
-| M7 | Target .NET version and Windows versions on user machines; are Windows toast notifications allowed? | GenieGuard build. | P1 (GG week 1) | .NET Framework 4.8, Windows 10/11, toasts allowed | | ☐ |
+| M7 | Target .NET version and Windows versions on user machines; are Windows toast notifications allowed? | GenieGuard build. | P1 (GG week 1) | .NET Framework 4.8, Windows 10/11, toasts allowed | Users on Windows 11; bot .NET version to be checked (default: build GenieGuard on .NET Framework 4.8) | ◐ |
 | M8 | **Code signing** and antivirus / EDR allow-listing for a tool that starts, monitors and kills processes and uploads files? Lead time? | Can block rollout. | P0 | Signing cert available; EDR request takes 2 weeks | | ☐ |
-| M9 | Is it safe to **stop a stuck bot** (kill process tree)? Should GenieGuard also close the target app (ICON)? Any bots where stopping mid-run is dangerous? | Hang handling. | P1 (GG week 2) | Stop bot only, with user consent; never touch target apps | | ☐ |
+| M9 | Is it safe to **stop a stuck bot** (kill process tree)? Should GenieGuard also close the target app (ICON)? Any bots where stopping mid-run is dangerous? | Hang handling. | P1 (GG week 2) | Stop bot only, with user consent; never touch target apps | Yes – exit the stuck process and restart after diagnosis | ☑ |
 | M10 | Hang thresholds per bot: longest normal step, normal run time? | Avoid false "stuck" alerts. | P1 (GG week 2) | UI not responding 60 s, no log 5 min, 3 identical errors | | ☐ |
 | M11 | May the result dialog show the user **their own** unmasked run details (e.g. which ISIN failed), or masked only? | User usefulness vs data rules. | P1 (Phase 5) | Masked only | | ☐ |
 | M12 | May **AI-generated** (LLM) advice be shown directly to users, labelled "not yet verified", or must Prod Support approve it first? | Speed vs governance (links to D10). | P0 | Shown labelled; ticket path unchanged | | ☐ |
-| M13 | Can several bots run at the same time on one machine? Does the wrapper run in the user's interactive session? | Process ownership, dialogs. | P1 (GG week 1) | One bot at a time, interactive session | | ☐ |
+| M13 | Can several bots run at the same time on one machine? Does the wrapper run in the user's interactive session? | Process ownership, dialogs. | P1 (GG week 1) | One bot at a time, interactive session | Several different tasks can run at once via the wrapper, never the same task twice | ☑ |
 | M14 | Is a local copy of the incident package kept on the desktop if upload fails? Where, and for how long? | Reliability vs data on endpoint. | P2 | `%LOCALAPPDATA%\GenieGuard`, deleted after upload or 7 days | | ☐ |
 
 ## L. Scope, governance and timeline — Owner: Manager / Sponsor
 
 | ID | Question | Why it matters | Pri | Default if no answer | Answer | Status |
 |---|---|---|---|---|---|---|
-| L1 | Which **bots and users** are in the pilot (suggest 1–2 bots with frequent failures, e.g. IM PROD)? | Focus, rule table, data collection. | P0 | IM PROD | | ☐ |
+| L1 | Which **bots and users** are in the pilot (suggest 1–2 bots with frequent failures, e.g. IM PROD)? | Focus, rule table, data collection. | P0 | IM PROD | Pilot: ~10 users; IM PROD + 1 other bot to confirm | ◐ |
 | L2 | Team capacity: developers, % time of Genie dev, L2 SME, InfoSec reviewer? | 7-week plan is realistic only with these people. | P0 | 1–2 devs full-time + part-time SMEs | | ☐ |
 | L3 | Target dates: POC start, pilot, go/no-go review? Any freeze periods? | Plan dates. | P1 (Phase 0) | 7 weeks from access granted | | ☐ |
 | L4 | Who signs off at the end of each phase and at go/no-go? | Governance. | P1 (Phase 0) | Sponsor + Prod Support lead | | ☐ |
