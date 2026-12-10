@@ -5,6 +5,224 @@ Excalidraw AI, draw.io AI, etc.).
 
 ---
 
+## 000. Full system design version (v5 – latest, row-aligned and scenario-coloured for readability)
+
+Why v5: in v4 the arrows between the GenieGuard modules, the dialogs, the S3 folders and the AI service
+crossed each other and the numbers were scattered. v5 fixes this with three layout rules:
+(1) **row alignment** – each GenieGuard module sits on the same horizontal row as the S3 folder it uses and the central service that answers it, so every exchange is a straight left-right arrow;
+(2) **scenario colours** – each scenario has its own arrow colour and step letters (A1, B1 …);
+(3) **dialogs moved** out of the middle into a "What the user sees" strip at the bottom.
+
+```text
+Create a system-design-grade architecture diagram, landscape 16:9, very high resolution, in the style of a
+cloud/enterprise reference architecture used in design reviews. READABILITY IS THE TOP PRIORITY.
+
+TITLE: "Genie Bot – Future State Architecture: Agentic AI L1 Production Support"
+SUBTITLE: "C#/.NET RPA bots on user desktops • central AI triage service • AWS S3 • internal AI platform • closed-loop resolution"
+
+=====================================================================
+LAYOUT RULES (follow strictly)
+=====================================================================
+- Overall structure, top to bottom:
+    (a) Title
+    (b) LAUNCH BAR (one horizontal row across the top)
+    (c) MAIN GRID: 4 vertical columns × 7 horizontal rows
+    (d) "What the user sees" strip (4 dialog mock-ups)
+    (e) Incident lifecycle strip
+    (f) Bottom row: Legend (left) • Failure category strip (centre) • Non-functional panel (right)
+- MAIN GRID columns, left to right, each drawn as a dashed TRUST BOUNDARY with its title at the top:
+    Column 1 "TB1 – User Desktop (Windows 11): GenieGuard"        (blue)
+    Column 2 "TB3 – AWS S3 bucket (encrypted) – message folders"   (teal)
+    Column 3 "TB4 – Central AI Support Service (Windows Server, Python)" (purple)
+    Column 4 "TB5 – Internal Organisation Services"               (orange)
+- MAIN GRID rows: each row is a thin, very light grey horizontal band with a row label on the far left
+  (R1 … R7). Every box in a row is vertically centred on that row.
+- ARROWS between columns are STRAIGHT HORIZONTAL lines inside their row. No diagonal arrows. No arrow may
+  cross another row or pass behind a box. Vertical arrows are allowed only INSIDE a column.
+- Each arrow carries a coloured step badge (e.g. "B2") plus a short label "protocol – payload".
+- Leave generous whitespace between columns (at least the width of a badge + label).
+- Flat style, white background, rounded rectangles for services, cylinders for data stores, folder icons
+  for S3 folders, person icons for actors, generic icons only (no logos). All text large, sharp, correctly spelled.
+
+=====================================================================
+SCENARIO COLOURS (arrows and step badges)
+=====================================================================
+  A  Launch & pre-flight        – BLUE
+  B  Detect & diagnose          – PURPLE
+  C  Fix & verify               – GREEN
+  D  Ticket & follow-up         – RED
+  E  Dependency outage          – ORANGE
+  F  Learning                   – GREY
+Arrow style: solid = synchronous call, dashed = asynchronous / polling / event, dotted = monitoring / reminder.
+Data tags on arrows: small grey "RAW" tag on desktop → S3 incident upload; small red "MASKED" tag on every
+arrow leaving the central service.
+
+=====================================================================
+(b) LAUNCH BAR – top row, left to right, blue arrows, inside a dashed boundary "TB1 – User Desktop" that
+continues down into Column 1, with a small grey boundary "TB2 – Existing Genie Platform" on the right end
+=====================================================================
+ [Business Ops User] --A1--> [Genie batch file] --A1--> [Wrapper.exe (launcher)] --A2--> [Bot task list
+ (tasks allocated to the user)] --A2--> [Task package on C:\ : Bot.exe + config + GenieGuard.exe + guard.json + rules.yaml]
+ TB2 box at the right end: [Genie Server – task allocation • task package distribution • scoped S3 credentials (passkey)]
+ with a dashed blue arrow from Genie Server back to Wrapper.exe and Task package labelled "A1/A2 HTTPS download".
+ A short vertical blue arrow "A3 start" goes from the Task package down into Column 1, row R1.
+
+=====================================================================
+(c) MAIN GRID – row by row (Column 1 | Column 2 | Column 3 | Column 4)
+=====================================================================
+R1 "Pre-flight"
+  C1: [GG-4 Pre-flight Dependency Check]
+  C2: [status/dependencies.json – live dependency status]
+  C3: [Dependency Monitor – health probes • outage correlation • outage lifecycle]
+  C4: [Bot dependencies – REST APIs, ICON, SSO]
+  Arrows: C2 → C1 "A3 S3 GET – outage status" (blue, dashed)
+          C3 → C2 "E3 S3 PUT – outage open / recovered" (orange)
+          C3 → C4 "E1 HTTPS – health probes" (orange, dotted)
+
+R2 "Run & watch" (local only – no S3)
+  C1: [GG-1 Process Supervisor – child process, exit code] → launches → [Bot.exe – WinForms RPA (ICON, Excel, APIs)]
+      [Local log file] (cylinder) with dashed arrow to [GG-2 Log Tailer – read-only, line by line]
+      [GG-3 Hang & Loop Detector – Not Responding, no log, repeated error]
+      Note chip: "GenieGuard is a separate process – stays responsive when the bot freezes; never blocks the bot"
+  C2: empty
+  C3: [Review & Status Web UI (Prod Support)]
+  C4: [Prod Support (L1)] [Genie L2 Team] [Dependency Owner Teams] (person icons)
+  Arrows: inside C1 only: "A4 launch & monitor", "B1 error / hang / loop → stop bot (consent if attended)" (purple)
+
+R3 "Report incident"
+  C1: [GG-5 Incident Packager & Uploader – log + meta.json, run_id]
+  C2: [incidents/incoming/{run_id}]
+  C3: TOP of a tall box [AI Triage Pipeline] that spans rows R3 and R4. Inside it, top to bottom:
+        "Intake Poller (15–30 s, dedup by run_id)"
+        "Log Parser – stack trace, failed step, write-step flag"
+        "PII Masking + Egress Leak Gate (fail-closed)" (red shield)
+        "Triage chain: 1 Dependency outage → 2 Verified-answer cache → 3 Rule engine → 4 Vector search (FAISS) → 5 LLM only if needed (1 call, JSON)"
+        "Token Budget & Metering – per-incident / daily cap • kill switch"
+        "Decision Engine & Template Generator – category → action, pre-filled ticket"
+  C4: [Internal AI Platform – GPT + text-embedding (OpenAM token)]
+  Arrows: C1 → C2 "B2 S3 PUT – incident package" (purple, RAW tag)
+          C2 → C3 "B3 S3 GET – poll new incidents" (purple, dashed)
+          C3 → C4 "B4 HTTPS – LLM / embedding call, only on miss" (purple, MASKED tag), with a return arrow "JSON result"
+
+R4 "Answer to user"
+  C1: [GG-6 Result Poller & Dialog]
+  C2: [incidents/status/{run_id}.json – diagnosis & actions]
+  C3: BOTTOM of the AI Triage Pipeline box (Decision Engine)
+  C4: empty
+  Arrows: C3 → C2 "B5 S3 PUT – answer" (purple, MASKED tag)
+          C2 → C1 "B6 S3 GET – poll answer → show Result dialog (see screen 1)" (purple, dashed)
+
+R5 "Fix & verify"
+  C1: [GG-7 Action Executor – safe auto-rerun / user 'Done – Rerun now' / relaunch later]
+      [GG-8 Pending Incident Tracker – links next run of the same task (24 h) to the open incident]
+      [GG-9 Run Outcome Reporter – success / failure of the linked rerun]
+  C2: [incidents/outcome/{run_id}.json – rerun result]
+  C3: [Resolution Verifier – success = RESOLVED • same error = FIX FAILED → offer ticket • no rerun in 24 h → follow-up email]
+  C4: [Microsoft 365 – Graph Mail + Teams]
+  Arrows: inside C1: "C1 rerun linked to failed run (parent_run_id)" (green)
+          C1 → C2 "C2 S3 PUT – outcome" (green)
+          C2 → C3 "C3 S3 GET – verify" (green, dashed)
+          C3 → C4 "C4 Graph Mail – follow-up if no rerun" (green, MASKED tag)
+          From Resolution Verifier a short vertical red arrow down to R6 labelled "FIX FAILED → D1"
+
+R6 "Raise ticket"
+  C1: [GG-7 Action Executor – submit reviewed ticket]
+  C2: [incidents/submitted/{run_id} – user-reviewed ticket]
+  C3: [Notification & Integration Service – Jira create / dedup, attach masked log, email, Teams]
+  C4: [Jira (gojira) – Genie L2 queue]  and  [Active Directory (LDAP) – employee no. → email]
+  Arrows: C1 → C2 "D1 S3 PUT – submit" (red)
+          C2 → C3 "D2 S3 GET" (red, dashed)
+          C3 → C4 Jira "D3 Jira REST (PAT) – create or add user to existing ticket" (red, MASKED tag)
+          C3 → C4 AD "D4 LDAP – user email" (red)
+          C3 → C2-R4 is NOT drawn; instead the acknowledgement is written in R7
+
+R7 "Ticket follow-up"
+  C1: [GG-6 Ticket banner at next launch]
+  C2: [status/users/{user}/tickets.json – user's ticket status]
+  C3: [Ticket Tracker & SLA Watch – Jira status sync, user updates, auto-reopen, SLA reminders]
+  C4: (same Jira box, extended down) and (same Microsoft 365 box, extended down) – or small repeated icons
+  Arrows: C4 Jira → C3 "D5 webhook / poll – Assigned, Needs info, Resolved" (red, dashed)
+          C3 → C2 "D6 S3 PUT – ticket status" (red, MASKED tag)
+          C2 → C1 "D7 S3 GET – show 'GEN-456: In progress' (see screen 4)" (red, dashed)
+          C3 → C4 M365 "D8 Graph Mail / Teams – ack with ticket key + SLA, status emails" (red, MASKED tag)
+          C3 → C4 Teams "D9 SLA-at-risk reminder to Genie L2" (red, dotted)
+          From Ticket Tracker a short vertical green arrow up to R5 labelled "D10 resolved → user reruns → verified (C2–C3)"
+
+Data stores row (below R7, inside Column 3 only):
+  Cylinder [SQL Server – genie_ai: runs, incidents, outcomes, tickets, signatures, dependency incidents, audit, token usage]
+  Cylinder [FAISS index – local disk, masked ticket embeddings]
+  Config chips: "rules.yaml • dependencies.yaml • masking.yaml"
+  Box [Feedback Loop – verified fixes → cache • fix success rate • resolved tickets → index]
+  In Column 2 on the same row: [faiss/v{n} – index snapshots]
+  Arrows: Feedback Loop → SQL / FAISS "F1 approved by Prod Support in Review UI" (grey)
+          Feedback Loop → faiss/v{n} "F2 S3 PUT – snapshot" (grey, MASKED tag)
+  Outage alert: from Dependency Monitor (R1) a short orange vertical arrow inside Column 3 down to
+  Notification service is NOT drawn; instead draw an orange arrow in R1 from Dependency Monitor to
+  Column 4 people "E2 one alert to Prod Support & owner team (Teams/email)". And a note on R1: "E4 recovered → users notified, safe reruns released".
+
+=====================================================================
+(d) "WHAT THE USER SEES" strip – 4 small Windows-style dialog mock-ups in a row, numbered screens,
+connected by thin grey arrows, each with the scenario badge that produces it
+=====================================================================
+ Screen 1 (B6) "Result":
+   "Not a bot problem – Pricing API unavailable since 09:10. Owner team informed."
+   Buttons: [Done – Rerun now] [Raise Ticket] [Close]
+ Screen 2 (C3) "Verified":
+   "Rerun completed successfully – issue resolved. Thank you!"   Button: [OK]
+ Screen 3 (D3/D8) "Ticket raised":
+   "Ticket GEN-456 raised. Genie L2 will respond within <SLA>. You will get email updates."   Button: [OK]
+ Screen 4 (D7) "Next launch banner":
+   "Your ticket GEN-456 for IM PROD: In progress"
+
+=====================================================================
+(e) INCIDENT LIFECYCLE strip (thin, green)
+=====================================================================
+ Detected → Diagnosed → Fix suggested → Rerun → Verified resolved
+ Branch from "Rerun": Fix failed → Ticket raised → L2 in progress → Resolved → dashed arrow back to "Rerun"
+
+=====================================================================
+(f) BOTTOM ROW
+=====================================================================
+LEGEND (left): arrow styles (solid / dashed / dotted), the six scenario colours with names (A–F),
+RAW and MASKED tags, dashed trust boundary.
+
+FAILURE CATEGORY strip (centre) titled "Failure category → owner → action", six coloured cards:
+  "External dependency → owner team → wait & auto-rerun (no bot ticket)"
+  "User machine → user → guided self-fix"
+  "Access → user / access team → reset or request"
+  "Data / input → user → fix input & rerun"
+  "Bot defect → Genie L2 → Jira ticket"
+  "Unknown → L2 → investigate"
+
+NON-FUNCTIONAL & GUARDRAILS panel (right):
+  "Security: PII masked before any egress • fail-closed leak gate • least-privilege S3 keys • secrets only on server"
+  "AI safety: logs = untrusted data • JSON schema output • AI advises, rules act"
+  "Reliability: GenieGuard never blocks the bot • email fallback • idempotent run_id • fixes verified by rerun • tickets acknowledged + SLA watch"
+  "Cost: 0 tokens for most failures • ~2k tokens per AI diagnosis • daily cap + kill switch"
+  "Observability: audit trail • token metering • fix success rate • ticket-avoidance metrics"
+  "Latency: answer to user < 60 s"
+
+=====================================================================
+SCENARIO GUIDE (small numbered text box at the top-right, under the title)
+=====================================================================
+ A Launch: A1 run batch → Wrapper • A2 pick task → package to C:\ • A3 pre-flight outage check • A4 launch & monitor bot
+ B Diagnose: B1 detect & stop • B2 upload • B3 intake • (mask + triage) • B4 LLM only if needed • B5 answer • B6 dialog
+ C Verify: C1 linked rerun • C2 outcome • C3 verified / fix failed • C4 follow-up email
+ D Ticket: D1 submit • D2 intake • D3 Jira • D4 AD • D5 Jira status • D6–D7 status to user • D8 emails • D9 SLA reminder • D10 resolved → rerun
+ E Outage: E1 probes • E2 one alert • E3 status file • E4 recovered → rerun
+ F Learn: F1 approve → cache + index • F2 snapshot
+
+Do not add components that are not listed. Do not draw diagonal arrows between columns.
+Do not show real names, employee numbers, ISINs, hostnames or URLs.
+```
+
+### If the image is still too dense
+Generate it as two images with the same prompt, adding at the end:
+- Image 1: "Draw only the LAUNCH BAR, rows R1–R4, screen 1, legend and scenario guide (scenarios A, B, E)."
+- Image 2: "Draw only rows R5–R7, the data stores row, screens 2–4, lifecycle strip and failure category strip (scenarios C, D, F)."
+
+---
+
 ## 00. Full system design version (v4 – latest, includes fix verification and ticket follow-up)
 
 ```text
