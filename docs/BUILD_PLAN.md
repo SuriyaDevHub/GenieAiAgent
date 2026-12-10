@@ -9,6 +9,8 @@
 
 ---
 
+> **POC schedule:** the dated plan to 30 Jan 2027 is in [`POC_TIMELINE.md`](POC_TIMELINE.md); it supersedes the sprint plan below for the POC.
+
 ## 1. What we are building
 
 | Part | Description |

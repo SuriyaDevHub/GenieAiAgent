@@ -1,0 +1,391 @@
+"""Knowledge-base use cases: import Jira CSV, preprocess, embed, index, search."""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import numpy as np
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session
+
+from genie_ai.config import Settings, get_settings
+from genie_ai.db import (
+    EmbeddingCache,
+    IndexVersion,
+    Job,
+    KbDocument,
+    KbImport,
+    audit,
+    session_scope,
+    utcnow,
+)
+from genie_ai.kb.embeddings import get_embedder
+from genie_ai.kb.jira_import import read_csv, row_to_fields, suggest_mapping, validate_mapping
+from genie_ai.kb.preprocess import PreparedDoc, prepare_document
+from genie_ai.kb.vector_index import active_index, build_index, save_index
+from genie_ai.masking.masker import LeakGate, get_masker
+
+
+class KbError(Exception):
+    pass
+
+
+# ── Jobs ─────────────────────────────────────────────────────────────────────────────
+_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kb-job")
+
+
+def submit_job(kind: str, user: str, fn: Callable[[int], dict]) -> int:
+    with session_scope() as s:
+        job = Job(kind=kind, created_by=user)
+        s.add(job)
+        s.flush()
+        job_id = job.id
+
+    def run() -> None:
+        _update_job(job_id, status="running", message="started")
+        try:
+            result = fn(job_id)
+            _update_job(job_id, status="succeeded", progress=1.0, message="done", result=result, finished=True)
+        except Exception as exc:  # noqa: BLE001 – reported to the UI
+            _update_job(job_id, status="failed", message=str(exc)[:2000], finished=True)
+
+    _executor.submit(run)
+    return job_id
+
+
+def _update_job(job_id: int, finished: bool = False, **fields) -> None:
+    with session_scope() as s:
+        job = s.get(Job, job_id)
+        if job is None:
+            return
+        for k, v in fields.items():
+            setattr(job, k, v)
+        if finished:
+            job.finished_at = utcnow()
+
+
+# ── Imports ──────────────────────────────────────────────────────────────────────────
+def _prepare_kwargs(settings: Settings) -> dict:
+    return dict(
+        masker=get_masker(),
+        leak_gate=LeakGate(get_masker()),
+        library_namespaces=settings.library_namespaces,
+        include_statuses=settings.kb_include_statuses,
+        require_resolution_text=settings.kb_require_resolution_text,
+        max_chars=settings.kb_doc_max_chars,
+    )
+
+
+def create_import(filename: str, data: bytes, user: str) -> KbImport:
+    settings = get_settings()
+    table = read_csv(data)
+    with session_scope() as s:
+        imp = KbImport(
+            filename=filename[:255],
+            uploaded_by=user,
+            row_count=len(table.rows),
+            columns=table.columns,
+            mapping=suggest_mapping(table.columns),
+            filters={
+                "include_statuses": settings.kb_include_statuses,
+                "require_resolution_text": settings.kb_require_resolution_text,
+            },
+        )
+        s.add(imp)
+        s.flush()
+        settings.uploads_dir.mkdir(parents=True, exist_ok=True)
+        path = settings.uploads_dir / f"import_{imp.id}.csv"
+        path.write_bytes(data)
+        imp.raw_path = str(path)
+        audit(s, user, "kb.import.uploaded", "kb_import", imp.id, rows=imp.row_count, filename=imp.filename)
+        s.flush()
+        s.expunge(imp)
+        return imp
+
+
+def update_mapping(import_id: int, mapping: dict[str, list[str]], filters: dict, user: str) -> KbImport:
+    with session_scope() as s:
+        imp = _get_import(s, import_id)
+        errors = validate_mapping(mapping, imp.columns)
+        if errors:
+            raise KbError("; ".join(errors))
+        imp.mapping = mapping
+        imp.filters = {
+            "include_statuses": list(filters.get("include_statuses") or []),
+            "require_resolution_text": bool(filters.get("require_resolution_text", True)),
+        }
+        audit(s, user, "kb.import.mapping_saved", "kb_import", import_id, fields=sorted(mapping))
+        s.flush()
+        s.expunge(imp)
+        return imp
+
+
+def _get_import(s: Session, import_id: int) -> KbImport:
+    imp = s.get(KbImport, import_id)
+    if imp is None:
+        raise KbError(f"Import {import_id} not found")
+    return imp
+
+
+def _load_rows(imp: KbImport) -> list[dict[str, str]]:
+    if not imp.raw_path or not Path(imp.raw_path).exists():
+        raise KbError("The raw file was removed after processing – upload the export again to re-process it")
+    table = read_csv(Path(imp.raw_path).read_bytes())
+    errors = validate_mapping(imp.mapping, table.columns)
+    if errors:
+        raise KbError("; ".join(errors))
+    return [row_to_fields(r, table.columns, imp.mapping) for r in table.rows]
+
+
+def _prepare(rows: list[dict[str, str]], imp: KbImport, settings: Settings) -> list[PreparedDoc]:
+    kwargs = _prepare_kwargs(settings)
+    kwargs["include_statuses"] = imp.filters.get("include_statuses", settings.kb_include_statuses)
+    kwargs["require_resolution_text"] = imp.filters.get("require_resolution_text", True)
+    return [prepare_document(r, **kwargs) for r in rows]
+
+
+def preview_import(import_id: int, limit: int = 10) -> dict:
+    settings = get_settings()
+    with session_scope() as s:
+        imp = _get_import(s, import_id)
+        rows = _load_rows(imp)
+        docs = _prepare(rows[:limit], imp, settings)
+    return {"sample_size": len(docs), "documents": [d.__dict__ for d in docs]}
+
+
+def process_import(import_id: int, user: str) -> int:
+    settings = get_settings()
+
+    def work(job_id: int) -> dict:
+        with session_scope() as s:
+            imp = _get_import(s, import_id)
+            imp.status = "processing"
+            imp.error = None
+        try:
+            with session_scope() as s:
+                imp = _get_import(s, import_id)
+                rows = _load_rows(imp)
+                docs: dict[str, PreparedDoc] = {}
+                no_key = 0
+                for i, r in enumerate(rows):
+                    d = _prepare([r], imp, settings)[0]
+                    if not d.jira_key:
+                        no_key += 1
+                        continue
+                    docs[d.jira_key] = d  # later rows win (duplicates in the export)
+                    if i % 200 == 0:
+                        _update_job(job_id, progress=0.9 * i / max(1, len(rows)), message=f"{i}/{len(rows)} rows")
+                s.execute(delete(KbDocument).where(KbDocument.import_id == import_id))
+                reasons: Counter[str] = Counter()
+                masking: Counter[str] = Counter()
+                for d in docs.values():
+                    s.add(KbDocument(import_id=import_id, **d.__dict__))
+                    masking.update(d.masking_counts)
+                    for reason in filter(None, d.exclude_reason.split("; ")):
+                        reasons[reason.split(":")[0].split("'")[0].strip()] += 1
+                included = [d for d in docs.values() if d.included]
+                stats = {
+                    "rows": len(rows),
+                    "documents": len(docs),
+                    "duplicates_in_file": len(rows) - len(docs) - no_key,
+                    "missing_key": no_key,
+                    "included": len(included),
+                    "excluded": len(docs) - len(included),
+                    "exclude_reasons": dict(reasons),
+                    "with_exception": sum(1 for d in included if d.exception_type),
+                    "est_tokens": sum(d.est_tokens for d in included),
+                    "masked_values": dict(masking),
+                }
+                imp.status = "processed"
+                imp.stats = stats
+                if not settings.keep_raw_uploads and imp.raw_path:
+                    Path(imp.raw_path).unlink(missing_ok=True)
+                    imp.raw_path = None
+                audit(s, user, "kb.import.processed", "kb_import", import_id,
+                      included=stats["included"], excluded=stats["excluded"])
+                return stats
+        except Exception as exc:
+            with session_scope() as s:
+                imp = _get_import(s, import_id)
+                imp.status = "failed"
+                imp.error = str(exc)[:2000]
+            raise
+
+    return submit_job("kb.process_import", user, work)
+
+
+def delete_import(import_id: int, user: str) -> None:
+    with session_scope() as s:
+        imp = _get_import(s, import_id)
+        if imp.raw_path:
+            Path(imp.raw_path).unlink(missing_ok=True)
+        s.execute(delete(KbDocument).where(KbDocument.import_id == import_id))
+        s.delete(imp)
+        audit(s, user, "kb.import.deleted", "kb_import", import_id)
+
+
+# ── Index ────────────────────────────────────────────────────────────────────────────
+def _docs_for_index(s: Session, import_ids: list[int] | None) -> list[KbDocument]:
+    q = (
+        select(KbDocument)
+        .join(KbImport, KbImport.id == KbDocument.import_id)
+        .where(KbDocument.included.is_(True), KbImport.status == "processed")
+    )
+    if import_ids:
+        q = q.where(KbDocument.import_id.in_(import_ids))
+    latest: dict[str, KbDocument] = {}
+    for d in s.scalars(q.order_by(KbDocument.import_id)):
+        latest[d.jira_key] = d  # same ticket in several imports → newest import wins
+    seen_hash: set[str] = set()
+    out: list[KbDocument] = []
+    for d in latest.values():
+        if d.text_hash in seen_hash:
+            continue
+        seen_hash.add(d.text_hash)
+        out.append(d)
+    return out
+
+
+def estimate_index(import_ids: list[int] | None) -> dict:
+    settings = get_settings()
+    embedder = get_embedder(settings)
+    with session_scope() as s:
+        docs = _docs_for_index(s, import_ids)
+        hashes = {d.text_hash for d in docs}
+        cached_hashes: set[str] = set()
+        if hashes:
+            cached_hashes = hashes & set(
+                s.scalars(select(EmbeddingCache.text_hash).where(EmbeddingCache.model == embedder.model))
+            )
+        cached = len(cached_hashes)
+        tokens_new = sum(d.est_tokens for d in docs if d.text_hash not in cached_hashes)
+    return {
+        "documents": len(docs),
+        "already_embedded": cached,
+        "to_embed": len(docs) - cached,
+        "est_tokens": tokens_new,
+        "est_cost_usd": round(tokens_new / 1_000_000 * settings.embedding_price_per_1m_tokens, 4),
+        "provider": embedder.name,
+        "model": embedder.model,
+        "dimensions": embedder.dimensions,
+    }
+
+
+def build_index_job(import_ids: list[int] | None, user: str) -> int:
+    settings = get_settings()
+
+    def work(job_id: int) -> dict:
+        embedder = get_embedder(settings)
+        with session_scope() as s:
+            docs = _docs_for_index(s, import_ids)
+            if not docs:
+                raise KbError("No included documents to index – process a Jira import first")
+            items = [(d.id, d.text_hash, d.masked_text, d.est_tokens) for d in docs]
+            cache = {
+                c.text_hash: np.frombuffer(c.vector, dtype=np.float32)
+                for c in s.scalars(
+                    select(EmbeddingCache).where(
+                        EmbeddingCache.model == embedder.model,
+                        EmbeddingCache.text_hash.in_([h for _, h, _, _ in items]),
+                    )
+                )
+                if c.dimensions == embedder.dimensions
+            }
+        todo = [(h, t, tok) for _, h, t, tok in items if h not in cache]
+        tokens_used = 0
+        batch = settings.embedding_batch_size
+        for start in range(0, len(todo), batch):
+            chunk = todo[start : start + batch]
+            vecs = embedder.embed([t for _, t, _ in chunk])
+            with session_scope() as s:
+                for (h, _, tok), v in zip(chunk, vecs, strict=True):
+                    cache[h] = v
+                    s.merge(EmbeddingCache(model=embedder.model, text_hash=h, dimensions=embedder.dimensions,
+                                           vector=v.astype(np.float32).tobytes()))
+                    tokens_used += tok
+            _update_job(job_id, progress=0.9 * (start + len(chunk)) / max(1, len(todo)),
+                        message=f"embedded {start + len(chunk)}/{len(todo)} new documents")
+
+        ids = [i for i, _, _, _ in items]
+        matrix = np.vstack([cache[h] for _, h, _, _ in items]).astype(np.float32)
+        index = build_index(ids, matrix)
+        with session_scope() as s:
+            version = (s.scalar(select(func.max(IndexVersion.version))) or 0) + 1
+            directory = settings.index_dir / f"v{version}"
+            cost = round(tokens_used / 1_000_000 * settings.embedding_price_per_1m_tokens, 4)
+            manifest = {
+                "version": version, "provider": embedder.name, "model": embedder.model,
+                "dimensions": embedder.dimensions, "doc_count": len(ids), "created_by": user,
+                "created_at": utcnow().isoformat(), "env": settings.env,
+            }
+            checksum = save_index(index, directory, manifest)
+            for v in s.scalars(select(IndexVersion).where(IndexVersion.is_active.is_(True))):
+                v.is_active = False
+            s.add(IndexVersion(
+                version=version, created_by=user, provider=embedder.name, model=embedder.model,
+                dimensions=embedder.dimensions, doc_count=len(ids), path=str(directory), checksum=checksum,
+                is_active=True, tokens_used=tokens_used, cost_usd=cost, import_ids=import_ids or [],
+            ))
+            audit(s, user, "kb.index.built", "index_version", version, docs=len(ids), tokens=tokens_used)
+        active_index.load(version, directory, checksum, embedder.model)
+        return {"version": version, "documents": len(ids), "new_embeddings": len(todo),
+                "tokens_used": tokens_used, "cost_usd": cost}
+
+    return submit_job("kb.build_index", user, work)
+
+
+def activate_version(version: int, user: str) -> None:
+    with session_scope() as s:
+        target = s.get(IndexVersion, version)
+        if target is None:
+            raise KbError(f"Index version {version} not found")
+        active_index.load(version, Path(target.path), target.checksum, target.model)
+        for v in s.scalars(select(IndexVersion).where(IndexVersion.is_active.is_(True))):
+            v.is_active = False
+        target.is_active = True
+        audit(s, user, "kb.index.activated", "index_version", version)
+
+
+def load_active_index() -> None:
+    with session_scope() as s:
+        v = s.scalar(select(IndexVersion).where(IndexVersion.is_active.is_(True)))
+        if v is None:
+            active_index.clear()
+            return
+        try:
+            active_index.load(v.version, Path(v.path), v.checksum, v.model)
+        except Exception:  # noqa: BLE001 – service still starts; readiness shows the problem
+            active_index.clear()
+
+
+def search(text: str, top_k: int | None = None) -> dict:
+    settings = get_settings()
+    if not active_index.loaded:
+        raise KbError("No active index – build one in Knowledge base → Index")
+    embedder = get_embedder(settings)
+    if embedder.model != active_index.model:
+        raise KbError(f"Active index was built with '{active_index.model}' but the service uses "
+                      f"'{embedder.model}' – rebuild the index")
+    masked = get_masker().mask(text)
+    query = masked.text[: settings.kb_doc_max_chars * 2]
+    vec = embedder.embed([query])[0]
+    hits = active_index.search(vec, top_k or settings.retrieval_top_k)
+    with session_scope() as s:
+        docs = {d.id: d for d in s.scalars(select(KbDocument).where(KbDocument.id.in_([h.doc_id for h in hits])))}
+        results = []
+        for h in hits:
+            d = docs.get(h.doc_id)
+            if d is None:
+                continue
+            band = ("high" if h.score >= settings.high_confidence_threshold
+                    else "similar" if h.score >= settings.similarity_threshold else "low")
+            results.append({
+                "doc_id": d.id, "jira_key": d.jira_key, "score": round(h.score, 4), "band": band,
+                "summary": d.summary, "exception_type": d.exception_type, "text": d.masked_text,
+            })
+    return {"masked_query": query, "masking_counts": masked.counts, "index_version": active_index.version,
+            "thresholds": {"similar": settings.similarity_threshold, "high": settings.high_confidence_threshold},
+            "results": results}

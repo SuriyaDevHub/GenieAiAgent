@@ -1,0 +1,30 @@
+# Genie AI Support Service (POC)
+
+L1 production-support agent for Genie Bot. Design documents are in [`docs/`](docs/); the POC plan to 30 Jan 2027 is in
+[`docs/POC_TIMELINE.md`](docs/POC_TIMELINE.md).
+
+| Folder | What |
+|---|---|
+| `backend/` | Python 3.11+ FastAPI service: masking, log parsing, Jira knowledge base, embeddings, FAISS index |
+| `frontend/` | Vite + React + TypeScript + Fluent UI web console |
+| `docs/` | Plans, decisions, guardrails, workflow |
+
+## Run locally
+
+```bash
+# backend
+cd backend
+python -m venv .venv && .venv/Scripts/activate        # Windows  (Linux/macOS: source .venv/bin/activate)
+pip install -e ".[dev]"
+copy .env.example .env                                   # adjust; never commit .env
+pytest
+uvicorn genie_ai.api.main:app --reload --port 8000       # API docs: http://localhost:8000/api/docs
+
+# frontend (second terminal)
+cd frontend
+npm install
+npm run dev                                              # http://localhost:5173 (proxies /api to :8000)
+npm run build                                            # outputs to backend/static, served by the API at :8000
+```
+
+`local_hash` embeddings are for development only; the service refuses to start in PROD with them.

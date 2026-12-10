@@ -1,0 +1,146 @@
+"""Knowledge base: Jira import → preprocessing → embeddings → FAISS index → search test."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from sqlalchemy import func, or_, select
+
+from genie_ai.api.deps import User, current_user
+from genie_ai.api.schemas import DocumentPatch, IndexRequest, MappingIn, SearchIn
+from genie_ai.db import IndexVersion, KbDocument, KbImport, audit, session_scope
+from genie_ai.kb import service
+from genie_ai.kb.jira_import import FIELD_HINTS, MULTI_FIELDS, REQUIRED_FIELDS
+from genie_ai.kb.vector_index import active_index
+
+router = APIRouter(prefix="/kb", tags=["knowledge-base"])
+MAX_CSV_BYTES = 50 * 1024 * 1024
+
+
+def _imp(i: KbImport) -> dict:
+    return {"id": i.id, "filename": i.filename, "uploaded_at": i.uploaded_at, "uploaded_by": i.uploaded_by,
+            "row_count": i.row_count, "columns": i.columns, "mapping": i.mapping, "filters": i.filters,
+            "status": i.status, "stats": i.stats, "raw_available": bool(i.raw_path), "error": i.error}
+
+
+def _wrap(fn, *a, **kw):
+    try:
+        return fn(*a, **kw)
+    except service.KbError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.get("/fields")
+def fields() -> dict:
+    return {"fields": list(FIELD_HINTS), "required": sorted(REQUIRED_FIELDS), "multi": sorted(MULTI_FIELDS)}
+
+
+@router.post("/imports")
+async def upload(file: UploadFile = File(...), user: User = Depends(current_user)) -> dict:
+    data = await file.read(MAX_CSV_BYTES + 1)
+    if len(data) > MAX_CSV_BYTES:
+        raise HTTPException(413, "CSV larger than 50 MB")
+    try:
+        return _imp(service.create_import(file.filename or "jira.csv", data, user.id))
+    except ValueError as e:
+        raise HTTPException(400, f"Could not read CSV: {e}") from e
+
+
+@router.get("/imports")
+def list_imports() -> list[dict]:
+    with session_scope() as s:
+        return [_imp(i) for i in s.scalars(select(KbImport).order_by(KbImport.id.desc()))]
+
+
+@router.get("/imports/{import_id}")
+def get_import(import_id: int) -> dict:
+    with session_scope() as s:
+        i = s.get(KbImport, import_id)
+        if i is None:
+            raise HTTPException(404, "Import not found")
+        return _imp(i)
+
+
+@router.put("/imports/{import_id}/mapping")
+def save_mapping(import_id: int, body: MappingIn, user: User = Depends(current_user)) -> dict:
+    return _imp(_wrap(service.update_mapping, import_id, body.mapping, body.filters, user.id))
+
+
+@router.get("/imports/{import_id}/preview")
+def preview(import_id: int, limit: int = Query(10, ge=1, le=50)) -> dict:
+    return _wrap(service.preview_import, import_id, limit)
+
+
+@router.post("/imports/{import_id}/process")
+def process(import_id: int, user: User = Depends(current_user)) -> dict:
+    return {"job_id": _wrap(service.process_import, import_id, user.id)}
+
+
+@router.delete("/imports/{import_id}")
+def delete(import_id: int, user: User = Depends(current_user)) -> dict:
+    _wrap(service.delete_import, import_id, user.id)
+    return {"deleted": import_id}
+
+
+@router.get("/documents")
+def documents(import_id: int | None = None, included: bool | None = None, q: str = "",
+              offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200)) -> dict:
+    with session_scope() as s:
+        stmt = select(KbDocument)
+        if import_id is not None:
+            stmt = stmt.where(KbDocument.import_id == import_id)
+        if included is not None:
+            stmt = stmt.where(KbDocument.included.is_(included))
+        if q:
+            like = f"%{q}%"
+            stmt = stmt.where(or_(KbDocument.jira_key.ilike(like), KbDocument.summary.ilike(like),
+                                  KbDocument.exception_type.ilike(like)))
+        total = s.scalar(select(func.count()).select_from(stmt.subquery()))
+        rows = s.scalars(stmt.order_by(KbDocument.id).offset(offset).limit(limit))
+        return {"total": total, "items": [{
+            "id": d.id, "import_id": d.import_id, "jira_key": d.jira_key, "status": d.status,
+            "summary": d.summary, "exception_type": d.exception_type, "signature": d.signature,
+            "est_tokens": d.est_tokens, "included": d.included, "exclude_reason": d.exclude_reason,
+            "masking_counts": d.masking_counts, "text": d.masked_text} for d in rows]}
+
+
+@router.patch("/documents/{doc_id}")
+def patch_document(doc_id: int, body: DocumentPatch, user: User = Depends(current_user)) -> dict:
+    with session_scope() as s:
+        d = s.get(KbDocument, doc_id)
+        if d is None:
+            raise HTTPException(404, "Document not found")
+        d.included = body.included
+        d.exclude_reason = "" if body.included else (body.exclude_reason or "excluded by reviewer")
+        audit(s, user.id, "kb.document.updated", "kb_document", doc_id, included=body.included)
+        return {"id": d.id, "included": d.included, "exclude_reason": d.exclude_reason}
+
+
+@router.post("/index/estimate")
+def estimate(body: IndexRequest) -> dict:
+    return _wrap(service.estimate_index, body.import_ids)
+
+
+@router.post("/index/build")
+def build(body: IndexRequest, user: User = Depends(current_user)) -> dict:
+    return {"job_id": _wrap(service.build_index_job, body.import_ids, user.id)}
+
+
+@router.get("/index/versions")
+def versions() -> dict:
+    with session_scope() as s:
+        items = [{"version": v.version, "created_at": v.created_at, "created_by": v.created_by,
+                  "provider": v.provider, "model": v.model, "dimensions": v.dimensions, "doc_count": v.doc_count,
+                  "is_active": v.is_active, "tokens_used": v.tokens_used, "cost_usd": v.cost_usd}
+                 for v in s.scalars(select(IndexVersion).order_by(IndexVersion.version.desc()))]
+    return {"loaded_version": active_index.version, "items": items}
+
+
+@router.post("/index/versions/{version}/activate")
+def activate(version: int, user: User = Depends(current_user)) -> dict:
+    _wrap(service.activate_version, version, user.id)
+    return {"active": version}
+
+
+@router.post("/search")
+def search(body: SearchIn, _: User = Depends(current_user)) -> dict:
+    return _wrap(service.search, body.text, body.top_k)

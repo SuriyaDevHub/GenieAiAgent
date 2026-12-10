@@ -1,0 +1,19 @@
+# Python
+backend/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+backend/data/
+backend/.env
+*.egg-info/
+# Built UI (produced by `npm run build` in frontend/)
+backend/static/
+# Node
+frontend/node_modules/
+frontend/dist/
+# Never commit real logs or Jira exports
+*.csv
+!backend/src/genie_ai/samples/*.csv
+*.log
+!backend/src/genie_ai/samples/*.log

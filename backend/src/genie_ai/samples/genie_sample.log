@@ -1,0 +1,23 @@
+5/20/2026 2:17:26 AM	IM PROD Bot triggered;
+5/20/2026 2:17:26 AM	Bot Version:Ver. 1.0.5.14(x64);
+5/20/2026 2:16:20 AM	[INFO] : Role selected =Icon Creator;
+5/20/2026 2:16:20 AM	[INFO] : Create files for next request button clicked;
+5/20/2026 2:17:26 AM	[INFO] : File pulling function completed;
+5/20/2026 2:17:26 AM	[INFO] : Process Icon button clicked;
+5/20/2026 2:17:26 AM	[INFO] : Tried to login to Icon with id = ABCD12;
+5/20/2026 2:17:29 AM	[INFO] : Running Duplicate check;
+5/20/2026 2:17:34 AM	[INFO] : Opening ICON application...;
+5/20/2026 2:17:39 AM	[INFO] : Logged into ICON;
+5/20/2026 2:17:48 AM	[INFO] : File Maintenance - Assets window opened;
+5/20/2026 2:17:48 AM	[INFO] : Checking duplicate for 0263494;
+5/20/2026 2:17:53 AM	[INFO] : Checking duplicate for I=US0378331005;
+5/20/2026 2:17:59 AM	[ERROR] : TestStack.White.AutomationException: Couldn't find window with title Icon - Alternate Assets in process 29160, after waiting for 30 seconds
+   at TestStack.White.Factory.ChildWindowFactory.WaitTillFound(Func`1 find, String message) in c:\TeamCity\buildAgent\work\89a20b30302799e\src\TestStack.White\Factory\ChildWindowFactory.cs:line 40
+   at TestStack.White.Factory.WindowFactory.CreateWindow(String title, Process process, InitializeOption option, WindowSession windowSession) in c:\TeamCity\buildAgent\work\89a20b30302799e\src\TestStack.White\Factory\WindowFactory.cs:line 75
+   at TestStack.White.Application.GetWindow(String title, InitializeOption option) in c:\TeamCity\buildAgent\work\89a20b30302799e\src\TestStack.White\Application.cs:line 181
+   at Others.DuplicateCheckIcon.RunDuplicateCheck(Workbook wb) in C:\Users\12345678\source\repos\Release 18-05-2026\IM_PROD_Office365\Others\DuplicateCheckIcon.cs:line 382;
+5/20/2026 2:18:04 AM	[INFO] : Checking duplicate for I=GB0002634946;
+5/20/2026 2:18:09 AM	[ERROR] : TestStack.White.AutomationException: Couldn't find window with title Icon - Alternate Assets in process 29160, after waiting for 30 seconds
+   at TestStack.White.Factory.ChildWindowFactory.WaitTillFound(Func`1 find, String message) in c:\TeamCity\buildAgent\work\89a20b30302799e\src\TestStack.White\Factory\ChildWindowFactory.cs:line 40
+   at TestStack.White.Application.GetWindow(String title, InitializeOption option) in c:\TeamCity\buildAgent\work\89a20b30302799e\src\TestStack.White\Application.cs:line 181
+   at Others.DuplicateCheckIcon.RunDuplicateCheck(Workbook wb) in C:\Users\12345678\source\repos\Release 18-05-2026\IM_PROD_Office365\Others\DuplicateCheckIcon.cs:line 382;

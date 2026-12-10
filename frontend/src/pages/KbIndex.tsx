@@ -1,0 +1,90 @@
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Badge, Button, MessageBar, MessageBarBody } from "@fluentui/react-components";
+import { api } from "../api/client";
+import { useJob } from "../api/useJob";
+import { ErrorBar, JobStatus, Kpi } from "./common";
+
+interface Estimate { documents: number; already_embedded: number; to_embed: number; est_tokens: number;
+                     est_cost_usd: number; provider: string; model: string; dimensions: number }
+interface Version { version: number; created_at: string; created_by: string; provider: string; model: string;
+                    dimensions: number; doc_count: number; is_active: boolean; tokens_used: number; cost_usd: number }
+
+export default function KbIndex() {
+  const qc = useQueryClient();
+  const estimate = useQuery({ queryKey: ["estimate"], queryFn: () => api.post<Estimate>("/kb/index/estimate", {}) });
+  const versions = useQuery({ queryKey: ["versions"], queryFn: () => api.get<{ items: Version[] }>("/kb/index/versions") });
+  const [jobId, setJobId] = useState<number | null>(null);
+  const job = useJob(jobId);
+  const build = useMutation({
+    mutationFn: () => api.post<{ job_id: number }>("/kb/index/build", {}),
+    onSuccess: (r) => setJobId(r.job_id),
+  });
+  const activate = useMutation({
+    mutationFn: (v: number) => api.post(`/kb/index/versions/${v}/activate`),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["versions"] }); qc.invalidateQueries({ queryKey: ["meta"] }); },
+  });
+  useEffect(() => {
+    if (job.data?.status === "succeeded" || job.data?.status === "failed") {
+      ["versions", "estimate", "meta"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+    }
+  }, [job.data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  const e = estimate.data;
+
+  return (
+    <>
+      <div className="card">
+        <h2 style={{ marginTop: 0 }}>Embeddings &amp; FAISS index</h2>
+        <p className="muted">
+          Only new or changed documents are sent to the embedding model; earlier embeddings are reused from the cache.
+          Every build creates a new index version, and you can switch back to an older one at any time.
+        </p>
+        {e && (
+          <>
+            <div className="kpis">
+              <Kpi label="Included documents" value={e.documents} />
+              <Kpi label="Already embedded" value={e.already_embedded} />
+              <Kpi label="To embed now" value={e.to_embed} />
+              <Kpi label="Est. tokens" value={e.est_tokens.toLocaleString()} />
+              <Kpi label="Est. cost" value={`$${e.est_cost_usd.toFixed(4)}`} />
+            </div>
+            <p className="muted">Model: {e.model} ({e.dimensions} dims) via {e.provider}</p>
+            {e.provider === "local_hash" && (
+              <MessageBar intent="warning"><MessageBarBody>
+                Development embeddings (local_hash). Configure the AI platform embedding model before UAT.
+              </MessageBarBody></MessageBar>
+            )}
+          </>
+        )}
+        <div className="row" style={{ marginTop: 12 }}>
+          <Button appearance="primary" disabled={!e?.documents || build.isPending || job.data?.status === "running"}
+                  onClick={() => build.mutate()}>Build new index version</Button>
+          <Button onClick={() => estimate.refetch()}>Refresh estimate</Button>
+        </div>
+        <ErrorBar error={estimate.error || build.error || activate.error} />
+        <JobStatus job={job.data} />
+        {job.data?.status === "succeeded" && (
+          <p className="muted">Built v{String(job.data.result.version)} · {String(job.data.result.new_embeddings)} new embeddings ·
+            {" "}{String(job.data.result.tokens_used)} tokens · ${String(job.data.result.cost_usd)}</p>
+        )}
+      </div>
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>Index versions</h3>
+        <table className="t">
+          <thead><tr><th>Version</th><th>Created</th><th>Model</th><th>Docs</th><th>Tokens</th><th>Cost</th><th /></tr></thead>
+          <tbody>
+            {versions.data?.items.map((v) => (
+              <tr key={v.version}>
+                <td>v{v.version} {v.is_active && <Badge color="success">active</Badge>}</td>
+                <td>{new Date(v.created_at).toLocaleString()} · {v.created_by}</td>
+                <td>{v.model} ({v.provider})</td><td>{v.doc_count}</td><td>{v.tokens_used.toLocaleString()}</td>
+                <td>${v.cost_usd.toFixed(4)}</td>
+                <td>{!v.is_active && <Button size="small" onClick={() => activate.mutate(v.version)}>Activate</Button>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}

@@ -1,0 +1,63 @@
+import time
+
+from fastapi.testclient import TestClient
+
+from genie_ai.kb.preprocess import clean_jira_markup
+
+CSV = (
+    "Issue key,Summary,Status,Description,Root Cause,Resolution Notes,Comment,Comment\n"
+    'GEN-1,IM PROD fails couldnt find window for US0378331005,Resolved,"{code}TestStack.White.AutomationException: '
+    "Couldn't find window ICON{code} for US0378331005 user [~jdoe]\",ICON slow to open,"
+    "Increase wait and rerun,first,last\n"
+    "GEN-2,Pricing API 503,Closed,System.Net.WebException: (503) Server Unavailable,"
+    "Pricing API outage,Waited for API recovery then rerun,,\n"
+    "GEN-3,Question about access,Open,How do I get access,,,,\n"
+    "GEN-1,duplicate row,Resolved,dup,dup cause,dup fix,,\n"
+)
+
+
+def test_clean_markup():
+    out = clean_jira_markup("{color:red}*Error*{color} [~jdoe] see [link|http://x] {code}a.b(){code}")
+    assert "{color" not in out and "<PERSON>" in out and "a.b()" in out and "http" not in out
+
+
+def _wait(c, job_id):
+    for _ in range(200):
+        j = c.get(f"/api/v1/jobs/{job_id}").json()
+        if j["status"] in ("succeeded", "failed"):
+            return j
+        time.sleep(0.05)
+    raise AssertionError("job timeout")
+
+
+def test_end_to_end_kb_flow():
+    from genie_ai.api.main import create_app
+
+    with TestClient(create_app()) as c:
+        assert c.get("/api/v1/health/live").json()["status"] == "ok"
+        imp = c.post("/api/v1/kb/imports", files={"file": ("jira.csv", CSV.encode(), "text/csv")}).json()
+        assert imp["row_count"] == 4
+        assert imp["mapping"]["key"] == ["Issue key"]
+        assert len(imp["mapping"]["comments"]) == 2
+
+        prev = c.get(f"/api/v1/kb/imports/{imp['id']}/preview").json()
+        first = prev["documents"][0]
+        assert "US0378331005" not in first["masked_text"] and "<ISIN_1>" in first["masked_text"]
+
+        job = _wait(c, c.post(f"/api/v1/kb/imports/{imp['id']}/process").json()["job_id"])
+        assert job["status"] == "succeeded", job
+        stats = job["result"]
+        assert stats["documents"] == 3 and stats["included"] == 2 and stats["duplicates_in_file"] == 1
+
+        est = c.post("/api/v1/kb/index/estimate", json={}).json()
+        assert est["to_embed"] == 2
+        job = _wait(c, c.post("/api/v1/kb/index/build", json={}).json()["job_id"])
+        assert job["status"] == "succeeded", job
+        assert c.post("/api/v1/kb/index/estimate", json={}).json()["to_embed"] == 0  # cached
+
+        res = c.post("/api/v1/kb/search", json={"text": "Pricing API 503 Server Unavailable"}).json()
+        assert res["results"][0]["jira_key"] == "GEN-2"
+
+        lab = c.post("/api/v1/lab/analyse", json={"text": c.get("/api/v1/lab/sample").json()["text"]}).json()
+        assert lab["runs"][0]["groups"][0]["occurrences"] == 2
+        assert lab["leak_findings"] == []
