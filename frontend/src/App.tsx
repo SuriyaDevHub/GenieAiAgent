@@ -8,6 +8,10 @@ import KbIndex from "./pages/KbIndex";
 import KbSearch from "./pages/KbSearch";
 import Placeholder from "./pages/Placeholder";
 import AuditPage from "./pages/AuditPage";
+import Incidents from "./pages/Incidents";
+import IncidentDetail from "./pages/IncidentDetail";
+import Outages from "./pages/Outages";
+import IntakeUsage from "./pages/IntakeUsage";
 
 export default function App() {
   const meta = useQuery({ queryKey: ["meta"], queryFn: () => api.get<Meta>("/meta") });
@@ -23,9 +27,11 @@ export default function App() {
       </div>
       <nav className="nav">
         <div className="section">Operations</div>
-        <a className="disabled">Dashboard (W6)</a>
-        <a className="disabled">Incidents (W4)</a>
+        <NavLink to="/incidents">Incidents</NavLink>
+        <NavLink to="/outages">Systems &amp; outages</NavLink>
+        <NavLink to="/intake">Intake &amp; AI cost</NavLink>
         <a className="disabled">Review queue (W4)</a>
+        <a className="disabled">Dashboard (W5)</a>
         <div className="section">Preparation</div>
         <NavLink to="/lab">Log Lab</NavLink>
         <NavLink to="/kb/imports">Jira imports</NavLink>
@@ -37,7 +43,11 @@ export default function App() {
       </nav>
       <main className="main">
         <Routes>
-          <Route path="/" element={<Navigate to="/lab" replace />} />
+          <Route path="/" element={<Navigate to="/incidents" replace />} />
+          <Route path="/incidents" element={<Incidents />} />
+          <Route path="/incidents/:id" element={<IncidentDetail />} />
+          <Route path="/outages" element={<Outages />} />
+          <Route path="/intake" element={<IntakeUsage />} />
           <Route path="/lab" element={<LogLab />} />
           <Route path="/kb/imports" element={<KbImports />} />
           <Route path="/kb/documents" element={<KbDocuments />} />

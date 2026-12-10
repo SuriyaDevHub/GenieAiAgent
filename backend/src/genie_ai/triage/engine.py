@@ -1,0 +1,347 @@
+"""Triage engine – TECHNICAL_WORKFLOW §4 decision order. The first confident answer wins.
+
+  1. dependency  – OPEN outage of a system this bot uses, dependency evidence in the log, or many users at once
+  2. verified    – Prod Support-approved answer for this error signature          (0 tokens)
+  3. rule        – known-error rule                                               (0 tokens)
+  4. history     – very similar past ticket (≥ high threshold) with a clear category (≈ 50 embedding tokens)
+  5. ai          – one masked GPT call with similar tickets as context            (≈ 1.5–3k tokens)
+  6. none        – UNKNOWN → ticket for L2
+
+The AI only advises: an AI answer never triggers an automatic rerun or ticket on its own.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import asdict, dataclass, field
+from datetime import timedelta
+
+from sqlalchemy import func, select
+
+from genie_ai.config import Settings
+from genie_ai.db import DependencyIncident, Incident, Run, TokenUsage, VerifiedAnswer, session_scope, utcnow
+from genie_ai.triage.knowledge import Dependency, Knowledge, Rule
+from genie_ai.triage.llm import BudgetExceeded, LlmClient
+
+DEFAULT_TEXT = {
+    "EXTERNAL_DEPENDENCY": ("A system the bot uses is not available",
+                            "The bot stopped because a system it depends on is not working. This is not a problem "
+                            "with the bot or your PC. The owning team is informed."),
+    "ENVIRONMENT": ("Something on your PC stopped the bot",
+                    "Something on your PC stopped the bot, for example a pop-up or a file left open."),
+    "ACCESS": ("Your login or access was rejected", "The application rejected the bot's login or a permission is missing."),
+    "DATA": ("There is a problem with the input", "The bot found a problem in the input file or values."),
+    "BOT_DEFECT": ("The bot hit an internal error",
+                   "This is a Genie bot problem. A ticket is ready for the Genie support team – add any comments and submit."),
+    "UNKNOWN": ("We could not identify the cause",
+                "We could not identify the cause automatically. Please review the prepared ticket and submit it."),
+}
+TICKET_CATEGORIES = {"BOT_DEFECT", "UNKNOWN"}
+
+
+@dataclass
+class TriageInput:
+    run_id: str
+    bot: str
+    bot_version: str = ""
+    mode: str = "attended"
+    failure_type: str = ""
+    parent_run_id: str | None = None
+    user_id: str = ""
+    write_step_reached: bool = False
+    last_step: str = ""  # masked
+    signature: str = ""
+    exception_type: str = ""
+    message: str = ""  # masked, normalised
+    error_text: str = ""  # masked error record incl. stack trace
+    frames: list[str] = field(default_factory=list)
+    breadcrumbs: list[str] = field(default_factory=list)
+    other_errors: list[dict] = field(default_factory=list)
+    affected_items: list[str] = field(default_factory=list)
+    occurrences: int = 0
+    raw_error_text: str = ""  # UNMASKED – only for dependency evidence, never stored or sent
+
+
+@dataclass
+class Decision:
+    category: str
+    source: str
+    title: str
+    message: str
+    user_steps: list[str] = field(default_factory=list)
+    verified: bool = False
+    confidence: float = 1.0
+    rule_id: str = ""
+    owner: str = ""
+    dependency: Dependency | None = None
+    dependency_incident_id: int | None = None
+    rerun_safe: bool = False
+    technical_summary: str = ""
+    similar: list[dict] = field(default_factory=list)
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cost_usd: float = 0.0
+    notes: list[str] = field(default_factory=list)
+    rerun: dict = field(default_factory=dict)
+    ticket: dict = field(default_factory=dict)
+
+
+class TriageEngine:
+    def __init__(self, settings: Settings, knowledge: Knowledge, llm: LlmClient | None = None, searcher=None):
+        self.s = settings
+        self.k = knowledge
+        self.llm = llm or LlmClient(settings)
+        self.searcher = searcher  # callable(text, top_k) -> list[dict] | None
+        self.side_effects = True  # False for replays: never open outage records
+
+    # ── public ───────────────────────────────────────────────────────────────────────
+    def triage(self, inp: TriageInput) -> Decision:
+        rule = self.k.match_rule(exception_type=inp.exception_type, message=inp.message,
+                                 text=inp.error_text or inp.message, failure_type=inp.failure_type, bot=inp.bot)
+        d = (self._dependency(inp, rule) or self._verified(inp) or self._rule(rule)
+             or self._history_or_ai(inp))
+        self._decide_rerun(inp, d)
+        self._decide_ticket(inp, d)
+        return d
+
+    # ── 1. dependency ────────────────────────────────────────────────────────────────
+    def _dependency(self, inp: TriageInput, rule: Rule | None) -> Decision | None:
+        deps = [d for d in self.k.dependencies.values() if d.used_by(inp.bot)]
+        evidence = {d.id for d in deps if inp.raw_error_text and d.evidence_in(inp.raw_error_text)}
+        if rule and rule.dependency:
+            linked = {rule.dependency}
+        else:
+            linked = set()
+        open_dis = self._open_dependency_incidents([d.id for d in deps])
+
+        # a) a declared / detected outage is open for a system this error points at
+        for di in open_dis:
+            points_at = di.dependency_id in evidence or di.dependency_id in linked or (
+                rule is not None and rule.category == "EXTERNAL_DEPENDENCY")
+            if points_at:
+                return self._dep_decision(self.k.dependencies[di.dependency_id], di.id, rule, "open outage")
+
+        # b) clear evidence in the log for a dependency that does not need correlation
+        for dep_id in evidence:
+            dep = self.k.dependencies[dep_id]
+            if not dep.also_requires_correlation:
+                di_id = self._open_di(dep_id, "log", f"first seen in run {inp.run_id}")
+                return self._dep_decision(dep, di_id, rule, "dependency named in the error")
+
+        # c) many users hit the same error at once → outage of the linked dependency
+        candidates = (evidence | linked) & {d.id for d in deps}
+        if candidates and (rule is None or rule.on_correlation == "EXTERNAL_DEPENDENCY" or evidence):
+            n_fail, n_users = self._correlation(inp)
+            if n_fail >= self.s.correlation_min_failures and n_users >= self.s.correlation_min_users:
+                dep = self.k.dependencies[sorted(candidates)[0]]
+                di_id = self._open_di(dep.id, "correlation",
+                                      f"{n_fail} failures from {n_users} users in {self.s.correlation_window_min} min")
+                d = self._dep_decision(dep, di_id, rule, f"{n_fail} failures / {n_users} users")
+                d.source = "dependency"
+                return d
+        return None
+
+    def _dep_decision(self, dep: Dependency, di_id: int | None, rule: Rule | None, why: str) -> Decision:
+        return Decision(
+            category="EXTERNAL_DEPENDENCY", source="dependency", verified=True, confidence=1.0,
+            title=f"{dep.name} is not available – not a bot problem",
+            message=(f"The bot stopped because {dep.name} is not working at the moment. This is not a problem with "
+                     f"the bot or your PC. {dep.owner_team or 'The owning team'} is informed."),
+            user_steps=["No action needed – we will tell you when it is back"],
+            rule_id=rule.id if rule else "", owner=dep.owner_team, dependency=dep, dependency_incident_id=di_id,
+            rerun_safe=True, notes=[f"dependency: {why}"],
+        )
+
+    def _open_dependency_incidents(self, dep_ids: list[str]) -> list[DependencyIncident]:
+        if not dep_ids:
+            return []
+        with session_scope() as s:
+            rows = list(s.scalars(select(DependencyIncident).where(
+                DependencyIncident.state.in_(["OPEN", "SUSPECTED"]), DependencyIncident.dependency_id.in_(dep_ids))))
+            for r in rows:
+                s.expunge(r)
+            return rows
+
+    def _open_di(self, dep_id: str, source: str, note: str) -> int | None:
+        if not self.side_effects:
+            return None
+        with session_scope() as s:
+            existing = s.scalar(select(DependencyIncident).where(
+                DependencyIncident.dependency_id == dep_id, DependencyIncident.state.in_(["OPEN", "SUSPECTED"])))
+            if existing:
+                return existing.id
+            di = DependencyIncident(dependency_id=dep_id, state="OPEN", source=source, note=note)
+            s.add(di)
+            s.flush()
+            return di.id
+
+    def _correlation(self, inp: TriageInput) -> tuple[int, int]:
+        """Failures with the same bot + signature in the window, counting this run."""
+        if not inp.signature:
+            return 1, 1
+        since = utcnow() - timedelta(minutes=self.s.correlation_window_min)
+        with session_scope() as s:
+            q = (select(func.count(Incident.id), func.count(func.distinct(Run.user_id)))
+                 .join(Run, Run.run_id == Incident.run_id)
+                 .where(Incident.bot == inp.bot, Incident.signature == inp.signature, Incident.created_at >= since,
+                        Run.origin != "replay"))
+            n, users = s.execute(q).one()
+            user_known = bool(inp.user_id) and bool(s.scalar(
+                select(func.count(Incident.id)).join(Run, Run.run_id == Incident.run_id).where(
+                    Incident.bot == inp.bot, Incident.signature == inp.signature, Incident.created_at >= since,
+                    Run.user_id == inp.user_id, Run.origin != "replay")))
+        return int(n) + 1, int(users) + (0 if user_known or not inp.user_id else 1)
+
+    # ── 2. verified answer cache ─────────────────────────────────────────────────────
+    def _verified(self, inp: TriageInput) -> Decision | None:
+        if not inp.signature:
+            return None
+        with session_scope() as s:
+            va = s.get(VerifiedAnswer, inp.signature)
+            if va is None or not va.enabled:
+                return None
+            va.hit_count += 1
+            a = dict(va.answer)
+        cat = a.get("category", "UNKNOWN")
+        title, msg = DEFAULT_TEXT.get(cat, DEFAULT_TEXT["UNKNOWN"])
+        return Decision(category=cat, source="verified", verified=True, confidence=1.0,
+                        title=a.get("title") or title, message=a.get("message") or msg,
+                        user_steps=list(a.get("user_steps") or []), rerun_safe=bool(a.get("rerun_safe")),
+                        technical_summary=a.get("technical_summary", ""), notes=["verified answer for this signature"])
+
+    # ── 3. rule ──────────────────────────────────────────────────────────────────────
+    def _rule(self, rule: Rule | None) -> Decision | None:
+        if rule is None:
+            return None
+        title, msg = DEFAULT_TEXT[rule.category]
+        return Decision(category=rule.category, source="rule", verified=True, confidence=1.0,
+                        title=rule.title or title, message=rule.message or msg, user_steps=list(rule.user_steps),
+                        rule_id=rule.id, rerun_safe=rule.rerun_safe, technical_summary=rule.description,
+                        notes=[f"rule {rule.id}"])
+
+    # ── 4/5. history, then AI ────────────────────────────────────────────────────────
+    def _history_or_ai(self, inp: TriageInput) -> Decision:
+        similar: list[dict] = []
+        notes: list[str] = []
+        if self.searcher is not None:
+            query = "\n".join(filter(None, [inp.exception_type and f"{inp.exception_type}: {inp.message}" or inp.message,
+                                             *inp.frames[:3], inp.last_step and f"Last step: {inp.last_step}"]))
+            try:
+                similar = self.searcher(query, self.s.retrieval_top_k) or []
+            except Exception as e:  # noqa: BLE001 – search is best effort; triage continues without it
+                notes.append(f"similar-ticket search unavailable: {type(e).__name__}")
+        similar = [h for h in similar if h["score"] >= self.s.similarity_threshold]
+
+        top = similar[0] if similar else None
+        if top and top["score"] >= self.s.high_confidence_threshold:
+            cat_rule = self.k.match_rule(exception_type=top.get("exception_type", ""), message=top["text"],
+                                         text=top["text"], failure_type="", bot=inp.bot)
+            if cat_rule is not None:
+                resolution = _section(top["text"], "Resolution") or _section(top["text"], "Root cause")
+                title, _ = DEFAULT_TEXT[cat_rule.category]
+                return Decision(
+                    category=cat_rule.category, source="history", verified=False, confidence=float(top["score"]),
+                    title=cat_rule.title or title,
+                    message=(f"This looks like an issue we have seen before ({top['jira_key']}). "
+                             + (f"Last time it was solved by: {resolution}" if resolution else cat_rule.message)),
+                    user_steps=list(cat_rule.user_steps), rule_id=cat_rule.id, rerun_safe=False,
+                    similar=similar, notes=notes + [f"history {top['jira_key']} score {top['score']:.3f}"])
+
+        context = self._llm_context(inp, similar)
+        try:
+            r = self.llm.diagnose(context)
+        except BudgetExceeded as e:
+            return self._unknown(inp, similar, notes + [str(e)])
+        if r.answer is None or r.answer.confidence < self.s.llm_min_confidence:
+            d = self._unknown(inp, similar, notes + [r.error or f"AI confidence {r.answer.confidence:.2f} too low"])
+            d.tokens_in, d.tokens_out, d.cost_usd = r.tokens_in, r.tokens_out, r.cost_usd
+            if r.answer:
+                d.technical_summary = r.answer.technical_summary
+            return d
+        a = r.answer
+        return Decision(
+            category=a.category, source="ai", verified=False, confidence=a.confidence,
+            title=a.title, message=a.user_message, user_steps=a.user_steps[:3], rerun_safe=False,
+            technical_summary=(a.technical_summary + (f" Likely cause: {a.likely_cause}" if a.likely_cause else "")).strip(),
+            similar=similar, tokens_in=r.tokens_in, tokens_out=r.tokens_out, cost_usd=r.cost_usd,
+            notes=notes + ["AI suggestion – not verified"] + (["AI recommends a rerun"] if a.rerun_recommended else []))
+
+    def _unknown(self, inp: TriageInput, similar: list[dict], notes: list[str]) -> Decision:
+        title, msg = DEFAULT_TEXT["UNKNOWN"]
+        return Decision(category="UNKNOWN", source="none", verified=False, confidence=0.0, title=title, message=msg,
+                        user_steps=["Review the prepared ticket and submit it"], similar=similar, notes=notes)
+
+    def _llm_context(self, inp: TriageInput, similar: list[dict]) -> dict:
+        return {
+            "bot": inp.bot, "bot_version": inp.bot_version, "run_mode": inp.mode,
+            "failure_type": inp.failure_type or "ERROR", "last_step": inp.last_step,
+            "write_step_reached": inp.write_step_reached,
+            "error": {"type": inp.exception_type, "message": inp.message, "occurrences": inp.occurrences,
+                      "stack": inp.frames[:6]},
+            "other_errors": inp.other_errors[:3],
+            "breadcrumbs": inp.breadcrumbs[-10:],
+            "similar_tickets": [{"key": h["jira_key"], "score": round(h["score"], 2), "ticket": h["text"][:700]}
+                                for h in similar[:3]],
+        }
+
+    # ── rerun and ticket decisions (rules decide, AI only advises) ───────────────────
+    def _decide_rerun(self, inp: TriageInput, d: Decision) -> None:
+        def no(reason: str, mode: str = "none") -> None:
+            d.rerun = {"allowed": False, "mode": mode, "delay_s": 0, "reason": reason}
+
+        if inp.write_step_reached:
+            return no("The bot had already started creating or changing records – a rerun could create duplicates. "
+                      "Prod Support will check first.")
+        if d.category in TICKET_CATEGORIES:
+            return no("Needs investigation first.")
+        if d.category in ("ACCESS", "DATA"):
+            return no("Fix the problem first, then rerun the task.", mode="after_user_fix")
+        if d.source == "ai":
+            return no("Suggested by AI – rerun yourself after following the steps.", mode="offer")
+        if not self.s.auto_rerun_enabled:
+            return no("Automatic rerun is switched off.", mode="offer")
+        if inp.parent_run_id:
+            return no("This was already a rerun – no further automatic rerun.", mode="offer")
+        if not d.rerun_safe:
+            return no("Rerun after following the steps.", mode="offer")
+        if d.category == "EXTERNAL_DEPENDENCY" and d.dependency_incident_id:
+            d.rerun = {"allowed": True, "mode": "on_recovery", "delay_s": 60,
+                       "reason": "Rerun automatically when the system is back."}
+        elif inp.mode == "unattended":
+            d.rerun = {"allowed": True, "mode": "auto", "delay_s": 120, "reason": "Safe temporary problem."}
+        else:
+            d.rerun = {"allowed": True, "mode": "offer", "delay_s": 0,
+                       "reason": "Follow the steps, then click Rerun."}
+
+    def _decide_ticket(self, inp: TriageInput, d: Decision) -> None:
+        repeat = bool(inp.parent_run_id) and self._parent_same_signature(inp)
+        recommended = d.category in TICKET_CATEGORIES or (repeat and d.category == "ENVIRONMENT")
+        if repeat:
+            d.notes.append("same error as the previous run")
+        d.ticket = {"recommended": recommended, "auto_submit": recommended and inp.mode == "unattended",
+                    "key": None, "reason": "repeat after rerun" if repeat and recommended else ""}
+
+    def _parent_same_signature(self, inp: TriageInput) -> bool:
+        with session_scope() as s:
+            sig = s.scalar(select(Incident.signature).where(Incident.run_id == inp.parent_run_id))
+        return bool(sig) and sig == inp.signature
+
+
+def record_usage(purpose: str, model: str, tokens_in: int, tokens_out: int, cost: float,
+                 incident_id: int | None = None) -> None:
+    if not (tokens_in or tokens_out):
+        return
+    with session_scope() as s:
+        s.add(TokenUsage(purpose=purpose, model=model, tokens_in=tokens_in, tokens_out=tokens_out,
+                         cost_usd=cost, incident_id=incident_id))
+
+
+def decision_to_dict(d: Decision) -> dict:
+    out = asdict(d)
+    out["dependency"] = {"id": d.dependency.id, "name": d.dependency.name} if d.dependency else None
+    return out
+
+
+def _section(text: str, name: str) -> str:
+    m = re.search(rf"^{name}:\s*(.+)$", text, re.MULTILINE)
+    return m.group(1).strip() if m else ""

@@ -1,0 +1,105 @@
+# Known-error rules – checked in order, first match wins. 0 LLM tokens.
+# match keys (all given keys must match):
+#   exception_type : exact type or suffix ("AutomationException"); a list = any of
+#   message_regex  : regex on the masked, normalised error message
+#   text_regex     : regex on the masked error record incl. stack trace and inner exceptions
+#   failure_type   : GenieGuard failure type (ERROR_EXIT, ERROR_LOOP, HANG, CRASH, KILLED)
+#   bots           : list of bot names this rule applies to (omit = all)
+# Placeholders like <ISIN_1> in the log become <ISIN> in normalised messages.
+# rerun_safe: true  → automatic rerun allowed when no write step was reached (max one per run).
+# dependency / on_correlation: if many users hit this at once, it becomes an outage of that dependency.
+# Fill in links (password reset, access request, input template) when the team provides them (N7).
+
+- id: HTTP_5XX
+  description: Remote service returned a server error
+  match: { text_regex: "\\((50[0234])\\)|\\bHTTP[/ ]?\\S*\\s*50[0234]\\b|Service Unavailable|Bad Gateway|Gateway Time-?out" }
+  category: EXTERNAL_DEPENDENCY
+  title: A system the bot uses is not responding
+  message: The bot stopped because a system it depends on returned an error. This is not a problem with the bot or your PC.
+  user_steps: ["Wait a few minutes and rerun the task", "If it keeps failing, Prod Support is already informed"]
+  rerun_safe: true
+
+- id: CONNECTION_FAILED
+  description: Network connection refused / timed out
+  match:
+    exception_type: [System.Net.Sockets.SocketException, System.Net.Http.HttpRequestException, System.Net.WebException, System.TimeoutException]
+    text_regex: "(?i)refused|timed? ?out|could not be resolved|unable to connect|host is unreachable|connection was closed"
+  category: EXTERNAL_DEPENDENCY
+  title: The bot could not reach a system it needs
+  message: The bot could not connect to a system it depends on. This is usually a temporary network or service problem.
+  user_steps: ["Check you are connected to the network / VPN", "Rerun the task in a few minutes"]
+  rerun_safe: true
+
+- id: LOGIN_REJECTED
+  description: Login rejected by the target application
+  match: { text_regex: "(?i)invalid (credentials|password|user ?name)|password (has )?expired|account (is )?locked|\\(401\\)|\\(403\\)|unauthori[sz]ed|access (is )?denied" }
+  category: ACCESS
+  title: Your login was rejected
+  message: The application rejected the login used by the bot. Your password may have expired, the account may be locked or a role may be missing.
+  user_steps: ["Check you can log in to the application yourself", "Reset your password or request access if needed", "Rerun the task"]
+  rerun_safe: false
+
+- id: FILE_LOCKED
+  description: File is open in another program
+  match: { exception_type: System.IO.IOException, text_regex: "being used by another process" }
+  category: ENVIRONMENT
+  title: A file the bot needs is open
+  message: The bot could not use a file because it is open in another program (usually Excel).
+  user_steps: ["Close the Excel files used by this task", "Rerun the task"]
+  rerun_safe: true
+
+- id: FILE_NOT_FOUND
+  description: Input file missing
+  match: { exception_type: [System.IO.FileNotFoundException, System.IO.DirectoryNotFoundException] }
+  category: DATA
+  title: An input file is missing
+  message: The bot could not find a file it needs. The input file may have been moved, renamed or not created yet.
+  user_steps: ["Check the input file is in the expected folder with the expected name", "Rerun the task"]
+  rerun_safe: false
+
+- id: INPUT_COLUMN_MISSING
+  description: Input file does not match the template
+  match: { text_regex: "Column '.*' does not belong to table|Cannot find column|is not a valid column" }
+  category: DATA
+  title: The input file does not match the template
+  message: The input file is missing a column the bot expects. It may be an old version of the template.
+  user_steps: ["Use the latest input template", "Fix the file and rerun the task"]
+  rerun_safe: false
+
+- id: INPUT_FORMAT
+  description: Value in the input file has the wrong format
+  match: { exception_type: [System.FormatException, System.InvalidCastException] }
+  category: DATA
+  title: A value in the input file has the wrong format
+  message: The bot found a value it could not read (for example a date or number in the wrong format).
+  user_steps: ["Check the dates and numbers in the input file", "Fix the file and rerun the task"]
+  rerun_safe: false
+
+- id: UI_WINDOW_NOT_FOUND
+  description: Target application window not found (pop-up, slow app, or app down)
+  match: { exception_type: AutomationException, message_regex: "(?i)couldn'?t find window|window .* not found|element not found" }
+  category: ENVIRONMENT
+  title: The bot could not find the application window
+  message: The bot could not find the application window it works with. Usually a pop-up was open, the application was slow or it was minimised.
+  user_steps: ["Close any pop-ups in the application", "Make sure the application is open and not frozen", "Rerun the task (do not use the PC while it runs)"]
+  rerun_safe: true
+  dependency: ICON
+  on_correlation: EXTERNAL_DEPENDENCY
+
+- id: HANG_NO_ERROR
+  description: Bot stopped responding without logging an error
+  match: { failure_type: HANG }
+  category: ENVIRONMENT
+  title: The bot stopped responding
+  message: The bot stopped responding and was closed by GenieGuard. This is often caused by a hidden pop-up or a slow application.
+  user_steps: ["Check for pop-ups or messages in the application", "Rerun the task"]
+  rerun_safe: true
+
+- id: NULL_REFERENCE
+  description: Unhandled null reference in bot code
+  match: { exception_type: System.NullReferenceException }
+  category: BOT_DEFECT
+  title: The bot hit an internal error
+  message: The bot hit an internal error that needs a fix from the Genie team.
+  user_steps: ["Review the prepared ticket and submit it"]
+  rerun_safe: false

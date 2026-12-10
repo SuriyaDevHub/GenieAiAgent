@@ -1,0 +1,231 @@
+"""Turn one reported run (meta.json + log) into a masked incident, a triage decision and a status file."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from dataclasses import asdict
+from datetime import UTC, datetime
+
+from sqlalchemy import select
+
+from genie_ai.config import Settings, get_settings
+from genie_ai.db import DependencyIncident, Incident, Run, audit, session_scope
+from genie_ai.kb.vector_index import active_index
+from genie_ai.masking.masker import get_masker
+from genie_ai.parsing.log_parser import parse_log
+from genie_ai.storage import ObjectStore, get_store
+from genie_ai.triage.engine import Decision, TriageEngine, TriageInput, record_usage
+from genie_ai.triage.knowledge import get_knowledge
+
+RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$")
+META_FIELDS = {"parent_run_id", "bot", "bot_version", "user_id", "machine", "mode", "exit_code", "failure_type",
+               "last_step", "write_step_reached", "started_at", "ended_at"}
+LOG_EXCERPT_LINES = 150
+EVIDENCE_LINES_BEFORE = 30
+
+
+class IntakeError(ValueError):
+    pass
+
+
+def validate_run_id(run_id: str) -> str:
+    if not RUN_ID_RE.match(run_id or ""):
+        raise IntakeError("invalid run_id")
+    return run_id
+
+
+def _searcher():
+    from genie_ai.kb import service
+
+    def search(text: str, top_k: int) -> list[dict]:
+        if not active_index.loaded:
+            return []
+        return service.search(text, top_k)["results"]
+
+    return search
+
+
+def build_engine(settings: Settings, replay: bool = False) -> TriageEngine:
+    engine = TriageEngine(settings, get_knowledge(settings), searcher=_searcher())
+    engine.side_effects = not replay
+    return engine
+
+
+def _str(meta: dict, key: str, limit: int = 200) -> str:
+    v = meta.get(key)
+    return "" if v is None else str(v)[:limit]
+
+
+def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "guard", source_key: str = "",
+                store: ObjectStore | None = None, engine: TriageEngine | None = None) -> Incident:
+    """Idempotent: a run that was already processed returns its existing incident."""
+    settings = get_settings()
+    validate_run_id(run_id)
+    with session_scope() as s:
+        existing = s.scalar(select(Incident).where(Incident.run_id == run_id))
+        if existing:
+            s.expunge(existing)
+            return existing
+
+    started = time.perf_counter()
+    meta = {k: v for k, v in (meta or {}).items() if k in META_FIELDS}
+    raw = log_bytes.decode("utf-8", errors="replace")
+    masker = get_masker()
+    masked = masker.mask(raw)
+    parsed = parse_log(masked.text, settings.library_namespaces, settings.write_step_markers)
+
+    runs = parsed.runs
+    run = next((r for r in reversed(runs) if r.errors), runs[-1] if runs else None)
+    groups = sorted(run.groups, key=lambda g: g.first_line) if run else []
+    primary = groups[0] if groups else None
+    error_record = next((e for e in run.errors if primary and e.record.line_no == primary.first_line), None) if run else None
+
+    raw_error = ""
+    if error_record is not None:  # the same lines before masking – only for dependency evidence, never stored
+        raw_lines = raw.splitlines()
+        start = error_record.record.line_no - 1
+        # include the lines just before the error: the called system is usually named there ("Calling …")
+        raw_error = "\n".join(raw_lines[max(0, start - EVIDENCE_LINES_BEFORE):start + 1 + len(error_record.record.continuation)])
+
+    failure_type = _str(meta, "failure_type", 30).upper() or ("ERROR" if primary else "")
+    inp = TriageInput(
+        run_id=run_id,
+        bot=_str(meta, "bot", 100) or (run.bot if run else ""),
+        bot_version=_str(meta, "bot_version", 50) or (run.version if run else ""),
+        mode=_str(meta, "mode", 20) or "attended",
+        failure_type=failure_type,
+        parent_run_id=_str(meta, "parent_run_id", 64) or None,
+        user_id=_str(meta, "user_id", 100),
+        write_step_reached=bool(meta.get("write_step_reached")) or bool(run and run.write_step_reached),
+        last_step=masker.mask(_str(meta, "last_step", 500)).text if meta.get("last_step") else (run.last_step if run else ""),
+        signature=primary.signature if primary else "",
+        exception_type=primary.exception_type if primary else "",
+        message=primary.normalised_message if primary else "",
+        error_text=error_record.record.full_text if error_record else "",
+        frames=primary.frames if primary else [],
+        breadcrumbs=run.breadcrumbs if run else [],
+        other_errors=[{"type": g.exception_type, "message": g.normalised_message, "occurrences": g.occurrences}
+                      for g in groups[1:4]],
+        affected_items=primary.affected_items if primary else [],
+        occurrences=primary.occurrences if primary else 0,
+        raw_error_text=raw_error,
+    )
+    if inp.parent_run_id:
+        validate_run_id(inp.parent_run_id)
+
+    engine = engine or build_engine(settings, replay=origin == "replay")
+    decision = engine.triage(inp)
+    del raw, raw_error  # nothing unmasked survives past triage
+    inp.raw_error_text = ""
+
+    status_doc = build_status(run_id, decision)
+    evidence = {
+        "masking_counts": masked.counts,
+        "groups": [asdict(g) for g in groups],
+        "breadcrumbs": inp.breadcrumbs,
+        "error_text": inp.error_text[:4000],
+        "log_excerpt": _excerpt(run),
+        "records": parsed.records,
+        "runs_in_log": len(runs),
+        "similar": [{k: h[k] for k in ("jira_key", "score", "band", "summary")} for h in decision.similar],
+        "notes": decision.notes,
+        "technical_summary": decision.technical_summary,
+    }
+    with session_scope() as s:
+        s.add(Run(run_id=run_id, parent_run_id=inp.parent_run_id, origin=origin, bot=inp.bot,
+                  bot_version=inp.bot_version, user_id=inp.user_id, machine=_str(meta, "machine", 100),
+                  mode=inp.mode, exit_code=_int(meta.get("exit_code")), failure_type=failure_type,
+                  last_step=inp.last_step, write_step_reached=inp.write_step_reached,
+                  started_at=_str(meta, "started_at", 40), ended_at=_str(meta, "ended_at", 40), source_key=source_key))
+        s.flush()
+        inc = Incident(run_id=run_id, bot=inp.bot, signature=inp.signature, exception_type=inp.exception_type,
+                       error_message=inp.message[:4000], category=decision.category, source=decision.source,
+                       rule_id=decision.rule_id, verified=decision.verified, confidence=decision.confidence,
+                       state="DIAGNOSED", decision=status_doc, evidence=evidence,
+                       dependency_incident_id=decision.dependency_incident_id, tokens_in=decision.tokens_in,
+                       tokens_out=decision.tokens_out, cost_usd=decision.cost_usd,
+                       duration_ms=round((time.perf_counter() - started) * 1000))
+        s.add(inc)
+        if decision.dependency_incident_id:
+            di = s.get(DependencyIncident, decision.dependency_incident_id)
+            if di:
+                di.affected_runs += 1
+        s.flush()
+        audit(s, "system", "incident.diagnosed", "incident", inc.id, run_id=run_id, category=decision.category,
+              source=decision.source, origin=origin)
+        inc_id = inc.id
+    record_usage("diagnosis", settings.llm_model, decision.tokens_in, decision.tokens_out, decision.cost_usd, inc_id)
+
+    if origin == "guard":
+        store = store or get_store(settings)
+        store.put(f"incidents/status/{run_id}.json", json.dumps(status_doc, indent=1).encode())
+        if decision.dependency_incident_id:
+            publish_dependencies(store)
+        with session_scope() as s:
+            inc = s.get(Incident, inc_id)
+            inc.status_written = True
+    with session_scope() as s:
+        inc = s.get(Incident, inc_id)
+        s.expunge(inc)
+        return inc
+
+
+def build_status(run_id: str, d: Decision) -> dict:
+    """status/<run_id>.json – what GenieGuard shows the user (TECHNICAL_WORKFLOW §7.3)."""
+    settings = get_settings()
+    dep = None
+    if d.dependency:
+        dep = {"id": d.dependency_incident_id, "dependency": d.dependency.name, "status": "OPEN"}
+    return {
+        "schema": 1, "run_id": run_id, "state": "DIAGNOSED", "generated_at": datetime.now(UTC).isoformat(),
+        "category": d.category, "owner": d.owner or _owner(d.category), "source": d.source,
+        "verified": d.verified, "ai_generated": d.source == "ai",
+        "title": d.title, "message": d.message, "user_steps": d.user_steps[:5],
+        "dependency_incident": dep,
+        "rerun": d.rerun, "ticket": d.ticket,
+        "kill_switch": {"auto_rerun": settings.auto_rerun_enabled},
+        "support": {"fallback": "If this does not help, use 'Email support' in GenieGuard."},
+    }
+
+
+def _owner(category: str) -> str:
+    return {"ENVIRONMENT": "You (your PC)", "ACCESS": "You / access team", "DATA": "You (input data)",
+            "BOT_DEFECT": "Genie support team", "UNKNOWN": "Genie support team",
+            "EXTERNAL_DEPENDENCY": "Owning team of the system"}.get(category, "")
+
+
+def publish_dependencies(store: ObjectStore | None = None) -> dict:
+    """status/dependencies.json – read by every GenieGuard before it starts a bot (pre-flight)."""
+    settings = get_settings()
+    k = get_knowledge(settings)
+    with session_scope() as s:
+        open_dis = {d.dependency_id: d for d in s.scalars(
+            select(DependencyIncident).where(DependencyIncident.state.in_(["OPEN", "SUSPECTED"])))}
+        deps = []
+        for dep in k.dependencies.values():
+            di = open_dis.get(dep.id)
+            deps.append({
+                "id": dep.id, "name": dep.name, "status": di.state if di else "OK",
+                "since": di.opened_at.isoformat() if di else None, "incident": di.id if di else None,
+                "message": f"Not available – {dep.owner_team or 'owner'} informed" if di else "",
+                "used_by_bots": dep.used_by_bots,
+            })
+    doc = {"generated_at": datetime.now(UTC).isoformat(), "dependencies": deps}
+    (store or get_store(settings)).put("status/dependencies.json", json.dumps(doc, indent=1).encode())
+    return doc
+
+
+def _excerpt(run) -> list[dict]:
+    if run is None:
+        return []
+    return [{"line": r.line_no, "ts": r.ts, "level": r.level, "text": r.full_text[:2000]}
+            for r in run.records[-LOG_EXCERPT_LINES:]]
+
+
+def _int(v) -> int | None:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None

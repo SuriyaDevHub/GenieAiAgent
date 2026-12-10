@@ -122,6 +122,115 @@ class Job(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class Run(Base):
+    """One bot run reported by GenieGuard (or found in the end-of-run log folder).
+
+    user_id / machine are routing data for notifications; they are never sent to the AI platform.
+    """
+
+    __tablename__ = "runs"
+
+    run_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    parent_run_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    origin: Mapped[str] = mapped_column(String(20), default="guard")  # guard | log_fallback | replay
+    bot: Mapped[str] = mapped_column(String(100), default="", index=True)
+    bot_version: Mapped[str] = mapped_column(String(50), default="")
+    user_id: Mapped[str] = mapped_column(String(100), default="")
+    machine: Mapped[str] = mapped_column(String(100), default="")
+    mode: Mapped[str] = mapped_column(String(20), default="attended")
+    exit_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    failure_type: Mapped[str] = mapped_column(String(30), default="")
+    last_step: Mapped[str] = mapped_column(Text, default="")  # masked
+    write_step_reached: Mapped[bool] = mapped_column(Boolean, default=False)
+    started_at: Mapped[str] = mapped_column(String(40), default="")
+    ended_at: Mapped[str] = mapped_column(String(40), default="")
+    source_key: Mapped[str] = mapped_column(String(500), default="")
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class Incident(Base):
+    __tablename__ = "incidents"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey("runs.run_id"), unique=True)
+    bot: Mapped[str] = mapped_column(String(100), default="", index=True)
+    signature: Mapped[str] = mapped_column(String(40), default="", index=True)
+    exception_type: Mapped[str] = mapped_column(String(255), default="")
+    error_message: Mapped[str] = mapped_column(Text, default="")  # masked, normalised
+    category: Mapped[str] = mapped_column(String(30), index=True)
+    source: Mapped[str] = mapped_column(String(20))  # dependency | verified | rule | history | ai | none
+    rule_id: Mapped[str] = mapped_column(String(100), default="")
+    verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    state: Mapped[str] = mapped_column(String(30), default="DIAGNOSED", index=True)
+    decision: Mapped[dict] = mapped_column(JSON, default=dict)  # the status document sent to GenieGuard
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)  # masked: groups, breadcrumbs, similar tickets
+    dependency_incident_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tokens_in: Mapped[int] = mapped_column(Integer, default=0)
+    tokens_out: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    status_written: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class VerifiedAnswer(Base):
+    """Prod Support-approved answer for an error signature (the zero-token cache)."""
+
+    __tablename__ = "verified_answers"
+
+    signature: Mapped[str] = mapped_column(String(40), primary_key=True)
+    bot: Mapped[str] = mapped_column(String(100), default="")
+    answer: Mapped[dict] = mapped_column(JSON)  # category, title, message, user_steps, rerun_safe
+    approved_by: Mapped[str] = mapped_column(String(100))
+    approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    hit_count: Mapped[int] = mapped_column(Integer, default=0)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class DependencyIncident(Base):
+    __tablename__ = "dependency_incidents"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    dependency_id: Mapped[str] = mapped_column(String(100), index=True)
+    state: Mapped[str] = mapped_column(String(20), default="OPEN", index=True)  # SUSPECTED | OPEN | RECOVERED
+    source: Mapped[str] = mapped_column(String(20))  # log | correlation | manual | probe
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    recovered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    affected_runs: Mapped[int] = mapped_column(Integer, default=0)
+    note: Mapped[str] = mapped_column(Text, default="")
+    opened_by: Mapped[str] = mapped_column(String(100), default="system")
+
+
+class TokenUsage(Base):
+    __tablename__ = "token_usage"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    purpose: Mapped[str] = mapped_column(String(30))  # diagnosis | embedding_query | embedding_index
+    model: Mapped[str] = mapped_column(String(100))
+    incident_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tokens_in: Mapped[int] = mapped_column(Integer, default=0)
+    tokens_out: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+
+
+class IntakeObject(Base):
+    """Which mailbox items / log files were already handled (idempotent polling)."""
+
+    __tablename__ = "intake_objects"
+
+    key: Mapped[str] = mapped_column(String(500), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20))  # incoming | log
+    etag: Mapped[str] = mapped_column(String(100), default="")
+    status: Mapped[str] = mapped_column(String(20), default="done")  # done | failed | skipped
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    run_id: Mapped[str] = mapped_column(String(64), default="")
+    error: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class AuditLog(Base):
     """Insert-only audit trail. Never stores raw values."""
 

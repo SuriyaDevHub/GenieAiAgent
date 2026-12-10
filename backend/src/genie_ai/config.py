@@ -89,6 +89,44 @@ class Settings(BaseSettings):
     similarity_threshold: float = 0.75
     high_confidence_threshold: float = 0.85
 
+    # ── Object storage (S3 mailbox) ───────────────────────────────────────────
+    # local = folder under data_dir/objectstore (dev/tests) · s3 = AWS S3 (UAT/PROD, IAM role / profile credentials)
+    storage_backend: Literal["local", "s3"] = "local"
+    s3_bucket: str = ""
+    s3_prefix: str = ""  # e.g. "uat/" when UAT and PROD share a bucket
+    s3_region: str | None = None
+    s3_endpoint_url: str | None = None
+
+    # ── Intake ────────────────────────────────────────────────────────────────
+    intake_enabled: bool = False  # start the background pollers with the API
+    intake_poll_interval_s: int = 20
+    intake_max_log_bytes: int = 10 * 1024 * 1024  # larger logs: only the last part is analysed
+    intake_max_attempts: int = 3
+    intake_log_fallback_enabled: bool = False  # also triage end-of-run logs under logs/ (no GenieGuard)
+    intake_log_prefix: str = "logs/"
+    intake_log_lookback_h: int = 24
+
+    # ── Triage ────────────────────────────────────────────────────────────────
+    config_dir: Path = Path(__file__).resolve().parents[2] / "config"  # rules.yaml, dependencies.yaml
+    correlation_window_min: int = 15
+    correlation_min_failures: int = 3
+    correlation_min_users: int = 2
+    auto_rerun_enabled: bool = True  # kill switch
+
+    # ── LLM (diagnosis) ───────────────────────────────────────────────────────
+    llm_provider: Literal["none", "openai"] = "none"
+    llm_base_url: str = ""  # blank = embedding_base_url
+    llm_model: str = "gpt-4o-mini"
+    llm_temperature: float = 0.1
+    llm_max_input_tokens: int = 3000
+    llm_max_output_tokens: int = 450
+    llm_json_mode: bool = True  # send response_format=json_object
+    llm_timeout_s: float = 60.0
+    llm_min_confidence: float = 0.5
+    llm_price_in_per_1m: float = 1.0
+    llm_price_out_per_1m: float = 1.2
+    llm_daily_token_cap: int = 200_000
+
     # ── Rerun safety: log messages that mean the bot started writing to ICON (per task) ─
     write_step_markers: list[str] = ["Creating ICON record", "Saving to ICON", "Submitting"]
 

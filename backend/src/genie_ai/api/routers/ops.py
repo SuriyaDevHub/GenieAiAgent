@@ -1,0 +1,268 @@
+"""Operations API: incidents, replay, intake, dependency outages, token usage, rules."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import timedelta
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from pydantic import BaseModel, Field
+from sqlalchemy import func, or_, select
+
+from genie_ai.api.deps import User, current_user
+from genie_ai.config import get_settings
+from genie_ai.db import (
+    DependencyIncident,
+    Incident,
+    IntakeObject,
+    Run,
+    TokenUsage,
+    VerifiedAnswer,
+    audit,
+    session_scope,
+    utcnow,
+)
+from genie_ai.intake.poller import poller
+from genie_ai.intake.processor import IntakeError, process_run, publish_dependencies
+from genie_ai.triage.knowledge import CATEGORIES, get_knowledge
+from genie_ai.triage.llm import tokens_used_today
+
+router = APIRouter(tags=["operations"])
+MAX_REPLAY_FILES = 50
+MAX_REPLAY_BYTES = 5 * 1024 * 1024
+
+
+def _summary(i: Incident, r: Run | None) -> dict:
+    return {
+        "id": i.id, "run_id": i.run_id, "created_at": i.created_at, "bot": i.bot,
+        "origin": r.origin if r else "", "mode": r.mode if r else "", "user_id": r.user_id if r else "",
+        "failure_type": r.failure_type if r else "", "category": i.category, "source": i.source,
+        "rule_id": i.rule_id, "verified": i.verified, "confidence": i.confidence, "state": i.state,
+        "title": i.decision.get("title", ""), "exception_type": i.exception_type, "signature": i.signature,
+        "rerun": i.decision.get("rerun", {}), "ticket": i.decision.get("ticket", {}),
+        "tokens": i.tokens_in + i.tokens_out, "cost_usd": i.cost_usd, "duration_ms": i.duration_ms,
+    }
+
+
+# ── incidents ────────────────────────────────────────────────────────────────────────
+@router.get("/incidents")
+def list_incidents(category: str | None = None, source: str | None = None, bot: str | None = None,
+                   origin: str | None = None, q: str = "", offset: int = Query(0, ge=0),
+                   limit: int = Query(50, ge=1, le=200)) -> dict:
+    with session_scope() as s:
+        stmt = select(Incident, Run).join(Run, Run.run_id == Incident.run_id)
+        if category:
+            stmt = stmt.where(Incident.category == category)
+        if source:
+            stmt = stmt.where(Incident.source == source)
+        if bot:
+            stmt = stmt.where(Incident.bot == bot)
+        if origin:
+            stmt = stmt.where(Run.origin == origin)
+        if q:
+            like = f"%{q}%"
+            stmt = stmt.where(or_(Incident.run_id.ilike(like), Incident.exception_type.ilike(like),
+                                  Incident.error_message.ilike(like), Incident.rule_id.ilike(like)))
+        total = s.scalar(select(func.count()).select_from(stmt.subquery()))
+        rows = s.execute(stmt.order_by(Incident.id.desc()).offset(offset).limit(limit)).all()
+        return {"total": total, "items": [_summary(i, r) for i, r in rows]}
+
+
+@router.get("/incidents/{incident_id}")
+def get_incident(incident_id: int) -> dict:
+    with session_scope() as s:
+        i = s.get(Incident, incident_id)
+        if i is None:
+            raise HTTPException(404, "Incident not found")
+        r = s.get(Run, i.run_id)
+        out = _summary(i, r)
+        out.update(decision=i.decision, evidence=i.evidence, error_message=i.error_message,
+                   status_written=i.status_written,
+                   run={"parent_run_id": r.parent_run_id, "bot_version": r.bot_version, "machine": r.machine,
+                        "exit_code": r.exit_code, "last_step": r.last_step,
+                        "write_step_reached": r.write_step_reached, "started_at": r.started_at,
+                        "ended_at": r.ended_at, "source_key": r.source_key} if r else None,
+                   verified_answer=bool(i.signature and s.get(VerifiedAnswer, i.signature)))
+        return out
+
+
+@router.post("/incidents/replay")
+async def replay(files: list[UploadFile] = File(...), bot: str = Form(""), mode: str = Form("attended"),
+                 failure_type: str = Form(""), user: User = Depends(current_user)) -> dict:
+    """Run historical or sample logs through the full triage. No status file, no outage records."""
+    if len(files) > MAX_REPLAY_FILES:
+        raise HTTPException(400, f"At most {MAX_REPLAY_FILES} files per replay")
+    results = []
+    for f in files:
+        data = await f.read(MAX_REPLAY_BYTES + 1)
+        if len(data) > MAX_REPLAY_BYTES:
+            results.append({"file": f.filename, "error": "larger than 5 MB"})
+            continue
+        run_id = f"replay-{uuid.uuid4().hex[:20]}"
+        meta = {"bot": bot, "mode": mode, "failure_type": failure_type, "user_id": user.id}
+        try:
+            inc = process_run(run_id, meta, data, origin="replay", source_key=f.filename or "")
+        except IntakeError as e:
+            results.append({"file": f.filename, "error": str(e)})
+            continue
+        results.append({"file": f.filename, "incident_id": inc.id, "category": inc.category, "source": inc.source,
+                        "rule_id": inc.rule_id, "title": inc.decision.get("title"),
+                        "exception_type": inc.exception_type, "tokens": inc.tokens_in + inc.tokens_out,
+                        "cost_usd": inc.cost_usd, "rerun": inc.decision.get("rerun", {}).get("mode")})
+    with session_scope() as s:
+        audit(s, user.id, "incident.replay", "incident", "", files=len(files))
+    return {"results": results}
+
+
+class VerifyIn(BaseModel):
+    category: str
+    title: str = Field(..., max_length=200)
+    message: str = Field(..., max_length=800)
+    user_steps: list[str] = Field(default_factory=list, max_length=5)
+    rerun_safe: bool = False
+    technical_summary: str = Field("", max_length=1200)
+
+
+@router.post("/incidents/{incident_id}/verify")
+def verify(incident_id: int, body: VerifyIn, user: User = Depends(current_user)) -> dict:
+    """Prod Support approves the answer for this error signature → future runs get it for 0 tokens."""
+    if body.category not in CATEGORIES:
+        raise HTTPException(400, "Unknown category")
+    from genie_ai.masking.masker import LeakGate
+
+    if LeakGate().scan(" ".join([body.title, body.message, *body.user_steps, body.technical_summary])):
+        raise HTTPException(400, "The answer contains personal data – remove it before approving")
+    with session_scope() as s:
+        i = s.get(Incident, incident_id)
+        if i is None or not i.signature:
+            raise HTTPException(400, "Incident has no error signature to approve")
+        va = s.get(VerifiedAnswer, i.signature) or VerifiedAnswer(signature=i.signature, approved_by=user.id)
+        va.bot, va.answer, va.approved_by, va.approved_at, va.enabled = i.bot, body.model_dump(), user.id, utcnow(), True
+        s.add(va)
+        audit(s, user.id, "verified_answer.approved", "signature", i.signature, incident=incident_id,
+              category=body.category)
+    return {"signature": i.signature}
+
+
+# ── intake ───────────────────────────────────────────────────────────────────────────
+@router.get("/intake/status")
+def intake_status() -> dict:
+    settings = get_settings()
+    with session_scope() as s:
+        counts = dict(s.execute(select(IntakeObject.status, func.count()).group_by(IntakeObject.status)).all())
+        failed = [{"key": o.key, "attempts": o.attempts, "error": o.error, "at": o.updated_at}
+                  for o in s.scalars(select(IntakeObject).where(IntakeObject.status == "failed")
+                                     .order_by(IntakeObject.updated_at.desc()).limit(20))]
+    return {"enabled": settings.intake_enabled, "backend": settings.storage_backend,
+            "bucket": settings.s3_bucket, "prefix": settings.s3_prefix,
+            "interval_s": settings.intake_poll_interval_s, "log_fallback": settings.intake_log_fallback_enabled,
+            **poller.status, "counts": counts, "recent_failures": failed}
+
+
+@router.post("/intake/poll")
+def intake_poll(user: User = Depends(current_user)) -> dict:
+    try:
+        result = poller.poll_once()
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"Poll failed: {type(e).__name__}: {str(e)[:300]}") from e
+    with session_scope() as s:
+        audit(s, user.id, "intake.poll", "intake", "", **result)
+    return result
+
+
+# ── dependencies / outages ───────────────────────────────────────────────────────────
+@router.get("/dependencies")
+def dependencies() -> dict:
+    k = get_knowledge(get_settings())
+    with session_scope() as s:
+        dis = [{"id": d.id, "dependency_id": d.dependency_id, "state": d.state, "source": d.source,
+                "opened_at": d.opened_at, "recovered_at": d.recovered_at, "affected_runs": d.affected_runs,
+                "note": d.note, "opened_by": d.opened_by}
+               for d in s.scalars(select(DependencyIncident).order_by(DependencyIncident.id.desc()).limit(50))]
+    return {"registry": [{"id": d.id, "name": d.name, "owner_team": d.owner_team, "used_by_bots": d.used_by_bots,
+                          "also_requires_correlation": d.also_requires_correlation}
+                         for d in k.dependencies.values()],
+            "incidents": dis}
+
+
+class DeclareIn(BaseModel):
+    note: str = Field("", max_length=500)
+
+
+@router.post("/dependencies/{dep_id}/declare")
+def declare(dep_id: str, body: DeclareIn, user: User = Depends(current_user)) -> dict:
+    if dep_id not in get_knowledge(get_settings()).dependencies:
+        raise HTTPException(404, "Unknown dependency")
+    with session_scope() as s:
+        di = s.scalar(select(DependencyIncident).where(DependencyIncident.dependency_id == dep_id,
+                                                       DependencyIncident.state.in_(["OPEN", "SUSPECTED"])))
+        if di is None:
+            di = DependencyIncident(dependency_id=dep_id, state="OPEN", source="manual", note=body.note,
+                                    opened_by=user.id)
+            s.add(di)
+        else:
+            di.state = "OPEN"
+        s.flush()
+        audit(s, user.id, "dependency.declared", "dependency_incident", di.id, dependency=dep_id)
+        di_id = di.id
+    publish_dependencies()
+    return {"id": di_id}
+
+
+@router.post("/dependency-incidents/{di_id}/recover")
+def recover(di_id: int, user: User = Depends(current_user)) -> dict:
+    with session_scope() as s:
+        di = s.get(DependencyIncident, di_id)
+        if di is None:
+            raise HTTPException(404, "Not found")
+        di.state, di.recovered_at = "RECOVERED", utcnow()
+        audit(s, user.id, "dependency.recovered", "dependency_incident", di_id, dependency=di.dependency_id)
+    publish_dependencies()
+    return {"id": di_id, "state": "RECOVERED"}
+
+
+# ── usage & rules ────────────────────────────────────────────────────────────────────
+@router.get("/usage/summary")
+def usage_summary(days: int = Query(7, ge=1, le=90)) -> dict:
+    settings = get_settings()
+    since = utcnow() - timedelta(days=days)
+    with session_scope() as s:
+        by_purpose = [{"purpose": p, "model": m, "calls": n, "tokens_in": ti or 0, "tokens_out": to or 0,
+                       "cost_usd": round(c or 0, 4)}
+                      for p, m, n, ti, to, c in s.execute(
+                          select(TokenUsage.purpose, TokenUsage.model, func.count(), func.sum(TokenUsage.tokens_in),
+                                 func.sum(TokenUsage.tokens_out), func.sum(TokenUsage.cost_usd))
+                          .where(TokenUsage.at >= since).group_by(TokenUsage.purpose, TokenUsage.model))]
+        by_source = dict(s.execute(select(Incident.source, func.count()).join(Run, Run.run_id == Incident.run_id)
+                                   .where(Incident.created_at >= since, Run.origin != "replay")
+                                   .group_by(Incident.source)).all())
+        by_category = dict(s.execute(select(Incident.category, func.count()).join(Run, Run.run_id == Incident.run_id)
+                                     .where(Incident.created_at >= since, Run.origin != "replay")
+                                     .group_by(Incident.category)).all())
+    return {"days": days, "llm_enabled": settings.llm_provider != "none", "llm_model": settings.llm_model,
+            "daily_cap": settings.llm_daily_token_cap, "used_last_24h": tokens_used_today(),
+            "price_in_per_1m": settings.llm_price_in_per_1m, "price_out_per_1m": settings.llm_price_out_per_1m,
+            "by_purpose": by_purpose, "incidents_by_source": by_source, "incidents_by_category": by_category}
+
+
+@router.get("/triage/rules")
+def rules() -> dict:
+    k = get_knowledge(get_settings())
+    return {"rules": [{"id": r.id, "category": r.category, "title": r.title, "description": r.description,
+                       "exception_types": r.exception_types,
+                       "message_regex": r.message_re.pattern if r.message_re else "",
+                       "text_regex": r.text_re.pattern if r.text_re else "", "failure_type": r.failure_type,
+                       "rerun_safe": r.rerun_safe, "dependency": r.dependency, "user_steps": r.user_steps}
+                      for r in k.rules]}
+
+
+@router.post("/triage/reload")
+def reload_rules(user: User = Depends(current_user)) -> dict:
+    try:
+        k = get_knowledge(get_settings(), reload=True)
+    except Exception as e:  # noqa: BLE001 – show YAML / regex errors to the admin
+        raise HTTPException(400, f"Could not load rules: {e}") from e
+    with session_scope() as s:
+        audit(s, user.id, "triage.rules_reloaded", "rules", "", rules=len(k.rules))
+    return {"rules": len(k.rules), "dependencies": len(k.dependencies)}
+

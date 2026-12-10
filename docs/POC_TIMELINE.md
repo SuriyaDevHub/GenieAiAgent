@@ -71,12 +71,28 @@ directly), blue/green deployments, Teams notifications (email only), the automat
 | **Search test** | Paste an error → masked query → top matches with high / similar / low bands |
 | **Audit log** | Who imported, processed, built and activated what |
 
+## 5b. W3 progress – triage engine and S3 intake (built early, 10 Dec)
+
+| Piece | What it does |
+|---|---|
+| `storage.py` | S3 mailbox (`S3Store`, env prefix, server-side encryption, ranged reads of large logs) and a local-folder twin for dev |
+| `intake/poller.py` | Polls `incidents/incoming/<run_id>/` (meta.json last = upload complete) and, optionally, the end-of-run `logs/` folder; idempotent, retries a failed upload 3 times |
+| `intake/processor.py` | Mask → parse → triage → store run + incident → write `incidents/status/<run_id>.json` and `status/dependencies.json` |
+| `triage/engine.py` | Decision order: outage → verified answer → rule → similar ticket → one GPT call → UNKNOWN; rerun and ticket decided by rules only |
+| `triage/llm.py` | One masked GPT call: untrusted-data prompt, JSON schema, leak check on input and output, input/output token caps, daily cap |
+| `config/rules.yaml` | 10 starter rules (API 5xx, connection, login, file locked/missing, input columns/format, window not found, hang, null reference) |
+| `config/dependencies.yaml` | ICON and Pricing API as examples – to be filled in with the Genie team (N1) |
+| Web UI | **Incidents** (list, detail with "what the user sees", evidence, approve as verified answer), **Replay logs**, **Systems & outages** (declare / recover), **Intake & AI cost** (poll now, token cap, answers by source, rules) |
+
+Exit check for W3 still to run on real data: replay 30 historical logs of the pilot task (category correct ≥ 80 %).
+
 ## 6. Needed from the team this week
 1. A **sample of the updated log** for the pilot task (with fake identifiers, or run it through Log Lab on the server
    and share only the masked output).
 2. The **Jira CSV column names** of the reference export, so the default mapping matches.
-3. The **write-step messages** for the pilot task (the log lines that mean records are being created in ICON).
-4. ~~Embedding endpoint style and auth~~ – **answered:** OpenAI-compatible; OpenAM login first, then the DSP Auth token
+3. 30 **historical failed logs** of the pilot task (for the W3 replay check) and the **systems/APIs it calls** (N1).
+4. The **write-step messages** for the pilot task (the log lines that mean records are being created in ICON).
+5. ~~Embedding endpoint style and auth~~ – **answered:** OpenAI-compatible; OpenAM login first, then the DSP Auth token
    service (use case id + subscribed model name + service account user id + key) issues a token per model. Built as
    auth mode `openam_dsp` with a **Test AI platform connection** button. Still needed: the DSP request/response field
    names (a sample request with secrets blanked) and the **embedding price** per 1M tokens.

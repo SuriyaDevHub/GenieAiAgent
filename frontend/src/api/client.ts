@@ -123,3 +123,27 @@ export interface SearchResult {
   results: { doc_id: number; jira_key: string; score: number; band: "high" | "similar" | "low";
              summary: string; exception_type: string; text: string }[];
 }
+
+export type Category = "EXTERNAL_DEPENDENCY" | "ENVIRONMENT" | "ACCESS" | "DATA" | "BOT_DEFECT" | "UNKNOWN";
+
+export interface IncidentSummary {
+  id: number; run_id: string; created_at: string; bot: string; origin: string; mode: string; user_id: string;
+  failure_type: string; category: Category; source: string; rule_id: string; verified: boolean; confidence: number;
+  state: string; title: string; exception_type: string; signature: string;
+  rerun: { allowed?: boolean; mode?: string; reason?: string }; ticket: { recommended?: boolean; auto_submit?: boolean };
+  tokens: number; cost_usd: number; duration_ms: number;
+}
+
+export interface IncidentDetail extends IncidentSummary {
+  error_message: string;
+  status_written: boolean;
+  verified_answer: boolean;
+  decision: { title: string; message: string; user_steps: string[]; owner: string; ai_generated: boolean;
+              dependency_incident: { id: number; dependency: string; status: string } | null };
+  evidence: { masking_counts: Record<string, number>; groups: IncidentGroup[]; breadcrumbs: string[];
+              error_text: string; log_excerpt: { line: number; ts: string; level: string; text: string }[];
+              similar: { jira_key: string; score: number; band: string; summary: string }[];
+              notes: string[]; technical_summary: string };
+  run: { parent_run_id: string | null; bot_version: string; machine: string; exit_code: number | null;
+         last_step: string; write_step_reached: boolean; started_at: string; ended_at: string; source_key: string } | null;
+}

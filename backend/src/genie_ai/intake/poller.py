@@ -1,0 +1,151 @@
+"""Background pollers for the S3 mailbox.
+
+* incoming: ``incidents/incoming/<run_id>/meta.json`` + ``log.txt`` written by GenieGuard.
+  GenieGuard uploads log.txt FIRST and meta.json LAST, so meta.json marks a complete upload.
+* log fallback (optional): end-of-run logs under ``logs/<bot>/<date>/<user>/<file>`` for machines without
+  GenieGuard. These runs get an incident but no status file (nobody is waiting for an answer).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import threading
+from datetime import UTC, datetime, timedelta
+
+from genie_ai.config import get_settings
+from genie_ai.db import IntakeObject, session_scope
+from genie_ai.intake.processor import IntakeError, process_run, validate_run_id
+from genie_ai.storage import ObjectStore, get_store
+
+log = logging.getLogger("genie_ai.intake")
+INCOMING = "incidents/incoming/"
+MAX_META_BYTES = 64 * 1024
+ERROR_HINTS = (b"[ERROR]", b"[FATAL]", b"Exception")
+
+
+def _seen(key: str, etag: str, max_attempts: int) -> bool:
+    with session_scope() as s:
+        o = s.get(IntakeObject, key)
+        if o is None:
+            return False
+        if o.status in ("done", "skipped") and (not etag or o.etag == etag or o.kind == "incoming"):
+            return True
+        return o.status == "failed" and o.attempts >= max_attempts
+
+
+def _mark(key: str, kind: str, status: str, etag: str = "", run_id: str = "", error: str = "") -> None:
+    with session_scope() as s:
+        o = s.get(IntakeObject, key)
+        if o is None:
+            o = IntakeObject(key=key, kind=kind, attempts=0)
+            s.add(o)
+        o.status, o.etag, o.run_id, o.error = status, etag, run_id, error[:2000]
+        o.attempts = (o.attempts or 0) + 1
+
+
+def poll_incoming(store: ObjectStore) -> dict:
+    settings = get_settings()
+    objects = {o.key: o for o in store.list(INCOMING)}
+    done = failed = 0
+    for key, obj in objects.items():
+        if not key.endswith("/meta.json"):
+            continue
+        run_id = key[len(INCOMING):-len("/meta.json")]
+        marker = f"incoming/{run_id}"
+        if _seen(marker, obj.etag, settings.intake_max_attempts):
+            continue
+        try:
+            validate_run_id(run_id)
+            meta = json.loads(store.get(key, MAX_META_BYTES))
+            if not isinstance(meta, dict):
+                raise IntakeError("meta.json is not an object")
+            if meta.get("run_id") and meta["run_id"] != run_id:
+                raise IntakeError("meta.json run_id does not match the folder")
+            log_key = f"{INCOMING}{run_id}/log.txt"
+            log_bytes = store.get(log_key, settings.intake_max_log_bytes) if log_key in objects else b""
+            process_run(run_id, meta, log_bytes, origin="guard", source_key=key, store=store)
+            _mark(marker, "incoming", "done", obj.etag, run_id)
+            done += 1
+        except Exception as e:  # noqa: BLE001 – one bad upload must not stop the poller
+            log.warning("incoming %s failed: %s", run_id, type(e).__name__)
+            _mark(marker, "incoming", "failed", obj.etag, run_id, f"{type(e).__name__}: {e}")
+            failed += 1
+    return {"processed": done, "failed": failed}
+
+
+def poll_logs(store: ObjectStore) -> dict:
+    settings = get_settings()
+    since = datetime.now(UTC) - timedelta(hours=settings.intake_log_lookback_h)
+    done = skipped = failed = 0
+    for obj in store.list(settings.intake_log_prefix):
+        if obj.modified < since or not obj.key.lower().endswith((".log", ".txt")):
+            continue
+        if _seen(obj.key, obj.etag, settings.intake_max_attempts):
+            continue
+        run_id = "log-" + hashlib.sha1(obj.key.encode()).hexdigest()[:24]
+        try:
+            data = store.get(obj.key, settings.intake_max_log_bytes)
+            if not any(h in data for h in ERROR_HINTS):
+                _mark(obj.key, "log", "skipped", obj.etag, run_id)
+                skipped += 1
+                continue
+            parts = obj.key[len(settings.intake_log_prefix):].split("/")
+            meta = {"bot": parts[0] if len(parts) >= 2 else "",
+                    "user_id": parts[2] if len(parts) >= 4 else "", "mode": "unknown"}
+            process_run(run_id, meta, data, origin="log_fallback", source_key=obj.key, store=store)
+            _mark(obj.key, "log", "done", obj.etag, run_id)
+            done += 1
+        except Exception as e:  # noqa: BLE001
+            log.warning("log %s failed: %s", run_id, type(e).__name__)
+            _mark(obj.key, "log", "failed", obj.etag, run_id, f"{type(e).__name__}: {e}")
+            failed += 1
+    return {"processed": done, "skipped": skipped, "failed": failed}
+
+
+class IntakePoller:
+    def __init__(self) -> None:
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()
+        self.status: dict = {"running": False, "last_poll": None, "last_result": None, "last_error": None,
+                             "polls": 0}
+
+    def poll_once(self) -> dict:
+        settings = get_settings()
+        with self._lock:  # never two polls at once (API "poll now" + background thread)
+            store = get_store(settings)
+            result = {"incoming": poll_incoming(store)}
+            if settings.intake_log_fallback_enabled:
+                result["logs"] = poll_logs(store)
+            self.status.update(last_poll=datetime.now(UTC).isoformat(), last_result=result, last_error=None)
+            self.status["polls"] += 1
+            return result
+
+    def _loop(self) -> None:
+        interval = get_settings().intake_poll_interval_s
+        while not self._stop.is_set():
+            try:
+                self.poll_once()
+            except Exception as e:  # noqa: BLE001 – e.g. S3 unreachable; retry next cycle
+                self.status["last_error"] = f"{type(e).__name__}: {str(e)[:300]}"
+                log.warning("intake poll failed: %s", self.status["last_error"])
+            self._stop.wait(interval)
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, name="intake-poller", daemon=True)
+        self._thread.start()
+        self.status["running"] = True
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=10)
+        self.status["running"] = False
+
+
+poller = IntakePoller()
