@@ -33,6 +33,11 @@
 | G1 | Jira Cloud or Server/Data Center, and is there a test project we can write to? | Jira admin |
 | K1 | Where will the POC run, and can that host reach S3, the AI platform, Jira and email? | Infra / Cloud team |
 | L1 | Which bots and how many users are in the POC pilot? | Manager / Prod Support |
+| M1 | Can the wrapper batch file be changed to start GenieGuard (which then starts the bot)? | Genie team |
+| M3 | Does each bot write a local log file while it runs (path, flushed line by line)? | Genie team |
+| M5 | How does the bot get S3 credentials on the desktop, and can it also write incident packages / read status? | Genie / Cloud team |
+| M8 | Code signing and antivirus / EDR allow-listing for GenieGuard? | Desktop engineering / InfoSec |
+| M12 | May AI-generated advice be shown directly to users (labelled "not yet verified")? | InfoSec / Prod Support lead |
 
 ---
 
@@ -166,6 +171,27 @@
 | K5 | Git repository, CI, and where the POC code may live (this repo / internal Git)? | Collaboration, secret scanning. | P1 (Phase 0) | This repo for planning; code in internal Git | | ☐ |
 | K6 | Backup of the FAISS index and SQLite file? Monitoring / alerting for the service? | Reliability during the pilot. | P2 | Daily file copy; log-based alerts | | ☐ |
 
+## M. Desktop companion (GenieGuard) and wrapper — Owner: Genie team / Desktop engineering / InfoSec
+
+See [`DESKTOP_INTEGRATION.md`](DESKTOP_INTEGRATION.md).
+
+| ID | Question | Why it matters | Pri | Default if no answer | Answer | Status |
+|---|---|---|---|---|---|---|
+| M1 | Can the **wrapper batch file** be changed to start `GenieGuard.exe` (which then starts the bot)? Who owns it and how is it released? | The whole desktop design hangs on this one-line change. | P0 | — (must be answered) | | ☐ |
+| M2 | Can an extra `.exe` (GenieGuard + `guard.json` + `rules.yaml`) be shipped through the **same task download** as the bots? | Zero-install deployment to users. | P0 | Yes | | ☐ |
+| M3 | Does each bot write a **local log file** before / while uploading to S3? Path and naming? Is it written line by line (flushed) or at the end? | GenieGuard tails the local log to detect errors in real time. | P0 | Local log written line by line | | ☐ |
+| M4 | Do bots return a **non-zero exit code** on failure, or always 0? | Failure detection. | P1 (GG week 1) | Always 0 → rely on log + hang detection | | ☐ |
+| M5 | How does the bot get **S3 credentials** on the desktop today (embedded keys, profile, role, STS)? Can the same mechanism allow write to `incidents/incoming/` and read of `incidents/status/`? | S3-mailbox channel; security review. | P0 | — (must be answered) | | ☐ |
+| M6 | Alternatively, can desktops reach a central **HTTPS** endpoint (firewall, proxy, Windows auth)? | Option B channel. | P2 | Not in POC | | ☐ |
+| M7 | Target .NET version and Windows versions on user machines; are Windows toast notifications allowed? | GenieGuard build. | P1 (GG week 1) | .NET Framework 4.8, Windows 10/11, toasts allowed | | ☐ |
+| M8 | **Code signing** and antivirus / EDR allow-listing for a tool that starts, monitors and kills processes and uploads files? Lead time? | Can block rollout. | P0 | Signing cert available; EDR request takes 2 weeks | | ☐ |
+| M9 | Is it safe to **stop a stuck bot** (kill process tree)? Should GenieGuard also close the target app (ICON)? Any bots where stopping mid-run is dangerous? | Hang handling. | P1 (GG week 2) | Stop bot only, with user consent; never touch target apps | | ☐ |
+| M10 | Hang thresholds per bot: longest normal step, normal run time? | Avoid false "stuck" alerts. | P1 (GG week 2) | UI not responding 60 s, no log 5 min, 3 identical errors | | ☐ |
+| M11 | May the result dialog show the user **their own** unmasked run details (e.g. which ISIN failed), or masked only? | User usefulness vs data rules. | P1 (Phase 5) | Masked only | | ☐ |
+| M12 | May **AI-generated** (LLM) advice be shown directly to users, labelled "not yet verified", or must Prod Support approve it first? | Speed vs governance (links to D10). | P0 | Shown labelled; ticket path unchanged | | ☐ |
+| M13 | Can several bots run at the same time on one machine? Does the wrapper run in the user's interactive session? | Process ownership, dialogs. | P1 (GG week 1) | One bot at a time, interactive session | | ☐ |
+| M14 | Is a local copy of the incident package kept on the desktop if upload fails? Where, and for how long? | Reliability vs data on endpoint. | P2 | `%LOCALAPPDATA%\GenieGuard`, deleted after upload or 7 days | | ☐ |
+
 ## L. Scope, governance and timeline — Owner: Manager / Sponsor
 
 | ID | Question | Why it matters | Pri | Default if no answer | Answer | Status |
@@ -201,8 +227,8 @@
 
 | Session | Attendees | Sections | Length |
 |---|---|---|---|
-| 1. Genie runtime and logs | Genie dev, Cloud team | A, B | 60 min |
-| 2. Data protection | InfoSec, Data Protection | D (+ E7) | 60 min |
+| 1. Genie runtime, logs and desktop companion | Genie dev, Cloud team, Desktop engineering | A, B, M | 90 min |
+| 2. Data protection | InfoSec, Data Protection | D (+ E7, M5, M8, M11, M12) | 60 min |
 | 3. AI platform | AI platform team | E | 45 min |
 | 4. Support process and Jira | Prod Support lead, L2 SME, Jira admin | C, F, G, I, J | 90 min |
 | 5. Infra and email | Infra, Network, IT messaging | H, K | 45 min |

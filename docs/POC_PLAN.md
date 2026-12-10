@@ -5,6 +5,7 @@
 | **Version** | 2.0 (replaces the v1 `IMPLEMENTATION_PLAN.md`) |
 | **Status** | Draft for review |
 | **Scope** | Proof of concept: AI-assisted L1 triage for Genie Bot (C#/.NET) production failures |
+| **Update** | Desktop companion (GenieGuard) added as the primary intake and user channel – see [`DESKTOP_INTEGRATION.md`](DESKTOP_INTEGRATION.md). The S3 log poller below stays as the fallback. |
 | **Key decisions** | S3 polling (no Genie code change) · local FAISS · internal AI platform models · human approval before any ticket · PII masked before anything leaves the agent |
 
 ---
