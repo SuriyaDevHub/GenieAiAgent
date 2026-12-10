@@ -110,6 +110,23 @@ Excel step and a stuck ICON window look different.
 - AWS SDK for .NET (if S3 is the channel) or `HttpClient` (if HTTPS API).
 - Size: roughly 600–1,000 lines. Code-signed, so antivirus / EDR doesn't flag a tool that kills processes and uploads files.
 
+### 3.5 GenieGuard must never get stuck with the bot (design rules)
+
+The bot freezes because its automation runs on its own UI thread. GenieGuard is a **separate
+process** with its own threads, so a frozen bot cannot freeze it. To keep it that way:
+
+| Rule | Why |
+|---|---|
+| Separate process; the bot is a child process, not code loaded into GenieGuard | A blocked bot UI thread can't block GenieGuard |
+| Monitoring runs on a background timer thread; GenieGuard's own UI thread only shows dialogs | GenieGuard's window stays responsive while it watches |
+| Never touch the bot's window or call into it; only read process state, exit code and the log file | No automation call that could wait on a frozen window |
+| `Process.Responding` checked on the background thread (it gives up after ~5 s) | A hung bot returns "not responding", not a hang in GenieGuard |
+| Log file opened read-only with `FileShare.ReadWrite` | The bot can keep writing; no file lock conflicts |
+| Every network call (S3 / status) has a timeout (10 s) and retries in the background | Slow network never freezes the dialog |
+| GenieGuard does **not** kill the bot if GenieGuard itself crashes (no kill-on-close job) | A GenieGuard failure never stops a working bot |
+| Unhandled exceptions are caught and logged; GenieGuard then just waits for the bot and passes the exit code through | Worst case = today's behaviour |
+| Test cases: frozen bot, bot killed, no network, S3 slow, GenieGuard crash | Proven before the pilot (GUARDRAILS G3.5) |
+
 ---
 
 ## 4. Talking to the central agent

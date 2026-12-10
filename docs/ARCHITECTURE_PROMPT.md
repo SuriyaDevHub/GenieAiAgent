@@ -1,9 +1,83 @@
-# Prompt – Future-State Architecture Diagram
+# Prompts – Future-State Workflow / Architecture Diagrams
 
 Paste the prompt below into an image / diagram generator (ChatGPT, Gemini, Copilot Designer,
 Excalidraw AI, draw.io AI, etc.).
 
 ---
+
+## 1. Management version (v2 – recommended for managers and team)
+
+Tip: image generators render short labels best. Keep the labels exactly as written.
+
+```text
+Create a clean, professional, landscape 16:9 workflow infographic for a management presentation.
+
+TITLE: "Genie Bot – Future State: AI-Assisted L1 Support"
+SUBTITLE: "Every failure explained to the user in under a minute – only real bot defects reach the support team"
+
+STYLE
+- Modern flat corporate infographic, white background, generous spacing, large readable text.
+- Simple generic icons only (person, laptop, list, download, shield, robot, magnifier, bell, ticket, chat, checkmark). No real logos.
+- Numbered circular step badges. Short labels (max 6 words per box). No paragraphs.
+- Colours: blue = user journey, green = GenieGuard (desktop companion), purple = AI support service, orange = outage / external systems, red = defects, teal = outcomes.
+- Exactly three horizontal bands stacked top to bottom, plus a benefits bar at the bottom.
+
+BAND 1 (blue) – "1. Starting a bot task (user's machine)"
+Left-to-right arrow chain of 6 boxes:
+  (1) "User runs Genie batch file"
+  (2) "Genie launcher downloads & opens"
+  (3) "Bot task list – user picks a task"  – show a small list with 3 task names and a coloured dot next to each: green "Ready", red "System down – wait"
+  (4) "Task files downloaded to C:\"
+  (5) "GenieGuard starts the bot"
+  (6) "Bot runs – GenieGuard watches"
+Small note under box (3): "Known outages shown BEFORE the user runs the task"
+
+BAND 2 (green → purple) – "2. When something goes wrong"
+Left-to-right arrow chain:
+  (7) "GenieGuard detects: error, frozen window or repeating error"
+  (8) "Stops the stuck bot safely"  – with a small badge: "GenieGuard stays responsive (separate process)"
+  (9) "Sends the log to the AI Support Service"
+  (10) "AI Support Service" shown as one larger purple box containing 4 small chips in order:
+       "Hide personal data" → "Known outage?" → "Known fix?" → "AI only if needed"
+  (11) "Clear answer on the user's screen"
+Show a mock pop-up next to (11):
+  "Not a bot problem: Pricing API is down since 09:10. The owning team is informed.
+   [Notify me when back]  [Rerun]  [Raise ticket]"
+
+BAND 3 (teal) – "3. Right owner, right action"
+Six coloured outcome cards in a row, each with an icon and two short lines:
+  - orange "System / API down" – "Owner team alerted once • users wait, auto-rerun"
+  - green "User's PC issue" – "Simple self-fix steps"
+  - green "Access issue" – "Password / access link"
+  - green "Input data issue" – "Fix the file, rerun"
+  - red "Real bot defect" – "Pre-filled ticket to Genie L2"
+  - grey "Unknown" – "Ticket for investigation"
+Above the six cards, a thin bracket label: "Only the last two reach the Genie support queue"
+
+Right-hand side panel (narrow, light grey) titled "Built-in safeguards":
+  - "Personal data never sent to AI"
+  - "AI advises – rules decide actions"
+  - "Auto-rerun only when safe"
+  - "Human review before tickets"
+  - "Cost cap: ~$0.003 per AI answer"
+
+BOTTOM BENEFITS BAR (4 large KPI tiles with icons):
+  "< 1 min to answer" | "Fewer false bot tickets" | "No more stuck windows" | "One alert per outage, not dozens of tickets"
+
+Do not add any other components, technical terms, names, IDs or URLs.
+```
+
+### Optional add-on prompt – Before vs After
+
+```text
+Now create a second slide in the same style with two columns.
+Left column (light red) "Today": User runs task → Bot fails or window freezes → User fills support template by hand → Emails support mailbox → Support searches logs manually → Ticket created – even when an API was down. Red label: "Slow, manual, many false bot tickets".
+Right column (light green) "Future": User runs task → GenieGuard detects problem → AI Support Service finds the cause → User gets clear answer in < 1 min → Auto-rerun or self-fix → Ticket only for real bot defects. Green label: "Fast, guided, right owner".
+```
+
+---
+
+## 2. Technical version (for architects / developers)
 
 ```text
 Create a professional, landscape (16:9) enterprise architecture diagram titled:
