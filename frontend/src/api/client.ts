@@ -135,8 +135,17 @@ export interface IncidentSummary {
 }
 
 export interface TicketRequest {
-  id: number; source: "user" | "auto"; urgency: string; comments: string; status: "pending" | "handled" | "rejected";
+  id: number; source: "user" | "auto"; urgency: string; comments: string;
+  status: "pending" | "raised" | "linked" | "handled" | "rejected" | "failed";
   jira_key: string; submitted_at: string; handled_by: string; note: string;
+  jira_attempts: number; jira_error: string; jira_url: string; jira_enabled: boolean; jira_create_mode: "auto" | "approve";
+  jira: { status: string; status_category: string; assignee: string; resolution: string; occurrences: number; synced_at: string | null } | null;
+}
+
+export interface NotificationItem {
+  id: number; kind: string; incident_id: number | null; ref: string; targets: string[]; recipients: string[];
+  redirected: number; subject: string; status: string; attempts: number; error: string; created_at: string;
+  sent_at: string | null; body_html?: string;
 }
 
 export interface Outcome { result: "success" | "failed" | "not_rerun"; rerun_run_id: string | null; trigger: string;

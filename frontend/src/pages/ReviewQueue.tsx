@@ -9,7 +9,7 @@ import { ErrorBar, Masked } from "./common";
 interface Queue { kind: string; label: string; count: number }
 
 const HELP: Record<string, string> = {
-  tickets: "Users (or unattended runs) asked for a Genie L2 ticket. Raise it in Jira, then record the key on the incident.",
+  tickets: "Ticket requests not yet in Jira: waiting for approval (approve mode), still retrying, or Jira refused them. Open one to create it or record a key raised by hand.",
   fix_failed: "The rerun after our advice failed again. Check the advice and, if it is a verified answer, correct it.",
   ai: "Answers written by the AI. Mark each as correct or wrong – this is the POC accuracy measure. Approve good ones as verified answers.",
   unknown: "Failures nobody could identify. Set the right category; add a rule or a verified answer so it is recognised next time.",
@@ -53,6 +53,8 @@ export default function ReviewQueue() {
                 ? <td>{i.ticket_request && <>
                     {i.ticket_request.urgency === "urgent" && <Badge color="danger">urgent</Badge>}{" "}
                     {i.ticket_request.source === "auto" ? "Automatic (unattended)" : "User"}
+                    {i.ticket_request.status === "failed" && <Badge color="danger">Jira failed</Badge>}
+                    {i.ticket_request.jira_error && <div className="muted">{i.ticket_request.jira_error}</div>}
                     {i.ticket_request.comments && <div className="muted"><Masked text={i.ticket_request.comments} /></div>}
                   </>}</td>
                 : <td>{SOURCE[i.source] ?? i.source}{i.outcome?.result && <div className="muted">rerun: {i.outcome.result}</div>}</td>}

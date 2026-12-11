@@ -5,6 +5,7 @@ import { Badge, Button, Checkbox, Dropdown, Field, Input, MessageBar, MessageBar
 import { api, Category, IncidentDetail as Detail } from "../api/client";
 import { CATEGORY, RERUN, SOURCE, STATE } from "./catalog";
 import { CountChips, ErrorBar, Masked } from "./common";
+import Notifications from "./Notifications";
 
 export default function IncidentDetail() {
   const { id } = useParams();
@@ -83,6 +84,7 @@ export default function IncidentDetail() {
         </div>
       </div>
       <FollowUp detail={i} />
+      <Notifications incidentId={i.id} />
       {i.signature && <VerifyForm detail={i} />}
     </>
   );
@@ -127,6 +129,11 @@ function VerifyForm({ detail }: { detail: Detail }) {
   );
 }
 
+const TICKET_STATUS: Record<string, string> = {
+  pending: "waiting to be raised", raised: "raised in Jira", linked: "added to an open ticket",
+  handled: "raised by hand", rejected: "rejected", failed: "Jira creation failed",
+};
+
 const OUTCOME: Record<string, string> = {
   success: "Rerun succeeded – the advice fixed it",
   failed: "Rerun failed again – the advice did not fix it",
@@ -152,6 +159,8 @@ function FollowUp({ detail }: { detail: Detail }) {
     onSuccess: refresh,
   });
   const close = useMutation({ mutationFn: () => api.post(`/incidents/${detail.id}/close`, { reason }), onSuccess: refresh });
+  const createJira = useMutation({ mutationFn: () => api.post(`/ticket-requests/${t!.id}/jira`, {}),
+                                   onSuccess: () => { refresh(); qc.invalidateQueries({ queryKey: ["notifications"] }); } });
 
   return (
     <div className="grid2">
@@ -162,16 +171,27 @@ function FollowUp({ detail }: { detail: Detail }) {
             ? <>{OUTCOME[detail.outcome.result]}<div className="muted">{detail.outcome.trigger}{detail.outcome.rerun_run_id ? ` · run ${detail.outcome.rerun_run_id}` : ""} · {new Date(detail.outcome.at).toLocaleString()}</div></>
             : <span className="muted">Waiting for the next run of this task</span>}</td></tr>
           <tr><th>Ticket request</th><td>{t
-            ? <>{t.source === "auto" ? "Automatic (unattended run)" : "Requested by the user"} · {t.urgency} · <strong>{t.status}</strong>
-                {t.jira_key && <> · <span className="mono">{t.jira_key}</span></>}
+            ? <>{t.source === "auto" ? "Automatic (unattended run)" : "Requested by the user"} · {t.urgency} · <strong>{TICKET_STATUS[t.status] ?? t.status}</strong>
+                {t.jira_key && <> · {t.jira_url ? <a href={t.jira_url} target="_blank" rel="noreferrer" className="mono">{t.jira_key}</a> : <span className="mono">{t.jira_key}</span>}</>}
+                {t.jira && <div className="muted">Jira: {t.jira.status || "–"}{t.jira.assignee ? ` · picked up by ${t.jira.assignee}` : " · not picked up yet"}
+                  {t.jira.resolution ? ` · ${t.jira.resolution}` : ""}{t.jira.occurrences > 1 ? ` · ${t.jira.occurrences} occurrences` : ""}</div>}
+                {t.jira_error && <div style={{ color: "#a4262c" }}>Jira: {t.jira_error} (attempt {t.jira_attempts})</div>}
                 {t.comments && <div className="muted">User comments: <Masked text={t.comments} /></div>}</>
             : <span className="muted">None</span>}</td></tr>
           {detail.closed_reason && <tr><th>Closed</th><td>{detail.closed_reason}</td></tr>}
         </tbody></table>
-        {t && t.status === "pending" && (
+        {t && t.jira_enabled && ["pending", "failed"].includes(t.status) && (
+          <div className="row" style={{ marginTop: 8 }}>
+            <Button appearance="primary" disabled={createJira.isPending} onClick={() => createJira.mutate()}>
+              {t.status === "failed" || t.jira_attempts ? "Retry creating in Jira" : "Create in Jira"}</Button>
+            <span className="muted">{t.jira_create_mode === "auto" && t.status === "pending" ? "Will be created automatically within a minute." : "Duplicates of an open ticket are linked, not created."}</span>
+          </div>
+        )}
+        <ErrorBar error={createJira.error} />
+        {t && ["pending", "failed"].includes(t.status) && (
           <>
-            <h4>Raise in Jira</h4>
-            <p className="muted">POC: create the ticket in the Genie L2 Jira project, then record its key here. Automatic creation comes in W5.</p>
+            <h4>{t.jira_enabled ? "Or record a ticket raised by hand" : "Raise in Jira"}</h4>
+            <p className="muted">{t.jira_enabled ? "If you created the ticket yourself, record its key – the user is told and the ticket is tracked." : "Jira integration is off: create the ticket in the Genie L2 project, then record its key here. The user is emailed."}</p>
             <div className="row">
               <Field label="Jira key"><Input placeholder="GEN-123" value={jira} onChange={(_, o) => setJira(o.value)} /></Field>
               <Field label="Note"><Input value={tnote} onChange={(_, o) => setTnote(o.value)} /></Field>

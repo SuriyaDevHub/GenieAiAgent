@@ -1,0 +1,63 @@
+"""Background worker: create pending Jira tickets, send queued emails, sync Jira status."""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from datetime import UTC, datetime
+
+from genie_ai.config import get_settings
+from genie_ai.integrations import jira
+from genie_ai.notify import outbox
+
+log = logging.getLogger(__name__)
+TICK_S = 15
+
+
+class IntegrationWorker:
+    def __init__(self) -> None:
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()
+        self._last_sync = 0.0
+        self.status: dict = {"running": False, "last_run": None, "last_result": None, "last_error": None,
+                             "last_sync": None, "last_sync_result": None}
+
+    def run_once(self, force_sync: bool = False) -> dict:
+        s = get_settings()
+        with self._lock:
+            result: dict = {"jira": jira.process_pending()}
+            if s.jira_enabled and (force_sync or time.time() - self._last_sync >= s.jira_sync_interval_s):
+                self._last_sync = time.time()
+                result["sync"] = jira.sync()
+                self.status.update(last_sync=datetime.now(UTC).isoformat(), last_sync_result=result["sync"])
+            result["email"] = outbox.dispatch()  # last, so emails queued above go out in the same tick
+            self.status.update(last_run=datetime.now(UTC).isoformat(), last_result=result, last_error=None)
+            return result
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.run_once()
+            except Exception as e:  # noqa: BLE001 – Jira / Graph down: retry next tick
+                self.status["last_error"] = f"{type(e).__name__}: {str(e)[:300]}"
+                log.warning("integration worker: %s", self.status["last_error"])
+            self._stop.wait(TICK_S)
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, name="integrations", daemon=True)
+        self._thread.start()
+        self.status["running"] = True
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=10)
+        self.status["running"] = False
+
+
+worker = IntegrationWorker()

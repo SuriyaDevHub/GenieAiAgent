@@ -130,6 +130,57 @@ class Settings(BaseSettings):
     # ── Rerun safety: log messages that mean the bot started writing to ICON (per task) ─
     write_step_markers: list[str] = ["Creating ICON record", "Saving to ICON", "Submitting"]
 
+    # ── Jira (gojira, Server / Data Center REST v2) ─────────────────────────────────
+    jira_enabled: bool = False
+    jira_base_url: str = ""  # e.g. https://gojira.<company>/  (UAT: the test project)
+    jira_browse_url: str = ""  # blank = jira_base_url
+    jira_auth: Literal["pat", "basic"] = "pat"
+    jira_pat: SecretStr | None = None  # service account personal access token – service env / credential store only
+    jira_username: str = ""
+    jira_password: SecretStr | None = None
+    jira_project_key: str = ""
+    jira_issue_type: str = "Bug"
+    jira_labels: list[str] = ["genie-ai"]
+    jira_components: list[str] = []
+    jira_priority_urgent: str = ""  # Jira priority name for "urgent" requests, e.g. High; blank = project default
+    # auto    = a submitted ticket request is created in Jira straight away (the user already reviewed it)
+    # approve = Genie L2 clicks "Create in Jira" in the console first
+    jira_create_mode: Literal["auto", "approve"] = "auto"
+    jira_link_duplicates: bool = True  # same bot + error signature with an open ticket → comment, no new ticket
+    jira_duplicate_days: int = 30
+    jira_add_watcher: bool = False  # add the user as watcher (needs Jira accounts for business users – G8)
+    # D-16: business identifiers of the failed items appear REAL in Jira; everything else stays masked.
+    jira_unmask_types: list[str] = ["ISIN", "SEDOL", "CUSIP", "TRADE_ID", "ACCOUNT"]
+    jira_attach_raw_log: bool = False  # attach the unmasked log from S3 (InfoSec decision; never stored by us)
+    jira_sync_interval_s: int = 300
+    jira_max_attempts: int = 5
+    jira_timeout_s: float = 20.0
+
+    # ── Notifications (Microsoft 365 / Graph) ─────────────────────────────────────
+    # none = nothing queued · log = queued and shown in the console, never sent · graph = sent via Microsoft Graph
+    notify_provider: Literal["none", "log", "graph"] = "log"
+    graph_tenant_id: str = ""
+    graph_client_id: str = ""
+    graph_client_secret: SecretStr | None = None  # Entra app secret – service env / credential store only
+    graph_sender: str = ""  # shared mailbox the service sends from, e.g. genie-support@<company>
+    graph_authority: str = "https://login.microsoftonline.com"
+    graph_base_url: str = "https://graph.microsoft.com/v1.0"
+    graph_timeout_s: float = 20.0
+    # Outside PROD only these addresses (or "@domain") receive mail; everything else is redirected or dropped.
+    notify_allowlist: list[str] = []
+    notify_redirect_to: str = ""  # outside PROD: other recipients go here instead (blank = dropped)
+    prod_support_email: str = ""
+    notify_l2_on_ticket: bool = True  # also mail Prod Support when a ticket is raised
+    notify_max_attempts: int = 5
+    ticket_sla_text: str = "Genie L2 support will pick it up within 1 business day."
+    console_base_url: str = ""  # links in emails, e.g. https://genie-ai-uat.<company>
+
+    # ── User directory: employee number (AD login) → email ────────────────────────
+    directory_provider: Literal["none", "static", "graph"] = "none"
+    directory_static_file: Path | None = None  # YAML {user_id: {email, name}} – kept outside Git
+    directory_graph_filter: str = "onPremisesSamAccountName eq '{user_id}'"
+    directory_cache_hours: int = 24
+
     # ── Masking ────────────────────────────────────────────────────────────────
     masking_internal_domains: list[str] = ["corp", "internal", "intra", "local", "lan"]
 
@@ -153,6 +204,8 @@ class Settings(BaseSettings):
             raise RuntimeError("UAT instance is configured with a PROD database")
         if self.env == "prod" and "uat" in db:
             raise RuntimeError("PROD instance is configured with a UAT database")
+        if self.env != "prod" and self.notify_provider == "graph" and not self.notify_allowlist:
+            raise RuntimeError("Outside PROD, real email needs GENIE_NOTIFY_ALLOWLIST (UAT must never email real users)")
         if self.env == "prod" and self.embedding_provider == "local_hash":
             raise RuntimeError("local_hash embeddings are for development only – configure the AI platform")
 

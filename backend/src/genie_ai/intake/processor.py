@@ -164,6 +164,10 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
             mark_parent_failed(inp.parent_run_id)
         if decision.ticket.get("auto_submit"):  # unattended: nobody can review it – raise it for L2 directly
             create_ticket_request(run_id, source="auto", user_id=inp.user_id, actor="system")
+        if inp.mode == "unattended":  # nobody watched the run – tell the user and Prod Support (D-15)
+            from genie_ai.notify import events
+
+            events.unattended_result(inc_id)
 
     if origin == "guard":
         store = store or get_store(settings)

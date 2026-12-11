@@ -1,0 +1,270 @@
+"""W5: Jira tickets, duplicate linking, status sync and Microsoft 365 email (mocked Jira + Graph)."""
+
+import json
+import re
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from genie_ai.config import Settings, get_settings
+from genie_ai.db import Incident, Notification, TicketRequest, session_scope
+from genie_ai.http import set_test_transport
+from genie_ai.intake.followup import create_ticket_request
+from genie_ai.intake.processor import process_run
+from genie_ai.integrations.worker import worker
+from genie_ai.notify import graph
+from genie_ai.storage import get_store
+from tests.test_triage import log, rid
+
+
+class FakeServices:
+    def __init__(self):
+        self.calls: list[tuple[str, str, object]] = []
+        self.next_key = 1
+        self.issues: dict[str, dict] = {}  # key -> fields for /search
+        self.fail_create = 0
+        self.mail: list[dict] = []
+
+    def __call__(self, req: httpx.Request) -> httpx.Response:
+        path, body = req.url.path, req.content
+        data = json.loads(body) if body and req.headers.get("content-type", "").startswith("application/json") else None
+        self.calls.append((req.method, path, data))
+        if path.endswith("/oauth2/v2.0/token"):
+            return httpx.Response(200, json={"access_token": "graph-token", "expires_in": 3600})
+        if path.endswith("/sendMail"):
+            assert req.headers["authorization"] == "Bearer graph-token"
+            self.mail.append(data["message"])
+            return httpx.Response(202)
+        if path.startswith("/rest/api/2/"):
+            assert req.headers["authorization"] == "Bearer jira-pat"
+        if path == "/rest/api/2/issue" and req.method == "POST":
+            if self.fail_create:
+                self.fail_create -= 1
+                key = f"GEN-{self.next_key}"  # created, but the response is lost
+                self.next_key += 1
+                self.issues[key] = {"labels": data["fields"]["labels"]}
+                return httpx.Response(500)
+            key = f"GEN-{self.next_key}"
+            self.next_key += 1
+            self.issues[key] = {"labels": data["fields"]["labels"]}
+            return httpx.Response(201, json={"key": key})
+        if path.endswith("/comment"):
+            return httpx.Response(201, json={})
+        if path == "/rest/api/2/search":
+            jql = req.url.params["jql"]
+            if "labels" in jql:
+                label = re.search(r'labels = "([^"]+)"', jql).group(1)
+                return httpx.Response(200, json={"issues": [{"key": k} for k, v in self.issues.items()
+                                                            if label in v.get("labels", [])]})
+            keys = re.search(r"key in \(([^)]*)\)", jql).group(1).split(",")
+            return httpx.Response(200, json={"issues": [{"key": k, "fields": self.issues[k]["fields"]}
+                                                        for k in keys if "fields" in self.issues.get(k, {})]})
+        if path == "/rest/api/2/myself":
+            return httpx.Response(200, json={"name": "svc-genie"})
+        if path == "/rest/api/2/project/GEN":
+            return httpx.Response(200, json={"name": "Genie L2", "issueTypes": [{"name": "Bug"}]})
+        return httpx.Response(404)
+
+
+@pytest.fixture
+def services(monkeypatch, tmp_path):
+    users = tmp_path / "users.yaml"
+    users.write_text("u1: {email: u1@allowed.test, name: User One}\nu2: real.user@company.test\n")
+    env = {"JIRA_ENABLED": "true", "JIRA_BASE_URL": "https://jira.test", "JIRA_PROJECT_KEY": "GEN",
+           "JIRA_PAT": "jira-pat", "NOTIFY_PROVIDER": "graph", "GRAPH_TENANT_ID": "tenant", "GRAPH_CLIENT_ID": "app",
+           "GRAPH_CLIENT_SECRET": "graph-secret", "GRAPH_SENDER": "genie@allowed.test",
+           "NOTIFY_ALLOWLIST": '["@allowed.test"]', "NOTIFY_REDIRECT_TO": "qa@allowed.test",
+           "PROD_SUPPORT_EMAIL": "support@allowed.test", "DIRECTORY_PROVIDER": "static",
+           "DIRECTORY_STATIC_FILE": str(users), "DIRECTORY_CACHE_HOURS": "0",
+           "CONSOLE_BASE_URL": "https://genie-ai.test"}
+    for k, v in env.items():
+        monkeypatch.setenv(f"GENIE_{k}", v)
+    get_settings.cache_clear()
+    graph.reset_token()
+    with session_scope() as s:  # ticket requests left by other test files are not this test's business
+        for t in s.scalars(select(TicketRequest).where(TicketRequest.status.in_(["pending", "failed"]))):
+            t.status = "rejected"
+    fake = FakeServices()
+    set_test_transport(httpx.MockTransport(fake))
+    yield fake
+    set_test_transport(None)
+    graph.reset_token()
+    monkeypatch.undo()
+    get_settings.cache_clear()
+
+
+def defect_log(tag: str) -> bytes:
+    return log("[INFO] : Running Allocation step;",
+               f"[ERROR] : System.InvalidOperationException: Sequence contains no elements {tag};",
+               "   at Bot.Alloc.Pick() in C:\\src\\Alloc.cs:line 12;")
+
+
+def notes(**where) -> list[Notification]:
+    with session_scope() as s:
+        q = select(Notification)
+        for k, v in where.items():
+            q = q.where(getattr(Notification, k) == v)
+        rows = list(s.scalars(q))
+        for r in rows:
+            s.expunge(r)
+        return rows
+
+
+def ticket(run_id: str) -> TicketRequest:
+    with session_scope() as s:
+        t = s.scalar(select(TicketRequest).where(TicketRequest.run_id == run_id))
+        s.expunge(t)
+        return t
+
+
+def test_ticket_created_linked_synced_and_users_told(services):
+    bot = "BOT_J1"
+    first, second = rid(), rid()
+    store = get_store(get_settings())
+    raw = log("[INFO] : Booking ISIN US0378331005 for jane.doe@example.com;",
+              "[ERROR] : System.InvalidOperationException: Sequence contains no elements for US0378331005 A;",
+              "   at Bot.Alloc.Pick() in C:\\src\\Alloc.cs:line 12;")
+    store.put(f"incidents/incoming/{first}/log.txt", raw)
+    process_run(first, {"bot": bot, "user_id": "u1"}, raw, source_key=f"incidents/incoming/{first}/meta.json")
+    create_ticket_request(first, source="user", user_id="u1",
+                          comments="ISIN US0378331005 failed again, call me on john.roe@example.com")
+    worker.run_once()
+    t1 = ticket(first)
+    assert t1.status == "raised" and t1.jira_key == "GEN-1"
+    created = next(d for m, p, d in services.calls if p == "/rest/api/2/issue")
+    f = created["fields"]
+    assert f["summary"].startswith(f"[Genie] {bot}:") and f["project"] == {"key": "GEN"}
+    assert f"genie-run-{first}" in f["labels"] and any(x.startswith("genie-sig-") for x in f["labels"])
+    # D-16: the failed item's ISIN is real in Jira (log + comments); other personal data stays masked
+    assert f["description"].count("US0378331005") >= 2
+    assert "jane.doe@example.com" not in f["description"] and "john.roe@example.com" not in f["description"]
+    assert "US0378331005" not in f["summary"]
+    assert f"incidents/incoming/{first}/log.txt" in f["description"]
+    with session_scope() as s:  # nothing unmasked was stored by the service
+        inc = s.scalar(select(Incident).where(Incident.run_id == first))
+        assert "US0378331005" not in json.dumps(inc.evidence) + inc.error_message
+    assert "https://genie-ai.test/incidents/" in f["description"]
+    subjects = [m["subject"] for m in services.mail]
+    assert any(s.startswith("[DEV] Genie support ticket GEN-1") for s in subjects)
+    assert any("New Genie ticket GEN-1" in s for s in subjects)
+    to = {m["subject"]: [r["emailAddress"]["address"] for r in m["toRecipients"]] for m in services.mail}
+    assert next(v for k, v in to.items() if "support ticket GEN-1" in k) == ["u1@allowed.test"]
+
+    # same error, another user → added to GEN-1, no second ticket
+    process_run(second, {"bot": bot, "user_id": "u2"}, raw)
+    create_ticket_request(second, source="user", user_id="u2")
+    worker.run_once()
+    assert ticket(second).status == "linked" and ticket(second).jira_key == "GEN-1"
+    assert sum(1 for m, p, _ in services.calls if p == "/rest/api/2/issue") == 1
+    assert any(p == "/rest/api/2/issue/GEN-1/comment" for _, p, _ in services.calls)
+    linked = notes(dedupe_key=f"ticket_raised:{ticket(second).id}")[0]
+    assert linked.recipients == ["qa@allowed.test"] and linked.redirected == 1  # u2 is not allow-listed
+
+    # Jira: assigned, then resolved → both users told, incidents marked
+    services.issues["GEN-1"]["fields"] = {"status": {"name": "In Progress", "statusCategory": {"key": "indeterminate"}},
+                                          "assignee": {"displayName": "L2 Engineer"}}
+    worker.run_once(force_sync=True)
+    assert len(notes(kind="ticket_assigned", ref="GEN-1")) == 2
+    services.issues["GEN-1"]["fields"] = {"status": {"name": "Resolved", "statusCategory": {"key": "done"}},
+                                          "assignee": {"displayName": "L2 Engineer"}, "resolution": {"name": "Fixed"}}
+    worker.run_once(force_sync=True)
+    resolved = notes(kind="ticket_resolved", ref="GEN-1")
+    assert len(resolved) == 2 and all(n.status == "sent" for n in resolved)
+    with session_scope() as s:
+        states = {i.run_id: i.state for i in s.scalars(select(Incident).where(Incident.run_id.in_([first, second])))}
+    assert set(states.values()) == {"TICKET_RESOLVED"}
+    worker.run_once(force_sync=True)
+    assert len(notes(kind="ticket_resolved", ref="GEN-1")) == 2  # told once
+
+
+def test_lost_create_response_does_not_create_twice(services):
+    run_id = rid()
+    process_run(run_id, {"bot": "BOT_J2", "user_id": "u1"}, defect_log("B"))
+    create_ticket_request(run_id, source="user", user_id="u1")
+    services.fail_create = 1
+    worker.run_once()
+    t = ticket(run_id)
+    assert t.status == "pending" and t.jira_attempts == 1 and "HTTP 500" in t.jira_error
+    worker.run_once()
+    t = ticket(run_id)
+    assert t.status == "raised" and t.jira_key == "GEN-1"
+    assert sum(1 for m, p, _ in services.calls if p == "/rest/api/2/issue") == 1
+
+
+def test_approve_mode_waits_for_l2(services, monkeypatch):
+    monkeypatch.setenv("GENIE_JIRA_CREATE_MODE", "approve")
+    get_settings.cache_clear()
+    run_id = rid()
+    process_run(run_id, {"bot": "BOT_J3", "user_id": "u1"}, defect_log("C"))
+    tr = create_ticket_request(run_id, source="user", user_id="u1")
+    worker.run_once()
+    assert ticket(run_id).status == "pending"
+    from genie_ai.api.main import create_app
+
+    with TestClient(create_app()) as c:
+        r = c.post(f"/api/v1/ticket-requests/{tr}/jira").json()
+        assert r["status"] == "raised"
+        d = c.get(f"/api/v1/incidents/{ticket(run_id).incident_id}").json()
+        assert d["ticket_request"]["jira_url"] == f"https://jira.test/browse/{r['jira_key']}"
+
+
+def test_unattended_failure_and_outage_emails(services):
+    run_id = rid()
+    process_run(run_id, {"bot": "BOT_J4", "user_id": "u1", "mode": "unattended"}, defect_log("D"))
+    kinds = {n.kind for n in notes(incident_id=ticket(run_id).incident_id)}
+    assert {"unattended_result", "unattended_l2"} <= kinds
+    from genie_ai.api.main import create_app
+
+    with TestClient(create_app()) as c:
+        di = c.post("/api/v1/dependencies/PRICING_API/declare", json={"note": "test"}).json()["id"]
+        c.post("/api/v1/dependencies/PRICING_API/declare", json={"note": "again"})
+        assert len(notes(kind="outage_opened", ref=f"outage:{di}")) == 1
+        c.post(f"/api/v1/dependency-incidents/{di}/recover")
+    assert len(notes(kind="outage_recovered_l2", ref=f"outage:{di}")) == 1
+
+
+def test_allowlist_drops_without_redirect_and_unknown_user_is_skipped(services, monkeypatch):
+    from genie_ai.notify import outbox
+
+    monkeypatch.setenv("GENIE_NOTIFY_REDIRECT_TO", "")
+    get_settings.cache_clear()
+    a = outbox.enqueue("t", f"t:{rid()}", ["user:u2"], "s", "<p>x</p>")
+    b = outbox.enqueue("t", f"t:{rid()}", ["user:nobody"], "s", "<p>x</p>")
+    assert outbox.enqueue("t", "dup-key", ["user:u1"], "s", "x") and outbox.enqueue("t", "dup-key", ["user:u1"], "s", "x") is None
+    outbox.dispatch()
+    with session_scope() as s:
+        na, nb = s.get(Notification, a), s.get(Notification, b)
+        assert na.status == "suppressed" and na.recipients == [] and na.redirected == 1
+        assert nb.status == "skipped" and "no email for user nobody" in nb.error
+
+
+def test_prod_ignores_allowlist(services, monkeypatch):
+    from genie_ai.notify.outbox import apply_allowlist
+
+    monkeypatch.setenv("GENIE_ENV", "prod")
+    get_settings.cache_clear()
+    assert apply_allowlist(["real.user@company.test"]) == (["real.user@company.test"], 0)
+
+
+def test_uat_refuses_real_email_without_allowlist():
+    with pytest.raises(RuntimeError, match="ALLOWLIST"):
+        Settings(env="uat", notify_provider="graph", notify_allowlist=[]).safety_check()
+
+
+def test_integration_api_status_and_tests_hide_secrets(services):
+    from genie_ai.api.main import create_app
+
+    with TestClient(create_app()) as c:
+        st = c.get("/api/v1/integrations/status")
+        assert st.status_code == 200 and "jira-pat" not in st.text and "graph-secret" not in st.text
+        assert st.json()["email"]["allowlist_applies"] is True
+        assert c.post("/api/v1/integrations/jira/test").json() == {"ok": True, "account": "svc-genie",
+                                                                   "project": "Genie L2", "issue_types": ["Bug"]}
+        e = c.post("/api/v1/integrations/email/test", json={"to": "someone@company.test"}).json()
+        assert e["status"] == "sent" and e["recipients"] == ["qa@allowed.test"] and e["redirected"] == 1
+        dt = c.post("/api/v1/integrations/directory/test", json={"user_id": "u1"}).json()
+        assert dt == {"ok": True, "found": True, "email": "u1@allowed.test", "name": "User One"}
+        assert c.post("/api/v1/integrations/directory/test", json={"user_id": "x' or 1 eq 1"}).json()["found"] is False
+        assert c.get("/api/v1/notifications?kind=test").json()["total"] >= 1

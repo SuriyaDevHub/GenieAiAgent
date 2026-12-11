@@ -25,5 +25,28 @@ export const STATE: Record<string, { label: string; color: "danger" | "warning" 
   FIX_FAILED: { label: "Advice did not fix it", color: "danger" },
   TICKET_REQUESTED: { label: "Ticket requested", color: "warning" },
   TICKET_RAISED: { label: "Ticket raised", color: "important" },
+  TICKET_RESOLVED: { label: "Ticket resolved – waiting for rerun", color: "success" },
   CLOSED: { label: "Closed", color: "subtle" },
+};
+
+export const NOTE_STATUS: Record<string, { label: string; color: "danger" | "warning" | "success" | "informative" | "important" | "subtle" }> = {
+  queued: { label: "Queued", color: "informative" },
+  sent: { label: "Sent", color: "success" },
+  logged: { label: "Logged only", color: "subtle" },
+  skipped: { label: "No recipient", color: "warning" },
+  suppressed: { label: "Allow-list blocked", color: "warning" },
+  failed: { label: "Failed", color: "danger" },
+};
+
+export const NOTE_KIND: Record<string, string> = {
+  ticket_raised: "Ticket raised → user",
+  ticket_l2: "New ticket → Prod Support",
+  ticket_assigned: "Ticket picked up → user",
+  ticket_resolved: "Ticket resolved → user",
+  unattended_result: "Unattended failure → user",
+  unattended_l2: "Unattended failure → Prod Support",
+  outage_opened: "Outage → Prod Support + owner",
+  outage_recovered: "Recovered → affected user",
+  outage_recovered_l2: "Recovered → Prod Support + owner",
+  test: "Test email",
 };

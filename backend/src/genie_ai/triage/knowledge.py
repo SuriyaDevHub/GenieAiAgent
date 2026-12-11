@@ -37,6 +37,7 @@ class Dependency:
     id: str
     name: str
     owner_team: str = ""
+    owner_email: str = ""
     used_by_bots: list[str] = field(default_factory=list)
     evidence: list[re.Pattern] = field(default_factory=list)
     also_requires_correlation: bool = False
@@ -89,6 +90,7 @@ def _load_dependencies(path: Path) -> list[Dependency]:
     for d in yaml.safe_load(path.read_text(encoding="utf-8")) or []:
         out.append(Dependency(
             id=d["id"], name=d.get("name", d["id"]), owner_team=d.get("owner_team", ""),
+            owner_email=d.get("owner_email", ""),
             used_by_bots=list(d.get("used_by_bots") or []),
             evidence=[re.compile(e) for e in d.get("evidence") or []],
             also_requires_correlation=bool(d.get("also_requires_correlation", False)),

@@ -184,7 +184,8 @@ class Incident(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
-INCIDENT_STATES = ("DIAGNOSED", "RESOLVED", "FIX_FAILED", "TICKET_REQUESTED", "TICKET_RAISED", "CLOSED")
+INCIDENT_STATES = ("DIAGNOSED", "RESOLVED", "FIX_FAILED", "TICKET_REQUESTED", "TICKET_RAISED", "TICKET_RESOLVED",
+                   "CLOSED")
 
 
 class TicketRequest(Base):
@@ -200,12 +201,71 @@ class TicketRequest(Base):
     urgency: Mapped[str] = mapped_column(String(20), default="normal")
     comments_raw: Mapped[str] = mapped_column(Text, default="")  # for the Jira ticket only; never sent to the AI
     comments_masked: Mapped[str] = mapped_column(Text, default="")  # shown in the console
-    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending | raised | handled | rejected
+    # pending | raised (created by the service) | linked (added to an open duplicate) | handled (key entered by L2)
+    # | rejected | failed (Jira kept refusing – retry from the console)
+    status: Mapped[str] = mapped_column(String(20), default="pending")
     jira_key: Mapped[str] = mapped_column(String(50), default="")
+    jira_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    jira_error: Mapped[str] = mapped_column(Text, default="")
     handled_by: Mapped[str] = mapped_column(String(100), default="")
     note: Mapped[str] = mapped_column(Text, default="")
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class JiraTicket(Base):
+    """A Genie L2 Jira ticket the service created or was told about; synced for status updates to users."""
+
+    __tablename__ = "jira_tickets"
+
+    key: Mapped[str] = mapped_column(String(50), primary_key=True)
+    bot: Mapped[str] = mapped_column(String(100), default="")
+    signature: Mapped[str] = mapped_column(String(40), default="", index=True)
+    summary: Mapped[str] = mapped_column(String(255), default="")
+    status: Mapped[str] = mapped_column(String(60), default="")
+    status_category: Mapped[str] = mapped_column(String(20), default="new")  # new | indeterminate | done
+    resolution: Mapped[str] = mapped_column(String(100), default="")
+    assignee: Mapped[str] = mapped_column(String(200), default="")
+    occurrences: Mapped[int] = mapped_column(Integer, default=1)
+    created_by_service: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Notification(Base):
+    """Email outbox. Recipients are resolved when sent; outside PROD the allow-list applies."""
+
+    __tablename__ = "notifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(40), index=True)
+    dedupe_key: Mapped[str] = mapped_column(String(200), unique=True)
+    incident_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    ref: Mapped[str] = mapped_column(String(100), default="")  # Jira key, outage id …
+    targets: Mapped[list] = mapped_column(JSON, default=list)  # user:<id> | prod_support | owner:<dep> | address
+    recipients: Mapped[list] = mapped_column(JSON, default=list)  # resolved addresses actually used
+    redirected: Mapped[int] = mapped_column(Integer, default=0)  # recipients replaced / dropped by the allow-list
+    subject: Mapped[str] = mapped_column(String(255))
+    body_html: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="queued", index=True)
+    # queued | sent | logged (provider=log) | skipped (nobody to send to) | suppressed (allow-list) | failed
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class DirectoryEntry(Base):
+    """Cached employee number → email lookups (Active Directory / Graph)."""
+
+    __tablename__ = "directory_cache"
+
+    user_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    email: Mapped[str] = mapped_column(String(255), default="")
+    display_name: Mapped[str] = mapped_column(String(200), default="")
+    found: Mapped[bool] = mapped_column(Boolean, default=False)
+    source: Mapped[str] = mapped_column(String(20), default="")
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class VerifiedAnswer(Base):

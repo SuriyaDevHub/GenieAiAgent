@@ -7,6 +7,7 @@
 - id: ICON
   name: ICON application
   owner_team: ICON Support
+  owner_email: ""          # owner team mailbox for outage emails (W5-4)
   used_by_bots: ["IM PROD"]
   evidence:
     - "(?i)ICON.*(not responding|unavailable|service is down)"
@@ -15,6 +16,7 @@
 - id: PRICING_API
   name: Pricing API
   owner_team: Pricing Platform
+  owner_email: ""
   used_by_bots: []          # empty = any bot
   evidence:
     - "(?i)pricing[-_.]?(api|service)"

@@ -1,0 +1,170 @@
+"""Jira, email (Microsoft 365) and user-directory integrations: status, tests, outbox."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+
+from genie_ai.api.deps import User, current_user
+from genie_ai.config import get_settings
+from genie_ai.db import JiraTicket, Notification, TicketRequest, audit, session_scope, utcnow
+from genie_ai.http import IntegrationError
+from genie_ai.integrations import jira
+from genie_ai.integrations.worker import worker
+from genie_ai.notify import directory, outbox
+from genie_ai.notify.templates import page
+
+router = APIRouter(tags=["integrations"])
+
+
+@router.get("/integrations/status")
+def status() -> dict:
+    s = get_settings()
+    with session_scope() as db:
+        by_status = dict(db.execute(select(Notification.status, func.count()).group_by(Notification.status)).all())
+        tickets = dict(db.execute(select(JiraTicket.status_category, func.count())
+                                  .group_by(JiraTicket.status_category)).all())
+        failed_requests = db.scalar(select(func.count()).select_from(TicketRequest)
+                                    .where(TicketRequest.status == "failed"))
+    return {
+        "env": s.env,
+        "jira": {"enabled": s.jira_enabled, "base_url": s.jira_base_url, "project": s.jira_project_key,
+                 "auth": s.jira_auth, "credentials_set": bool(s.jira_pat if s.jira_auth == "pat" else s.jira_password),
+                 "create_mode": s.jira_create_mode, "link_duplicates": s.jira_link_duplicates,
+                 "attach_raw_log": s.jira_attach_raw_log, "add_watcher": s.jira_add_watcher,
+                 "sync_interval_s": s.jira_sync_interval_s, "tickets": tickets, "failed_requests": failed_requests},
+        "email": {"provider": s.notify_provider, "sender": s.graph_sender, "configured": bool(
+                      s.graph_tenant_id and s.graph_client_id and s.graph_client_secret and s.graph_sender),
+                  "allowlist": s.notify_allowlist if s.env != "prod" else [],
+                  "allowlist_applies": s.env != "prod", "redirect_to": s.notify_redirect_to if s.env != "prod" else "",
+                  "prod_support_email": s.prod_support_email, "outbox": by_status},
+        "directory": {"provider": s.directory_provider, "cache_hours": s.directory_cache_hours},
+        "worker": worker.status,
+    }
+
+
+@router.post("/integrations/run")
+def run_now(user: User = Depends(current_user)) -> dict:
+    try:
+        return worker.run_once(force_sync=True)
+    except IntegrationError as e:
+        raise HTTPException(502, str(e)) from None
+
+
+@router.post("/integrations/jira/test")
+def jira_test(user: User = Depends(current_user)) -> dict:
+    try:
+        c = jira.JiraClient()
+        me, proj = c.myself(), c.project()
+    except IntegrationError as e:
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "account": me.get("name") or me.get("displayName", ""), "project": proj.get("name", ""),
+            "issue_types": [t.get("name") for t in proj.get("issueTypes", [])][:20]}
+
+
+class EmailTestIn(BaseModel):
+    to: str = Field(..., pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=200)
+
+
+@router.post("/integrations/email/test")
+def email_test(body: EmailTestIn, user: User = Depends(current_user)) -> dict:
+    """Sends through the same path as real mail, so the non-PROD allow-list applies here too."""
+    s = get_settings()
+    if s.notify_provider == "none":
+        return {"status": "off", "error": "notify_provider is none"}
+    nid = outbox.enqueue("test", f"test:{utcnow().isoformat()}:{body.to}", [body.to], "Genie AI Support Service – test email",
+                         page("Test email", "info", ["If you can read this, email from the Genie AI Support Service works."]))
+    with session_scope() as db:
+        n = db.get(Notification, nid)
+        outbox.send_one(n)
+        audit(db, user.id, "notification.test", "notification", nid, status=n.status)
+        return {"id": nid, "status": n.status, "recipients": n.recipients, "redirected": n.redirected, "error": n.error}
+
+
+class DirectoryTestIn(BaseModel):
+    user_id: str = Field(..., min_length=1, max_length=64)
+
+
+@router.post("/integrations/directory/test")
+def directory_test(body: DirectoryTestIn, user: User = Depends(current_user)) -> dict:
+    try:
+        found = directory.lookup(body.user_id, refresh=True)
+    except IntegrationError as e:
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "found": bool(found), "email": found[0] if found else "", "name": found[1] if found else ""}
+
+
+# ── outbox ────────────────────────────────────────────────────────────────────────────
+def _n(n: Notification, body: bool = False) -> dict:
+    out = {"id": n.id, "kind": n.kind, "incident_id": n.incident_id, "ref": n.ref, "targets": n.targets,
+           "recipients": n.recipients, "redirected": n.redirected, "subject": n.subject, "status": n.status,
+           "attempts": n.attempts, "error": n.error, "created_at": n.created_at, "sent_at": n.sent_at}
+    if body:
+        out["body_html"] = n.body_html
+    return out
+
+
+@router.get("/notifications")
+def list_notifications(status: str | None = None, kind: str | None = None, incident_id: int | None = None,
+                       offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200)) -> dict:
+    with session_scope() as db:
+        q = select(Notification)
+        if status:
+            q = q.where(Notification.status == status)
+        if kind:
+            q = q.where(Notification.kind == kind)
+        if incident_id is not None:
+            q = q.where(Notification.incident_id == incident_id)
+        total = db.scalar(select(func.count()).select_from(q.subquery()))
+        items = [_n(n) for n in db.scalars(q.order_by(Notification.id.desc()).offset(offset).limit(limit))]
+    return {"total": total, "items": items}
+
+
+@router.get("/notifications/{nid}")
+def get_notification(nid: int) -> dict:
+    with session_scope() as db:
+        n = db.get(Notification, nid)
+        if n is None:
+            raise HTTPException(404, "Not found")
+        return _n(n, body=True)
+
+
+@router.post("/notifications/{nid}/resend")
+def resend(nid: int, user: User = Depends(current_user)) -> dict:
+    with session_scope() as db:
+        n = db.get(Notification, nid)
+        if n is None:
+            raise HTTPException(404, "Not found")
+        n.status, n.attempts, n.error = "queued", 0, ""
+        audit(db, user.id, "notification.resend", "notification", nid)
+    return {"id": nid, "status": "queued"}
+
+
+# ── Jira ──────────────────────────────────────────────────────────────────────────────
+@router.post("/ticket-requests/{tr_id}/jira")
+def create_in_jira(tr_id: int, user: User = Depends(current_user)) -> dict:
+    """Approve mode, or retry after a failure."""
+    with session_scope() as db:
+        tr = db.get(TicketRequest, tr_id)
+        if tr is None:
+            raise HTTPException(404, "Ticket request not found")
+        if tr.status == "failed":
+            tr.status = "pending"
+    try:
+        return jira.process_request(tr_id, actor=user.id)
+    except IntegrationError as e:
+        raise HTTPException(502, str(e)) from None
+
+
+@router.get("/jira/tickets")
+def jira_tickets(open_only: bool = False, limit: int = Query(100, ge=1, le=500)) -> dict:
+    with session_scope() as db:
+        q = select(JiraTicket)
+        if open_only:
+            q = q.where(JiraTicket.status_category != "done")
+        rows = db.scalars(q.order_by(JiraTicket.created_at.desc()).limit(limit))
+        return {"items": [{"key": t.key, "bot": t.bot, "summary": t.summary, "status": t.status,
+                           "status_category": t.status_category, "resolution": t.resolution, "assignee": t.assignee,
+                           "occurrences": t.occurrences, "created_by_service": t.created_by_service,
+                           "created_at": t.created_at, "synced_at": t.synced_at} for t in rows]}

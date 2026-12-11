@@ -173,7 +173,11 @@ class TriageEngine:
             di = DependencyIncident(dependency_id=dep_id, state="OPEN", source=source, note=note)
             s.add(di)
             s.flush()
-            return di.id
+            new_id = di.id
+        from genie_ai.notify import events
+
+        events.outage_opened(new_id)  # one alert per outage to Prod Support + owner team
+        return new_id
 
     def _correlation(self, inp: TriageInput) -> tuple[int, int]:
         """Failures with the same bot + signature in the window, counting this run."""

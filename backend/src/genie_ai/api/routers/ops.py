@@ -94,8 +94,22 @@ def get_incident(incident_id: int) -> dict:
 def _ticket(t: TicketRequest | None) -> dict | None:
     if t is None:
         return None
+    settings = get_settings()
+    jira = None
+    if t.jira_key:
+        from genie_ai.db import JiraTicket
+
+        with session_scope() as s:
+            jt = s.get(JiraTicket, t.jira_key)
+            if jt is not None:
+                jira = {"status": jt.status, "status_category": jt.status_category, "assignee": jt.assignee,
+                        "resolution": jt.resolution, "occurrences": jt.occurrences, "synced_at": jt.synced_at}
+    browse = (settings.jira_browse_url or settings.jira_base_url).rstrip("/")
     return {"id": t.id, "source": t.source, "urgency": t.urgency, "comments": t.comments_masked, "status": t.status,
-            "jira_key": t.jira_key, "submitted_at": t.submitted_at, "handled_by": t.handled_by, "note": t.note}
+            "jira_key": t.jira_key, "submitted_at": t.submitted_at, "handled_by": t.handled_by, "note": t.note,
+            "jira_attempts": t.jira_attempts, "jira_error": t.jira_error, "jira": jira,
+            "jira_url": f"{browse}/browse/{t.jira_key}" if browse and t.jira_key else "",
+            "jira_enabled": settings.jira_enabled, "jira_create_mode": settings.jira_create_mode}
 
 
 @router.post("/incidents/replay")
@@ -168,7 +182,7 @@ QUEUES = {
 def _queue_filter(kind: str):
     open_ = Incident.state != "CLOSED"
     if kind == "tickets":
-        return [open_, TicketRequest.status == "pending"]
+        return [open_, TicketRequest.status.in_(["pending", "failed"])]
     if kind == "fix_failed":
         return [open_, Incident.state == "FIX_FAILED"]
     if kind == "ai":
@@ -255,6 +269,12 @@ def update_ticket(ticket_id: int, body: TicketUpdateIn, user: User = Depends(cur
         if inc is not None and body.status == "handled" and body.jira_key:
             inc.state = "TICKET_RAISED"
         audit(s, user.id, "ticket.updated", "ticket_request", ticket_id, status=body.status, jira_key=body.jira_key)
+    if body.status == "handled" and body.jira_key:  # track the hand-made ticket and tell the user
+        from genie_ai.integrations.jira import register_manual
+        from genie_ai.notify import events
+
+        register_manual(ticket_id, body.jira_key)
+        events.ticket_raised(ticket_id)
     return {"id": ticket_id, "status": body.status}
 
 
@@ -327,6 +347,7 @@ def declare(dep_id: str, body: DeclareIn, user: User = Depends(current_user)) ->
     with session_scope() as s:
         di = s.scalar(select(DependencyIncident).where(DependencyIncident.dependency_id == dep_id,
                                                        DependencyIncident.state.in_(["OPEN", "SUSPECTED"])))
+        new = di is None
         if di is None:
             di = DependencyIncident(dependency_id=dep_id, state="OPEN", source="manual", note=body.note,
                                     opened_by=user.id)
@@ -337,6 +358,10 @@ def declare(dep_id: str, body: DeclareIn, user: User = Depends(current_user)) ->
         audit(s, user.id, "dependency.declared", "dependency_incident", di.id, dependency=dep_id)
         di_id = di.id
     publish_dependencies()
+    if new:
+        from genie_ai.notify import events
+
+        events.outage_opened(di_id)
     return {"id": di_id}
 
 
@@ -349,6 +374,9 @@ def recover(di_id: int, user: User = Depends(current_user)) -> dict:
         di.state, di.recovered_at = "RECOVERED", utcnow()
         audit(s, user.id, "dependency.recovered", "dependency_incident", di_id, dependency=di.dependency_id)
     publish_dependencies()
+    from genie_ai.notify import events
+
+    events.outage_recovered(di_id)
     return {"id": di_id, "state": "RECOVERED"}
 
 
