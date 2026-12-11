@@ -202,6 +202,9 @@ class Settings(BaseSettings):
 
     # ── Masking ────────────────────────────────────────────────────────────────
     masking_internal_domains: list[str] = ["corp", "internal", "intra", "local", "lan"]
+    # Exact values that are never masked, e.g. ["MF Task", "MFtaks"] (task / application / window names).
+    # Ignored for high-risk types (email, secrets, employee/login ids, ISIN, trade, account).
+    masking_keep_terms: list[str] = []
 
     # ── Parsing ────────────────────────────────────────────────────────────────
     library_namespaces: list[str] = [

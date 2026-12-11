@@ -33,3 +33,17 @@ def test_consistent_numbering():
 def test_leak_gate_blocks_raw():
     with pytest.raises(LeakBlocked):
         LeakGate().check("contact jane.doe@example.com password=abc123")
+
+
+def test_task_names_are_not_people_and_keep_terms():
+    from genie_ai.masking.masker import Masker
+
+    m = Masker()
+    assert m.mask("Task name: MF Task").text == "Task name: MF Task"
+    assert m.mask("Bot name: MFtaks; User name: Jane Roe").text == "Bot name: MFtaks; User name: <PERSON_1>"
+    assert m.mask("name: John Smith").text == "name: <PERSON_1>"
+
+    k = Masker(keep_terms=["MF Task", "mftaks", "jane.doe"])
+    assert k.mask("Display name: MF Task").text == "Display name: MF Task"
+    assert k.mask("Full name: MFtaks").text == "Full name: MFtaks"  # case-insensitive
+    assert k.mask("logged in as jane.doe").text == "logged in as <LOGIN_ID_1>"  # never for high-risk types

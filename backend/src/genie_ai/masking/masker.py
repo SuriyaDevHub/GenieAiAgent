@@ -60,7 +60,11 @@ def build_recognizers(internal_domains: list[str] | None = None) -> list[Recogni
             r"\s*[:=]\s*([A-Za-z0-9._-]{3,40})"), group=1, high_risk=True),
         Recognizer("EMP_ID", re.compile(r"\b[A-Z][A-Z0-9-]{1,15}\\([A-Za-z0-9._-]{3,30})\b"), group=1),
         Recognizer("PERSON", re.compile(
-            r"(?im)\b(?:user\s*name|username|full\s*name|display\s*name|name)\s*[:=]\s*"
+            r"(?im)\b(?:user\s*name|username|full\s*name|display\s*name|"
+            # bare "name" – but not "Task name:", "Bot name:", "Window name:" … (technical names, not people)
+            r"(?<!task\s)(?<!bot\s)(?<!process\s)(?<!window\s)(?<!file\s)(?<!app\s)(?<!application\s)"
+            r"(?<!machine\s)(?<!server\s)(?<!host\s)(?<!sheet\s)(?<!tab\s)(?<!step\s)(?<!module\s)(?<!role\s)"
+            r"(?<!report\s)(?<!field\s)(?<!column\s)(?<!queue\s)(?<!job\s)name)\s*[:=]\s*"
             r"([A-Za-z][A-Za-z .'-]{1,60}?)(?=\s*(?:[;,|)\]]|$))"), group=1),
         Recognizer("LOGIN_ID", re.compile(
             r"(?i)\b(?:login\s*id|logon\s*id|with\s+id|login\s+as|logged\s+in\s+as)\s*[:=]?\s*([A-Za-z0-9._-]{2,40})"),
@@ -102,8 +106,12 @@ class MaskResult:
 
 
 class Masker:
-    def __init__(self, recognizers: list[Recognizer] | None = None, internal_domains: list[str] | None = None):
+    def __init__(self, recognizers: list[Recognizer] | None = None, internal_domains: list[str] | None = None,
+                 keep_terms: list[str] | None = None):
         self.recognizers = recognizers or build_recognizers(internal_domains)
+        # Exact values never masked (task / app / window names). Never applies to high-risk types
+        # (email, secrets, employee/login ids, ISIN, trade, account), so it cannot let personal data through.
+        self.keep = {t.strip().lower() for t in (keep_terms or []) if t.strip()}
 
     def mask(self, text: str, keep_mapping: bool = False) -> MaskResult:
         if not text:
@@ -130,6 +138,8 @@ class Masker:
                 if start < 0 or any(start < pe and end > ps for ps, pe in protected):
                     continue
                 value = m.group(rec.group)
+                if not rec.high_risk and value.strip().lower() in self.keep:
+                    continue
                 if not self._accept(rec, value, text, start):
                     continue
                 out.append(text[last:start])
@@ -204,5 +214,6 @@ def get_masker() -> Masker:
     if _default_masker is None:
         from genie_ai.config import get_settings
 
-        _default_masker = Masker(internal_domains=get_settings().masking_internal_domains)
+        s = get_settings()
+        _default_masker = Masker(internal_domains=s.masking_internal_domains, keep_terms=s.masking_keep_terms)
     return _default_masker
