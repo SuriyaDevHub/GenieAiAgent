@@ -20,6 +20,7 @@ from sqlalchemy import func, select
 
 from genie_ai.config import Settings
 from genie_ai.db import DependencyIncident, Incident, Run, TokenUsage, VerifiedAnswer, session_scope, utcnow
+from genie_ai.masking.masker import LeakBlocked
 from genie_ai.triage.knowledge import Dependency, Knowledge, Rule
 from genie_ai.triage.llm import BudgetExceeded, LlmClient
 
@@ -37,6 +38,9 @@ DEFAULT_TEXT = {
                 "We could not identify the cause automatically. Please review the prepared ticket and submit it."),
 }
 TICKET_CATEGORIES = {"BOT_DEFECT", "UNKNOWN"}
+
+
+LEAK_NOTE = "leak gate blocked the AI call"
 
 
 @dataclass
@@ -256,6 +260,8 @@ class TriageEngine:
             r = self.llm.diagnose(context)
         except BudgetExceeded as e:
             return self._unknown(inp, similar, notes + [str(e)])
+        except LeakBlocked as e:  # fail closed: nothing was sent; the user still gets an answer (ticket offer)
+            return self._unknown(inp, similar, notes + [f"{LEAK_NOTE} ({', '.join(e.types)})"])
         if r.answer is None or r.answer.confidence < self.s.llm_min_confidence:
             d = self._unknown(inp, similar, notes + [r.error or f"AI confidence {r.answer.confidence:.2f} too low"])
             d.tokens_in, d.tokens_out, d.cost_usd = r.tokens_in, r.tokens_out, r.cost_usd

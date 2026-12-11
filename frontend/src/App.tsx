@@ -15,6 +15,7 @@ import IntakeUsage from "./pages/IntakeUsage";
 import ReviewQueue from "./pages/ReviewQueue";
 import Notifications from "./pages/Notifications";
 import Integrations from "./pages/Integrations";
+import Dashboard from "./pages/Dashboard";
 
 export default function App() {
   const meta = useQuery({ queryKey: ["meta"], queryFn: () => api.get<Meta>("/meta") });
@@ -35,7 +36,7 @@ export default function App() {
         <NavLink to="/intake">Intake &amp; AI cost</NavLink>
         <NavLink to="/review">Review queue</NavLink>
         <NavLink to="/notifications">Notifications</NavLink>
-        <a className="disabled">Dashboard (W5)</a>
+        <NavLink to="/dashboard">Dashboard</NavLink>
         <div className="section">Preparation</div>
         <NavLink to="/lab">Log Lab</NavLink>
         <NavLink to="/kb/imports">Jira imports</NavLink>
@@ -55,6 +56,7 @@ export default function App() {
           <Route path="/intake" element={<IntakeUsage />} />
           <Route path="/review" element={<ReviewQueue />} />
           <Route path="/notifications" element={<Notifications />} />
+          <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/integrations" element={<Integrations />} />
           <Route path="/lab" element={<LogLab />} />
           <Route path="/kb/imports" element={<KbImports />} />
