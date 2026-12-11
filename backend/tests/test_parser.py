@@ -46,3 +46,24 @@ def test_http_status_codes_survive_normalisation():
     assert "(503)" in n("The remote server returned an error: (503) Server Unavailable.")
     assert "HTTP 401" in n("HTTP 401 Unauthorized")
     assert n("timeout after 30000 ms") == "timeout after <N> ms"
+
+
+def test_error_marker_anywhere_in_line():
+    from genie_ai.parsing.log_parser import split_records
+
+    text = (
+        "12/14/2026 9:01:02 AM\t[INFO] : IM PROD Bot triggered\n"
+        "12/14/2026 9:01:09 AM\t[Thread 7] ImportModule [ERROR] : Pricing API returned (503)\n"
+        "   at Genie.Import.Run() in C:\\x\\Import.cs:line 10\n"
+        "12/14/2026 9:01:10 AM [Error] - Couldn't find window\n"
+        "[ERROR] Timeout while saving\n"
+    )
+    recs, unparsed = split_records(text)
+    assert unparsed == 0
+    assert [(r.level, r.message) for r in recs] == [
+        ("INFO", "IM PROD Bot triggered"),
+        ("ERROR", "Pricing API returned (503)"),
+        ("ERROR", "Couldn't find window"),
+        ("ERROR", "Timeout while saving"),
+    ]
+    assert recs[1].continuation  # stack trace stays with its error

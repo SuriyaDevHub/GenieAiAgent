@@ -22,7 +22,7 @@ LINE_PATTERNS = [
     # 5/20/2026 2:17:26 AM <tab> [INFO] : message;
     re.compile(
         r"^(?P<ts>\d{1,2}/\d{1,2}/\d{4}\s+\d{1,2}:\d{2}:\d{2}(?:\s*[AP]M)?)\s+"
-        r"(?:\[(?P<level>[A-Za-z]+)\]\s*:?\s*)?(?P<msg>.*?)\s*;?\s*$"
+        r"(?:\[(?P<level>[A-Za-z]+)\]\s*[:|-]?\s*)?(?P<msg>.*?)\s*;?\s*$"
     ),
     # 2026-05-20 02:17:26[.,fff] [INFO] message   |   2026-05-20T02:17:26 INFO message
     re.compile(
@@ -39,6 +39,10 @@ STEP_RE = re.compile(r"^(Running|Opening|Checking|Processing|Creating|Saving|Sub
                      r"|clicked|opened|completed", re.IGNORECASE)
 ITEM_RE = re.compile(r"\bfor\s+(?:[A-Z]=)?(?P<item>\S+)\s*$")
 ERROR_LEVELS = {"ERROR", "FATAL"}
+# "[ERROR]" (or another level) later in the line, e.g. "<ts> [Thread 7] ImportModule [ERROR] : the actual error".
+# The text after the marker is the message. Also starts a new record when a line has no timestamp.
+INLINE_LEVEL_RE = re.compile(r"\[(?P<level>TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL)\]\s*[:|-]?\s*(?P<msg>.*?)\s*;?\s*$",
+                             re.IGNORECASE)
 
 
 @dataclass
@@ -133,6 +137,11 @@ def _match_line(line: str) -> re.Match[str] | None:
     return None
 
 
+def _level(level: str) -> str:
+    level = level.upper()
+    return "WARN" if level == "WARNING" else level
+
+
 def split_records(text: str) -> tuple[list[Record], int]:
     records: list[Record] = []
     orphan = 0
@@ -141,11 +150,14 @@ def split_records(text: str) -> tuple[list[Record], int]:
         if not line.strip():
             continue
         m = _match_line(line)
+        inline = INLINE_LEVEL_RE.search(m.group("msg") if m else line)
         if m:
-            level = (m.group("level") or "RAW").upper()
-            if level == "WARNING":
-                level = "WARN"
-            records.append(Record(line_no=i, ts=m.group("ts"), level=level, message=m.group("msg").strip()))
+            level, msg = (m.group("level") or "RAW").upper(), m.group("msg").strip()
+            if level == "RAW" and inline:  # level marker later in the line: the text after it is the message
+                level, msg = inline.group("level").upper(), inline.group("msg").strip()
+            records.append(Record(line_no=i, ts=m.group("ts"), level=_level(level), message=msg))
+        elif inline and inline.group("level").upper() in ERROR_LEVELS:  # "[ERROR] ..." without a timestamp
+            records.append(Record(line_no=i, ts="", level=_level(inline.group("level")), message=inline.group("msg").strip()))
         elif records:
             records[-1].continuation.append(line.rstrip().rstrip(";"))
         else:
