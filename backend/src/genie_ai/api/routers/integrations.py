@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 
 from genie_ai.api.deps import User, current_user
 from genie_ai.config import get_settings
-from genie_ai.db import JiraTicket, Notification, TicketRequest, audit, session_scope, utcnow
+from genie_ai.db import Incident, JiraTicket, Notification, Run, TicketRequest, audit, session_scope, utcnow
 from genie_ai.http import IntegrationError
 from genie_ai.integrations import jira
 from genie_ai.integrations.worker import worker
@@ -142,6 +142,34 @@ def resend(nid: int, user: User = Depends(current_user)) -> dict:
 
 
 # ── Jira ──────────────────────────────────────────────────────────────────────────────
+@router.get("/incidents/{incident_id}/ticket-preview")
+def ticket_preview(incident_id: int) -> dict:
+    """The L2 Jira ticket exactly as the service would build it – identifiers kept masked in this preview."""
+    s = get_settings()
+    with session_scope() as db:
+        inc = db.get(Incident, incident_id)
+        if inc is None:
+            raise HTTPException(404, "Incident not found")
+        run = db.get(Run, inc.run_id)
+        tr = db.scalar(select(TicketRequest).where(TicketRequest.incident_id == incident_id))
+        draft = tr is None
+        if draft:  # not requested yet: preview as if the user clicked "Raise ticket" without comments
+            tr = TicketRequest(incident_id=incident_id, run_id=inc.run_id, source="user", urgency="normal",
+                               user_id=run.user_id if run else "", comments_raw="", comments_masked="")
+        fields = jira.build_fields(inc, run, tr, preview=True)
+        duplicate = jira._open_duplicate(inc.bot or "unknown bot", inc.signature or "")
+        recommended = bool(((inc.decision or {}).get("ticket") or {}).get("recommended"))
+    return {
+        "draft": draft, "recommended": recommended, "duplicate_of": duplicate,
+        "project": s.jira_project_key, "issue_type": s.jira_issue_type, "jira_enabled": s.jira_enabled,
+        "summary": fields["summary"], "description": fields["description"], "labels": fields["labels"],
+        "priority": (fields.get("priority") or {}).get("name", ""),
+        "components": [c["name"] for c in fields.get("components", [])],
+        "unmask_types": s.jira_unmask_types,
+        "attach_raw_log": s.jira_attach_raw_log,
+    }
+
+
 @router.post("/ticket-requests/{tr_id}/jira")
 def create_in_jira(tr_id: int, user: User = Depends(current_user)) -> dict:
     """Approve mode, or retry after a failure."""

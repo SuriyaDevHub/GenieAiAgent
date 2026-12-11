@@ -206,7 +206,7 @@ Start from `deploy/windows/uat.env.example` and replace every `<placeholder>`. T
 | `GENIE_DATABASE_URL` | contains `GenieAI_UAT` | The service refuses to start if UAT points at a database whose name contains `prod`. |
 | `GENIE_S3_PREFIX` | `uat/` | UAT and PROD never read each other's incidents. |
 | `GENIE_NOTIFY_ALLOWLIST` | `["<uat-test-mailbox>"]` | **UAT must never email real users.** Anyone else is redirected to `GENIE_NOTIFY_REDIRECT_TO`. Real email without an allow-list stops the service at startup. |
-| `GENIE_JIRA_PROJECT` | the gojira TEST project | Tickets created in UAT go to TEST only. |
+| `GENIE_JIRA_PROJECT_KEY` | the gojira TEST project | Tickets created in UAT go to TEST only. |
 | `GENIE_JIRA_CREATE_MODE` | `approve` | Ticket requests wait for a reviewer before anything is created in Jira. |
 | `GENIE_PILOT_MODE_DEFAULT` | `shadow` | On the first start users see nothing new until you switch to live on the Pilot control page. |
 | `GENIE_INTAKE_ENABLED` | `true` | Starts the S3 poller and the integrations worker. |

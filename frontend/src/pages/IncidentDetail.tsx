@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Checkbox, Dropdown, Field, Input, MessageBar, MessageBarBody, Option, Textarea } from "@fluentui/react-components";
-import { api, Category, IncidentDetail as Detail } from "../api/client";
+import { api, Category, IncidentDetail as Detail, Meta } from "../api/client";
 import { CATEGORY, RERUN, SOURCE, STATE } from "./catalog";
 import { CountChips, ErrorBar, Masked } from "./common";
 import Notifications from "./Notifications";
@@ -84,6 +84,7 @@ export default function IncidentDetail() {
         </div>
       </div>
       <FollowUp detail={i} />
+      <TicketPreview detail={i} />
       <Notifications incidentId={i.id} />
       {i.signature && <VerifyForm detail={i} />}
     </>
@@ -237,6 +238,72 @@ function FollowUp({ detail }: { detail: Detail }) {
         </div>
         <ErrorBar error={review.error} />
       </div>
+    </div>
+  );
+}
+
+type Preview = {
+  draft: boolean; recommended: boolean; duplicate_of: string | null; project: string; issue_type: string;
+  jira_enabled: boolean; summary: string; description: string; labels: string[]; priority: string;
+  components: string[]; unmask_types: string[]; attach_raw_log: boolean;
+};
+
+function TicketPreview({ detail }: { detail: Detail }) {
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(detail.ticket?.recommended ?? false);
+  const meta = useQuery({ queryKey: ["meta"], queryFn: () => api.get<Meta>("/meta") });
+  const p = useQuery({ queryKey: ["ticket-preview", detail.id], enabled: open,
+                       queryFn: () => api.get<Preview>(`/incidents/${detail.id}/ticket-preview`) });
+  const simulate = useMutation({
+    mutationFn: () => api.post(`/intake/simulate-submission/${detail.id}`, {}),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["incident", String(detail.id)] });
+                       qc.invalidateQueries({ queryKey: ["ticket-preview", detail.id] }); },
+  });
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    if (!p.data) return;
+    await navigator.clipboard.writeText(`${p.data.summary}\n\n${p.data.description}`);
+    setCopied(true); setTimeout(() => setCopied(false), 1500);
+  };
+  const v = p.data;
+  return (
+    <div className="card">
+      <div className="row">
+        <h3 style={{ margin: 0 }}>L2 ticket preview</h3>
+        {v && (v.draft ? <Badge appearance="outline">draft – not requested yet</Badge> : <Badge color="informative">requested</Badge>)}
+        {v && !v.recommended && <Badge color="warning">rules don't recommend a ticket for this category</Badge>}
+        {v?.duplicate_of && <Badge color="important">would be added to open ticket {v.duplicate_of}</Badge>}
+        <Button size="small" onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"}</Button>
+      </div>
+      {open && <ErrorBar error={p.error} />}
+      {open && v && (
+        <>
+          <table className="t" style={{ marginTop: 8 }}><tbody>
+            <tr><th>Project / type</th><td>{v.project || <span className="muted">(GENIE_JIRA_PROJECT_KEY not set)</span>} · {v.issue_type}{v.priority ? ` · priority ${v.priority}` : ""}{v.components.length ? ` · ${v.components.join(", ")}` : ""}</td></tr>
+            <tr><th>Summary</th><td><strong><Masked text={v.summary} /></strong></td></tr>
+            <tr><th>Labels</th><td className="mono">{v.labels.join("  ")}</td></tr>
+          </tbody></table>
+          <h4>Description (Jira format)</h4>
+          <div className="logview mono" style={{ whiteSpace: "pre-wrap" }}><Masked text={v.description} /></div>
+          <MessageBar intent="info" style={{ marginTop: 8 }}><MessageBarBody>
+            This preview keeps everything masked. In the real ticket the failed items' business ids
+            ({v.unmask_types.join(", ") || "none"}) are shown with their real values from the raw log (decision D-16);
+            all other personal data stays masked{v.attach_raw_log ? ", and the raw log is attached" : ""}.
+          </MessageBarBody></MessageBar>
+          <div className="row" style={{ marginTop: 8 }}>
+            <Button onClick={copy}>{copied ? "Copied" : "Copy summary + description"}</Button>
+            {v.draft && meta.data && meta.data.env !== "prod" && (
+              <Button appearance="primary" disabled={simulate.isPending} onClick={() => simulate.mutate()}>
+                Simulate user "Raise ticket" (dev/UAT)</Button>
+            )}
+            <span className="muted">
+              {v.draft ? "Normally created when the user clicks Raise ticket in GenieGuard, or automatically for unattended runs."
+                       : v.jira_enabled ? "Create it from the Follow-up panel above." : "Jira integration is off: copy this into Jira by hand, then record the key in Follow-up."}
+            </span>
+          </div>
+          <ErrorBar error={simulate.error} />
+        </>
+      )}
     </div>
   );
 }

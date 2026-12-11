@@ -90,7 +90,7 @@ def _label(text: str) -> str:
 
 def raw_log_key(run: Run | None) -> str:
     """S3 key of the unmasked log: GenieGuard runs store the meta.json key, log-folder runs the log itself."""
-    if not run or not run.source_key:
+    if not run or not run.source_key or run.origin == "replay":  # replays keep only the uploaded file name
         return ""
     return run.source_key[:-len("meta.json")] + "log.txt" if run.source_key.endswith("/meta.json") else run.source_key
 
@@ -126,12 +126,13 @@ def jira_comments(raw: str) -> str:
     return _unmasker(cm.mapping)(cm.text)
 
 
-def build_fields(inc: Incident, run: Run | None, tr: TicketRequest) -> dict:
+def build_fields(inc: Incident, run: Run | None, tr: TicketRequest, preview: bool = False) -> dict:
+    """The Jira ticket for L2. preview=True keeps every identifier masked (console preview, nothing leaves)."""
     s = get_settings()
     d = inc.decision or {}
-    unmask = log_unmasker(run)
+    unmask = None if preview else log_unmasker(run)
     real = unmask or (lambda x: str(x or ""))
-    comments = jira_comments(tr.comments_raw)
+    comments = tr.comments_masked if preview else jira_comments(tr.comments_raw)
     title = d.get("title") or inc.exception_type or "Bot failure"
     bot = inc.bot or "unknown bot"
     lines = [
@@ -155,6 +156,7 @@ def build_fields(inc: Incident, run: Run | None, tr: TicketRequest) -> dict:
     excerpt = (inc.evidence or {}).get("log_excerpt") or []
     if excerpt:
         lines += ["h3. Log excerpt" + (" (failed item identifiers shown; other personal data masked)" if unmask
+                                       else " (personal data masked)" if preview
                                        else " (personal data masked – raw log not available)"),
                   _block("\n".join(f"{x.get('line')}  {x.get('level', '')}  {real(x.get('text', ''))}" for x in excerpt[-40:]))]
     lines += ["h3. Links"]

@@ -268,3 +268,26 @@ def test_integration_api_status_and_tests_hide_secrets(services):
         assert dt == {"ok": True, "found": True, "email": "u1@allowed.test", "name": "User One"}
         assert c.post("/api/v1/integrations/directory/test", json={"user_id": "x' or 1 eq 1"}).json()["found"] is False
         assert c.get("/api/v1/notifications?kind=test").json()["total"] >= 1
+
+
+def test_ticket_preview_stays_masked_and_simulate_requests_it(services):
+    from genie_ai.api.main import create_app
+
+    run_id = rid()
+    raw = log("[INFO] : Booking ISIN US0378331005 for jane.doe@example.com;",
+              "[ERROR] : System.InvalidOperationException: Sequence contains no elements for US0378331005 P;",
+              "   at Bot.Alloc.Pick() in C:\\src\\Alloc.cs:line 12;")
+    get_store(get_settings()).put(f"incidents/incoming/{run_id}/log.txt", raw)
+    process_run(run_id, {"bot": "BOT_PV", "user_id": "u1"}, raw, source_key=f"incidents/incoming/{run_id}/meta.json")
+    with session_scope() as s:
+        inc_id = s.scalar(select(Incident.id).where(Incident.run_id == run_id))
+    with TestClient(create_app()) as c:
+        p = c.get(f"/api/v1/incidents/{inc_id}/ticket-preview").json()
+        assert p["draft"] is True and p["summary"].startswith("[Genie] BOT_PV")
+        assert "h3. What happened" in p["description"] and f"genie-run-{run_id.lower()}"[:20] in " ".join(p["labels"]).lower()
+        body = p["summary"] + p["description"]
+        assert "US0378331005" not in body and "jane.doe" not in body and "<ISIN_" in body  # preview never unmasks
+        assert c.post(f"/api/v1/intake/simulate-submission/{inc_id}").status_code == 200
+        assert c.get(f"/api/v1/incidents/{inc_id}/ticket-preview").json()["draft"] is False
+    with session_scope() as s:  # leave nothing pending for the other tests
+        s.scalar(select(TicketRequest).where(TicketRequest.run_id == run_id)).status = "rejected"
