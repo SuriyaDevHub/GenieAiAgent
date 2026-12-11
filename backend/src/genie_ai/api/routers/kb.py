@@ -7,8 +7,9 @@ from sqlalchemy import func, or_, select
 
 from genie_ai.api.deps import User, current_user
 from genie_ai.api.schemas import DocumentPatch, IndexRequest, MappingIn, SearchIn
+from genie_ai.config import get_settings
 from genie_ai.db import IndexVersion, KbDocument, KbImport, audit, session_scope
-from genie_ai.kb import service
+from genie_ai.kb import service, snapshot
 from genie_ai.kb.jira_import import FIELD_HINTS, MULTI_FIELDS, REQUIRED_FIELDS
 from genie_ai.kb.vector_index import active_index
 
@@ -139,8 +140,19 @@ def versions() -> dict:
         items = [{"version": v.version, "created_at": v.created_at, "created_by": v.created_by,
                   "provider": v.provider, "model": v.model, "dimensions": v.dimensions, "doc_count": v.doc_count,
                   "is_active": v.is_active, "tokens_used": v.tokens_used, "cost_usd": v.cost_usd}
-                 for v in s.scalars(select(IndexVersion).order_by(IndexVersion.version.desc()))]
-    return {"loaded_version": active_index.version, "items": items}
+                 for v in s.scalars(select(IndexVersion).order_by(IndexVersion.version.desc()).limit(50))]
+    enabled = get_settings().index_snapshot_enabled
+    for it in items:
+        it["snapshot"] = snapshot.exists(it["version"]) if enabled else None
+    return {"loaded_version": active_index.version, "snapshot_enabled": enabled, "items": items}
+
+
+@router.post("/index/versions/{version}/snapshot")
+def upload_snapshot(version: int, user: User = Depends(current_user)) -> dict:
+    out = _wrap(service.upload_snapshot, version, user.id)
+    if out.get("status") == "failed":
+        raise HTTPException(502, f"Snapshot upload failed: {out['error']}")
+    return out
 
 
 @router.post("/index/versions/{version}/activate")

@@ -384,7 +384,7 @@ support" fallback. Stopping the service has the same effect for users, since Gen
 |---|---|---|
 | SQL database | the DBA's standard daily full backup plus log backups | standard restore |
 | `D:\genie-ai\config` (except secrets) | daily file backup | copy back |
-| `D:\genie-ai\data\index` | daily file backup. Not critical: the index can be rebuilt from the KB documents in SQL (a few cents of embedding cost) | copy back, or Embeddings page → rebuild |
+| `D:\genie-ai\data\index` | Every index version is copied to `s3://<bucket>/uat/faiss/v{n}/` when it is built (Embeddings page → *S3 snapshot* column) | Automatic: on start or *Activate*, a missing or damaged local copy is downloaded and checked against the checksum in SQL. No re-embedding. |
 | Secrets | kept in the vault (R12), never in backups | re-enter in the service definition |
 
 Raw logs stay in S3 under the bucket's own retention policy. The service doesn't keep copies of them.

@@ -100,6 +100,7 @@ class Settings(BaseSettings):
     # ── Object storage (S3 mailbox) ───────────────────────────────────────────
     # local = folder under data_dir/objectstore (dev/tests) · s3 = AWS S3 (UAT/PROD, IAM role / profile credentials)
     storage_backend: Literal["local", "s3"] = "local"
+    index_snapshot_enabled: bool = True  # copy every FAISS index version to faiss/v{n}/ in the store
     s3_bucket: str = ""
     s3_prefix: str = ""  # e.g. "uat/" when UAT and PROD share a bucket
     s3_region: str | None = None

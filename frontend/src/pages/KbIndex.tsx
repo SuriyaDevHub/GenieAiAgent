@@ -11,12 +11,13 @@ interface ConnTest { ok: boolean; error: string | null; provider: string; model:
                     expected_dimensions: number; usage_tokens: number; latency_ms: number;
                     auth: { mode: string; openam_cached: boolean; dsp_models_cached: string[] } }
 interface Version { version: number; created_at: string; created_by: string; provider: string; model: string;
-                    dimensions: number; doc_count: number; is_active: boolean; tokens_used: number; cost_usd: number }
+                    dimensions: number; doc_count: number; is_active: boolean; tokens_used: number; cost_usd: number;
+                    snapshot: boolean | null }
 
 export default function KbIndex() {
   const qc = useQueryClient();
   const estimate = useQuery({ queryKey: ["estimate"], queryFn: () => api.post<Estimate>("/kb/index/estimate", {}) });
-  const versions = useQuery({ queryKey: ["versions"], queryFn: () => api.get<{ items: Version[] }>("/kb/index/versions") });
+  const versions = useQuery({ queryKey: ["versions"], queryFn: () => api.get<{ items: Version[]; snapshot_enabled: boolean }>("/kb/index/versions") });
   const [jobId, setJobId] = useState<number | null>(null);
   const job = useJob(jobId);
   const build = useMutation({
@@ -24,6 +25,10 @@ export default function KbIndex() {
     onSuccess: (r) => setJobId(r.job_id),
   });
   const conn = useMutation({ mutationFn: () => api.post<ConnTest>("/kb/embedding/test") });
+  const snap = useMutation({
+    mutationFn: (v: number) => api.post(`/kb/index/versions/${v}/snapshot`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["versions"] }),
+  });
   const activate = useMutation({
     mutationFn: (v: number) => api.post(`/kb/index/versions/${v}/activate`),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["versions"] }); qc.invalidateQueries({ queryKey: ["meta"] }); },
@@ -92,8 +97,12 @@ export default function KbIndex() {
       </div>
       <div className="card">
         <h3 style={{ marginTop: 0 }}>Index versions</h3>
+        <p className="muted">Each version is also saved to <span className="mono">faiss/v&lt;n&gt;/</span> in the S3 bucket
+          (masked embeddings only). If the server's copy is lost, it is restored from there automatically – no new
+          embedding cost.</p>
+        <ErrorBar error={snap.error} />
         <table className="t">
-          <thead><tr><th>Version</th><th>Created</th><th>Model</th><th>Docs</th><th>Tokens</th><th>Cost</th><th /></tr></thead>
+          <thead><tr><th>Version</th><th>Created</th><th>Model</th><th>Docs</th><th>Tokens</th><th>Cost</th><th>S3 snapshot</th><th /></tr></thead>
           <tbody>
             {versions.data?.items.map((v) => (
               <tr key={v.version}>
@@ -101,6 +110,10 @@ export default function KbIndex() {
                 <td>{new Date(v.created_at).toLocaleString()} · {v.created_by}</td>
                 <td>{v.model} ({v.provider})</td><td>{v.doc_count}</td><td>{v.tokens_used.toLocaleString()}</td>
                 <td>${v.cost_usd.toFixed(4)}</td>
+                <td>{v.snapshot === null ? <span className="muted">off</span>
+                  : v.snapshot ? <Badge color="success" appearance="tint">saved</Badge>
+                  : <><Badge color="warning" appearance="tint">missing</Badge>{" "}
+                      <Button size="small" disabled={snap.isPending} onClick={() => snap.mutate(v.version)}>Upload</Button></>}</td>
                 <td>{!v.is_active && <Button size="small" onClick={() => activate.mutate(v.version)}>Activate</Button>}</td>
               </tr>
             ))}

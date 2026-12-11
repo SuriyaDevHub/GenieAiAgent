@@ -1,5 +1,6 @@
 import time
 
+import pytest
 from fastapi.testclient import TestClient
 
 from genie_ai.kb.preprocess import clean_jira_markup
@@ -61,3 +62,42 @@ def test_end_to_end_kb_flow():
         lab = c.post("/api/v1/lab/analyse", json={"text": c.get("/api/v1/lab/sample").json()["text"]}).json()
         assert lab["runs"][0]["groups"][0]["occurrences"] == 2
         assert lab["leak_findings"] == []
+
+
+def test_index_snapshot_upload_and_restore():
+    import shutil
+    from pathlib import Path
+
+    from genie_ai.api.main import create_app
+    from genie_ai.config import get_settings
+    from genie_ai.db import IndexVersion, session_scope
+    from genie_ai.kb import service, snapshot
+    from genie_ai.kb.vector_index import active_index
+    from genie_ai.storage import get_store
+
+    with TestClient(create_app()) as c:
+        c.post("/api/v1/kb/imports", files={"file": ("jira2.csv", CSV.encode(), "text/csv")})
+        job = _wait(c, c.post("/api/v1/kb/index/build", json={}).json()["job_id"])
+        assert job["status"] == "succeeded", job
+        v = job["result"]["version"]
+        assert job["result"]["snapshot"]["status"] == "uploaded"
+        store = get_store(get_settings())
+        assert store.exists(f"faiss/v{v}/index.faiss") and store.exists(f"faiss/v{v}/manifest.json")
+        listed = {x["version"]: x for x in c.get("/api/v1/kb/index/versions").json()["items"]}
+        assert listed[v]["snapshot"] is True
+
+        # server rebuilt: local files gone -> restored from the snapshot at startup, no embedding calls
+        with session_scope() as s:
+            local = s.get(IndexVersion, v).path
+        shutil.rmtree(local)
+        active_index.clear()
+        service.load_active_index()
+        assert active_index.version == v and active_index.size > 0
+
+        # a tampered snapshot is refused (checksum recorded in SQL)
+        shutil.rmtree(local)
+        store.put(f"faiss/v{v}/index.faiss", b"not an index", content_type="application/octet-stream")
+        with pytest.raises(service.KbError, match="could not be restored"):
+            service.activate_version(v, "tester")
+        assert c.post(f"/api/v1/kb/index/versions/{v}/snapshot").status_code == 502  # nothing local to upload
+        assert not snapshot.local_ok(Path(local), "x")

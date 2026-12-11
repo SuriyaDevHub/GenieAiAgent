@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -22,6 +23,7 @@ from genie_ai.db import (
     session_scope,
     utcnow,
 )
+from genie_ai.kb import snapshot
 from genie_ai.kb.embeddings import get_embedder
 from genie_ai.kb.jira_import import read_csv, row_to_fields, suggest_mapping, validate_mapping
 from genie_ai.kb.preprocess import PreparedDoc, prepare_document
@@ -332,10 +334,43 @@ def build_index_job(import_ids: list[int] | None, user: str) -> int:
             ))
             audit(s, user, "kb.index.built", "index_version", version, docs=len(ids), tokens=tokens_used)
         active_index.load(version, directory, checksum, embedder.model)
+        snap = upload_snapshot(version, user)
         return {"version": version, "documents": len(ids), "new_embeddings": len(todo),
-                "tokens_used": tokens_used, "cost_usd": cost}
+                "tokens_used": tokens_used, "cost_usd": cost, "snapshot": snap}
 
     return submit_job("kb.build_index", user, work)
+
+
+def upload_snapshot(version: int, user: str) -> dict:
+    """Copy an index version to the object store. A failure never fails the build – retry from the console."""
+    settings = get_settings()
+    if not settings.index_snapshot_enabled:
+        return {"status": "off"}
+    with session_scope() as s:
+        v = s.get(IndexVersion, version)
+        if v is None:
+            raise KbError(f"Index version {version} not found")
+        directory = Path(v.path)
+    try:
+        out = snapshot.upload(version, directory)
+    except Exception as e:  # noqa: BLE001
+        with session_scope() as s:
+            audit(s, user, "kb.index.snapshot_failed", "index_version", version, error=type(e).__name__)
+        return {"status": "failed", "error": f"{type(e).__name__}: {str(e)[:200]}"}
+    with session_scope() as s:
+        audit(s, user, "kb.index.snapshot", "index_version", version, key=out["key"], bytes=out["bytes"])
+    return {"status": "uploaded", **out}
+
+
+def _ensure_local(v: IndexVersion) -> Path:
+    """The local files for a version; restored from the snapshot when missing or damaged (no re-embedding)."""
+    directory = Path(v.path)
+    if snapshot.local_ok(directory, v.checksum) or not get_settings().index_snapshot_enabled:
+        return directory
+    target = get_settings().index_dir / f"v{v.version}"
+    snapshot.restore(v.version, target, v.checksum)
+    v.path = str(target)  # saved by the caller's session
+    return target
 
 
 def activate_version(version: int, user: str) -> None:
@@ -343,7 +378,11 @@ def activate_version(version: int, user: str) -> None:
         target = s.get(IndexVersion, version)
         if target is None:
             raise KbError(f"Index version {version} not found")
-        active_index.load(version, Path(target.path), target.checksum, target.model)
+        try:
+            directory = _ensure_local(target)
+        except snapshot.SnapshotError as e:
+            raise KbError(f"Index v{version} files are missing and could not be restored: {e}") from e
+        active_index.load(version, directory, target.checksum, target.model)
         for v in s.scalars(select(IndexVersion).where(IndexVersion.is_active.is_(True))):
             v.is_active = False
         target.is_active = True
@@ -357,10 +396,13 @@ def load_active_index() -> None:
             active_index.clear()
             return
         try:
-            active_index.load(v.version, Path(v.path), v.checksum, v.model)
-        except Exception:  # noqa: BLE001 – service still starts; readiness shows the problem
+            active_index.load(v.version, _ensure_local(v), v.checksum, v.model)
+        except Exception as e:  # noqa: BLE001 – service still starts; readiness shows the problem
+            log.warning("active index v%s not loaded: %s", v.version, e)
             active_index.clear()
 
+
+log = logging.getLogger(__name__)
 
 TEST_SENTENCE = "Connection test: TestStack.White.AutomationException Couldn't find window for <ISIN_1>"
 
