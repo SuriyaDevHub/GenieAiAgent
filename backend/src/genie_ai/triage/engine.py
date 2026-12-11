@@ -308,7 +308,9 @@ class TriageEngine:
             return no("Fix the problem first, then rerun the task.", mode="after_user_fix")
         if d.source == "ai":
             return no("Suggested by AI – rerun yourself after following the steps.", mode="offer")
-        if not self.s.auto_rerun_enabled:
+        from genie_ai import pilot
+
+        if not (self.s.auto_rerun_enabled and pilot.get("auto_rerun")):
             return no("Automatic rerun is switched off.", mode="offer")
         if inp.parent_run_id:
             return no("This was already a rerun – no further automatic rerun.", mode="offer")

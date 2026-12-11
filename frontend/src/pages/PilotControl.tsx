@@ -1,0 +1,154 @@
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Badge, Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Input, MessageBar,
+         MessageBarBody, Switch } from "@fluentui/react-components";
+import { api } from "../api/client";
+import { ErrorBar } from "./common";
+
+interface Controls { values: { pilot_mode: "shadow" | "live"; auto_rerun: boolean; ai_enabled: boolean; user_emails: boolean; jira_auto_create: boolean };
+                     descriptions: Record<string, string> }
+interface Check { group: string; label: string; status: "ok" | "warn" | "fail"; detail: string }
+interface SignoffRow { key: string; owner: string; label: string; signed: boolean; signed_by: string; signed_at: string | null; note: string }
+interface Readiness { checks: Check[]; signoffs: SignoffRow[]; fails: number; warnings: number; open_signoffs: number; ready_for_live: boolean }
+
+const ICON = { ok: { i: "✓", c: "#0aac23", l: "OK" }, warn: { i: "!", c: "#c75000", l: "Check" }, fail: { i: "✕", c: "#dc3c3d", l: "Blocking" } };
+const SWITCHES: { key: keyof Omit<Controls["values"], "pilot_mode">; label: string }[] = [
+  { key: "auto_rerun", label: "Automatic reruns" },
+  { key: "ai_enabled", label: "AI diagnosis" },
+  { key: "user_emails", label: "Emails to bot users" },
+  { key: "jira_auto_create", label: "Create Jira tickets automatically" },
+];
+
+export default function PilotControl() {
+  const qc = useQueryClient();
+  const ctl = useQuery({ queryKey: ["controls"], queryFn: () => api.get<Controls>("/pilot/controls") });
+  const [live, setLive] = useState(false);
+  const rd = useQuery({ queryKey: ["readiness", live], queryFn: () => api.get<Readiness>(`/pilot/readiness?live=${live}`) });
+  const set = useMutation({
+    mutationFn: ({ key, value }: { key: string; value: boolean | string }) => api.put(`/pilot/controls/${key}`, { value }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["controls"] }); qc.invalidateQueries({ queryKey: ["meta"] }); qc.invalidateQueries({ queryKey: ["readiness"] }); },
+  });
+  const [confirm, setConfirm] = useState<"shadow" | "live" | null>(null);
+  const v = ctl.data?.values;
+  const r = rd.data;
+  const groups = r ? Array.from(new Set(r.checks.map((c) => c.group))) : [];
+
+  return (
+    <>
+      <div className="card">
+        <h2 style={{ marginTop: 0 }}>Pilot control</h2>
+        {v && (
+          <div className="grid2">
+            <div>
+              <h3 style={{ marginTop: 0 }}>Mode</h3>
+              <div className="row">
+                <Badge size="extra-large" color={v.pilot_mode === "shadow" ? "warning" : "success"}>{v.pilot_mode === "shadow" ? "SHADOW" : "LIVE"}</Badge>
+                {v.pilot_mode === "shadow"
+                  ? <Button appearance="primary" onClick={() => setConfirm("live")}>Go live…</Button>
+                  : <Button onClick={() => setConfirm("shadow")}>Back to shadow…</Button>}
+              </div>
+              <p className="muted">{v.pilot_mode === "shadow"
+                ? "Runs are reported and diagnosed, but users see today's process only: no answers, reruns, outage warnings, Jira tickets or user emails. Review each incident (correct / wrong) to measure accuracy before going live."
+                : "Users see answers in GenieGuard, safe reruns happen, tickets go to Jira and users are emailed."}</p>
+              {r && v.pilot_mode === "shadow" && !r.ready_for_live && (
+                <MessageBar intent="warning"><MessageBarBody>{r.fails} blocking checks and {r.open_signoffs} sign-offs open – see below.</MessageBarBody></MessageBar>)}
+            </div>
+            <div>
+              <h3 style={{ marginTop: 0 }}>Kill switches</h3>
+              {SWITCHES.map((s) => (
+                <div key={s.key}>
+                  <Switch checked={v[s.key]} label={s.label} disabled={set.isPending}
+                          onChange={(_, d) => set.mutate({ key: s.key, value: d.checked })} />
+                  <div className="muted" style={{ marginLeft: 44, marginTop: -6 }}>{ctl.data?.descriptions[s.key]}</div>
+                </div>
+              ))}
+              <p className="muted">Changes apply within seconds. GenieGuard picks up mode and reruns from the status file. To switch GenieGuard off completely, set <span className="mono">"Enabled": false</span> in GenieGuard.json.</p>
+            </div>
+          </div>
+        )}
+        <ErrorBar error={ctl.error ?? set.error} />
+      </div>
+
+      <div className="grid2">
+        <div className="card">
+          <div className="row">
+            <h3 style={{ margin: 0 }}>Readiness checks</h3>
+            <Button size="small" onClick={() => { setLive(true); qc.invalidateQueries({ queryKey: ["readiness"] }); }} disabled={rd.isFetching}>
+              {rd.isFetching ? "Checking…" : "Run with connection tests"}</Button>
+          </div>
+          {r && <p className="muted">{r.fails} blocking · {r.warnings} to check{live ? " · connection tests included" : " · connection tests not run"}</p>}
+          {groups.map((g) => (
+            <div key={g}>
+              <h4 style={{ marginBottom: 2 }}>{g}</h4>
+              {r!.checks.filter((c) => c.group === g).map((c) => (
+                <div key={c.label} className="check">
+                  <span className="ic" style={{ color: ICON[c.status].c }} aria-label={ICON[c.status].l}>{ICON[c.status].i}</span>
+                  <span>{c.label}{c.status !== "ok" && <strong> – {ICON[c.status].l.toLowerCase()}</strong>}<div className="muted">{c.detail}</div></span>
+                </div>
+              ))}
+            </div>
+          ))}
+          <ErrorBar error={rd.error} />
+        </div>
+
+        <div className="card">
+          <h3 style={{ marginTop: 0 }}>Go-live sign-offs</h3>
+          <p className="muted">Things the software cannot check. All must be signed before going live.</p>
+          {r?.signoffs.map((s) => <SignoffItem key={s.key} s={s} />)}
+          <h3>Reports</h3>
+          <div className="row">
+            <Button as="a" href="/api/v1/pilot/report?days=1" target="_blank">Preview daily report</Button>
+            <SendReport />
+            <Button as="a" href="/api/v1/reports/incidents.csv?days=30">Download incidents (CSV)</Button>
+          </div>
+          <p className="muted">The daily report goes to Prod Support every morning. The CSV leaves out employee numbers and machine names, so it can go into the metrics pack.</p>
+        </div>
+      </div>
+
+      <Dialog open={confirm !== null} onOpenChange={(_, d) => !d.open && setConfirm(null)}>
+        <DialogSurface>
+          <DialogBody>
+            <DialogTitle>{confirm === "live" ? "Go live?" : "Back to shadow mode?"}</DialogTitle>
+            <DialogContent>
+              {confirm === "live"
+                ? <>Pilot users will start seeing answers in GenieGuard, safe reruns will happen and Jira tickets and emails will be created.
+                    {r && !r.ready_for_live && <MessageBar intent="error" style={{ marginTop: 8 }}><MessageBarBody>Not ready: {r.fails} blocking checks, {r.open_signoffs} sign-offs open.</MessageBarBody></MessageBar>}</>
+                : "Users go back to today's process straight away. Diagnosis continues in the background."}
+            </DialogContent>
+            <DialogActions>
+              <Button onClick={() => setConfirm(null)}>Cancel</Button>
+              <Button appearance="primary" onClick={() => { set.mutate({ key: "pilot_mode", value: confirm! }); setConfirm(null); }}>
+                {confirm === "live" ? "Go live" : "Switch to shadow"}</Button>
+            </DialogActions>
+          </DialogBody>
+        </DialogSurface>
+      </Dialog>
+    </>
+  );
+}
+
+function SignoffItem({ s }: { s: SignoffRow }) {
+  const qc = useQueryClient();
+  const [note, setNote] = useState("");
+  const sign = useMutation({ mutationFn: () => api.post(`/pilot/signoffs/${s.key}`, { note }), onSuccess: () => qc.invalidateQueries({ queryKey: ["readiness"] }) });
+  const undo = useMutation({ mutationFn: () => api.del(`/pilot/signoffs/${s.key}`), onSuccess: () => qc.invalidateQueries({ queryKey: ["readiness"] }) });
+  return (
+    <div className="check">
+      <span className="ic" style={{ color: s.signed ? "#0aac23" : "#8a8a8a" }}>{s.signed ? "✓" : "○"}</span>
+      <span>
+        {s.label} <span className="muted">· {s.owner}</span>
+        {s.signed
+          ? <div className="muted">Signed by {s.signed_by} on {new Date(s.signed_at!).toLocaleString()}{s.note ? ` – ${s.note}` : ""} · <a href="#" onClick={(e) => { e.preventDefault(); undo.mutate(); }}>withdraw</a></div>
+          : <div className="row" style={{ marginTop: 4 }}>
+              <Input size="small" placeholder="Note / evidence (optional)" value={note} onChange={(_, d) => setNote(d.value)} />
+              <Button size="small" onClick={() => sign.mutate()} disabled={sign.isPending}>Sign</Button>
+            </div>}
+      </span>
+    </div>
+  );
+}
+
+function SendReport() {
+  const send = useMutation({ mutationFn: () => api.post<{ notification_id: number | null }>("/pilot/report/send", {}) });
+  return <Button onClick={() => send.mutate()} disabled={send.isPending}>{send.isSuccess ? "Queued ✓" : "Send report now"}</Button>;
+}

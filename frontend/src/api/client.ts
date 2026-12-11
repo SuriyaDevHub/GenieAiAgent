@@ -40,6 +40,7 @@ export interface Meta {
   thresholds: { similar: number; high: number };
   write_step_markers: string[];
   index_version: number | null;
+  pilot_mode: "shadow" | "live";
 }
 
 export interface Job {

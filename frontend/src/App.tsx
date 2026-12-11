@@ -16,6 +16,7 @@ import ReviewQueue from "./pages/ReviewQueue";
 import Notifications from "./pages/Notifications";
 import Integrations from "./pages/Integrations";
 import Dashboard from "./pages/Dashboard";
+import PilotControl from "./pages/PilotControl";
 
 export default function App() {
   const meta = useQuery({ queryKey: ["meta"], queryFn: () => api.get<Meta>("/meta") });
@@ -23,7 +24,8 @@ export default function App() {
   return (
     <div className="shell">
       <div className={`banner ${env}`}>
-        <span>Genie AI Support Service · {env.toUpperCase()}</span>
+        <span>Genie AI Support Service · {env.toUpperCase()}
+          {meta.data?.pilot_mode === "shadow" && <NavLink to="/pilot" className="mode-pill">SHADOW MODE – users see nothing</NavLink>}</span>
         <span>
           {meta.data ? `v${meta.data.version} · embeddings: ${meta.data.embedding_provider}` : "connecting…"}
           {meta.data?.index_version ? ` · index v${meta.data.index_version}` : " · no index"}
@@ -37,6 +39,7 @@ export default function App() {
         <NavLink to="/review">Review queue</NavLink>
         <NavLink to="/notifications">Notifications</NavLink>
         <NavLink to="/dashboard">Dashboard</NavLink>
+        <NavLink to="/pilot">Pilot control</NavLink>
         <div className="section">Preparation</div>
         <NavLink to="/lab">Log Lab</NavLink>
         <NavLink to="/kb/imports">Jira imports</NavLink>
@@ -57,6 +60,7 @@ export default function App() {
           <Route path="/review" element={<ReviewQueue />} />
           <Route path="/notifications" element={<Notifications />} />
           <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/pilot" element={<PilotControl />} />
           <Route path="/integrations" element={<Integrations />} />
           <Route path="/lab" element={<LogLab />} />
           <Route path="/kb/imports" element={<KbImports />} />

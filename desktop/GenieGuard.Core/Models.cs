@@ -65,6 +65,8 @@ namespace GenieGuard.Core
         [JsonProperty("rerun")] public RerunDecision Rerun { get; set; } = new RerunDecision();
         [JsonProperty("ticket")] public TicketDecision Ticket { get; set; } = new TicketDecision();
         [JsonProperty("kill_switch")] public KillSwitch KillSwitch { get; set; } = new KillSwitch();
+        /// <summary>Pilot shadow mode: the service diagnosed the run but the user must see today's process only.</summary>
+        [JsonProperty("shadow")] public bool Shadow { get; set; }
     }
 
     public sealed class DependencyRef
@@ -99,6 +101,8 @@ namespace GenieGuard.Core
     public sealed class DependenciesDoc
     {
         [JsonProperty("generated_at")] public string GeneratedAt { get; set; } = "";
+        /// <summary>shadow | live. In shadow mode GenieGuard shows no outage warnings and acts on nothing.</summary>
+        [JsonProperty("pilot_mode")] public string PilotMode { get; set; } = "live";
         [JsonProperty("dependencies")] public List<DependencyStatus> Dependencies { get; set; } = new List<DependencyStatus>();
     }
 

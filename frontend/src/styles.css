@@ -45,3 +45,8 @@ table.t th { color: #616161; font-weight: 600; }
 .hbar .track { background: #f3f3f3; border-radius: 0 4px 4px 0; height: 14px; }
 .hbar .fill { display: block; height: 14px; background: #257de0; border-radius: 0 4px 4px 0; min-width: 2px; }
 .hbar .num { text-align: right; }
+
+.mode-pill { margin-left: 12px; background: #fde7c4; color: #5c3b00 !important; padding: 1px 8px; border-radius: 10px;
+             font-size: 12px; font-weight: 600; text-decoration: none; }
+.check { display: grid; grid-template-columns: 22px 1fr; gap: 6px; padding: 6px 0; border-bottom: 1px solid #f0f0f0; }
+.check .ic { font-weight: 700; }

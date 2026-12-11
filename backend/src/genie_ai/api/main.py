@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from genie_ai.api.routers import dashboard, integrations, kb, lab, ops, system
+from genie_ai.api.routers import dashboard, integrations, kb, lab, ops, pilot, system
 from genie_ai.config import get_settings
 from genie_ai.db import init_db
 from genie_ai.intake.poller import poller
@@ -27,6 +27,12 @@ async def lifespan(_: FastAPI):
     load_active_index()
     get_knowledge(settings)  # fail fast on a broken rules.yaml
     if settings.intake_enabled:
+        try:  # GenieGuard reads pilot mode + kill switch from this file; refresh it on every start
+            from genie_ai.intake.processor import publish_dependencies
+
+            publish_dependencies()
+        except Exception:  # noqa: BLE001 – S3 down at start: the next status change publishes it
+            pass
         poller.start()
         worker.start()  # Jira tickets, emails, Jira status sync
     yield
@@ -40,7 +46,7 @@ def create_app() -> FastAPI:
                   docs_url="/api/docs", openapi_url="/api/openapi.json")
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["*"],
                        allow_headers=["*"])
-    for r in (system.router, lab.router, kb.router, ops.router, integrations.router, dashboard.router):
+    for r in (system.router, lab.router, kb.router, ops.router, integrations.router, dashboard.router, pilot.router):
         app.include_router(r, prefix="/api/v1")
 
     static = Path(__file__).resolve().parents[3] / "static"

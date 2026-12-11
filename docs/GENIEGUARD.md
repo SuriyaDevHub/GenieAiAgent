@@ -89,3 +89,4 @@ The S3 key given to user machines should allow only `PutObject` on `incidents/in
 | 6 | Unattended run fails, unknown | Ticket requested automatically, no dialog |
 | 7 | Outage declared in console, user launches task | Warning before the bot starts |
 | 8 | S3 unreachable | Bot runs as today; reason in guard.log |
+| 9 | Pilot control in **shadow**, bot fails | No answer dialog – only "email support"; no rerun; no outage warning before launch; incident still appears in the console |

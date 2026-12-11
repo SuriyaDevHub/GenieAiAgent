@@ -102,8 +102,11 @@ namespace GenieGuard.Tests
 
         public T Read<T>(string key) => Json.Deserialize<T>(Box.GetTextAsync(key, CancellationToken.None).Result!);
         public string? Text(string key) => Box.GetTextAsync(key, CancellationToken.None).Result;
+        public string PilotMode { get; set; } = "live";
+
         public void SetDependencies(params DependencyStatus[] deps) =>
-            Box.PutAsync(MailboxKeys.Dependencies, Encoding.UTF8.GetBytes(Json.Serialize(new DependenciesDoc { Dependencies = deps.ToList() })),
+            Box.PutAsync(MailboxKeys.Dependencies, Encoding.UTF8.GetBytes(Json.Serialize(
+                             new DependenciesDoc { Dependencies = deps.ToList(), PilotMode = PilotMode })),
                          "application/json", CancellationToken.None).Wait();
     }
 

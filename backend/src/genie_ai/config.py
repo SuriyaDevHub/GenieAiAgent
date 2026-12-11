@@ -181,6 +181,15 @@ class Settings(BaseSettings):
     directory_graph_filter: str = "onPremisesSamAccountName eq '{user_id}'"
     directory_cache_hours: int = 24
 
+    # ── Pilot (W6) ─────────────────────────────────────────────────────────────────
+    # Starting values for the runtime controls (Pilot control page; stored in SQL once changed).
+    # shadow = runs are reported and diagnosed, but users see today's process only (no answers, reruns,
+    # outage warnings, Jira tickets or user emails) – Prod Support compares the drafts with what L2 did.
+    pilot_mode_default: Literal["shadow", "live"] = "shadow"
+    pilot_bots: list[str] = ["IM PROD"]
+    pilot_users: list[str] = []  # employee numbers of the pilot users (directory check, reports)
+    pilot_report_hour_utc: int | None = 6  # daily pilot report to Prod Support; None = off
+
     # ── Masking ────────────────────────────────────────────────────────────────
     masking_internal_domains: list[str] = ["corp", "internal", "intra", "local", "lan"]
 

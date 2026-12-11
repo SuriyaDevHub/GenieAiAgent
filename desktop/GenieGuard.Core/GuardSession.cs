@@ -113,6 +113,13 @@ namespace GenieGuard.Core
                         await ReportAsync(meta, log, ct).ConfigureAwait(false);
                         status = await WaitForStatusAsync(runId, ct).ConfigureAwait(false);
                         if (status == null) problem = "No answer from the support service yet.";
+                        else if (status.Shadow)
+                        {
+                            // pilot shadow mode: the run was reported and diagnosed, but the user follows today's process
+                            Trace.Add("shadow mode: answer not shown");
+                            status = null;
+                            problem = "Please contact Genie support as usual.";
+                        }
                     }
                     catch (Exception e) when (!(e is OperationCanceledException))
                     {
@@ -235,6 +242,7 @@ namespace GenieGuard.Core
             var text = await _mailbox.GetTextAsync(MailboxKeys.Dependencies, cts.Token).ConfigureAwait(false);
             if (text == null) return new List<DependencyStatus>();
             var doc = Json.Deserialize<DependenciesDoc>(text);
+            if (doc.PilotMode == "shadow") return new List<DependencyStatus>(); // shadow: warn nobody
             return doc.Dependencies.Where(d => d.IsDown && d.UsedBy(_o.Launch.Task)).ToList();
         }
 

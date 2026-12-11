@@ -125,7 +125,9 @@ class LlmClient:
 
     @property
     def enabled(self) -> bool:
-        return self.s.llm_provider != "none"
+        from genie_ai import pilot
+
+        return self.s.llm_provider != "none" and bool(pilot.get("ai_enabled"))
 
     def _url(self) -> str:
         base = (self.s.llm_base_url or self.s.embedding_base_url).rstrip("/")

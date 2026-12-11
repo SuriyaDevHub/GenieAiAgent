@@ -32,6 +32,9 @@ class IntegrationWorker:
                 self._last_sync = time.time()
                 result["sync"] = jira.sync()
                 self.status.update(last_sync=datetime.now(UTC).isoformat(), last_sync_result=result["sync"])
+            from genie_ai.api.routers.pilot import maybe_send_daily_report
+
+            result["daily_report"] = maybe_send_daily_report()
             result["email"] = outbox.dispatch()  # last, so emails queued above go out in the same tick
             self.status.update(last_run=datetime.now(UTC).isoformat(), last_result=result, last_error=None)
             return result

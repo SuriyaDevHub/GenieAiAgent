@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select
 
+from genie_ai import pilot
 from genie_ai.config import Settings, get_settings
 from genie_ai.db import DependencyIncident, Incident, Run, audit, session_scope
 from genie_ai.kb.vector_index import active_index
@@ -196,7 +197,8 @@ def build_status(run_id: str, d: Decision) -> dict:
         "title": d.title, "message": d.message, "user_steps": d.user_steps[:5],
         "dependency_incident": dep,
         "rerun": d.rerun, "ticket": d.ticket,
-        "kill_switch": {"auto_rerun": settings.auto_rerun_enabled},
+        "kill_switch": {"auto_rerun": settings.auto_rerun_enabled and bool(pilot.get("auto_rerun"))},
+        "shadow": pilot.is_shadow(),
         "support": {"fallback": "If this does not help, use 'Email support' in GenieGuard."},
     }
 
@@ -223,7 +225,9 @@ def publish_dependencies(store: ObjectStore | None = None) -> dict:
                 "message": f"Not available – {dep.owner_team or 'owner'} informed" if di else "",
                 "used_by_bots": dep.used_by_bots,
             })
-    doc = {"generated_at": datetime.now(UTC).isoformat(), "dependencies": deps}
+    doc = {"generated_at": datetime.now(UTC).isoformat(), "pilot_mode": pilot.get("pilot_mode"),
+           "kill_switch": {"auto_rerun": settings.auto_rerun_enabled and bool(pilot.get("auto_rerun"))},
+           "dependencies": deps}
     (store or get_store(settings)).put("status/dependencies.json", json.dumps(doc, indent=1).encode())
     return doc
 

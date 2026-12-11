@@ -42,11 +42,16 @@ def _allowed(addr: str, allowlist: list[str]) -> bool:
 def resolve(targets: list[str]) -> tuple[list[str], list[str]]:
     """targets → (addresses, problems)."""
     s = get_settings()
+    from genie_ai import pilot
     from genie_ai.triage.knowledge import get_knowledge
 
+    users_off = pilot.is_shadow() or not pilot.get("user_emails")
     out: list[str] = []
     problems: list[str] = []
     for t in targets:
+        if t.startswith("user:") and users_off:
+            problems.append("user emails are off (shadow mode or switched off)")
+            continue
         if t.startswith("user:"):
             uid = t[5:]
             try:

@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import select, text
 
+from genie_ai import pilot
 from genie_ai.config import get_settings
 from genie_ai.db import AuditLog, Job, session_scope
 from genie_ai.kb.vector_index import active_index
@@ -34,7 +35,8 @@ def meta() -> dict:
     return {"env": s.env, "version": s.app_version, "embedding_provider": s.embedding_provider,
             "embedding_model": s.embedding_model, "embedding_price_per_1m_tokens": s.embedding_price_per_1m_tokens,
             "thresholds": {"similar": s.similarity_threshold, "high": s.high_confidence_threshold},
-            "write_step_markers": s.write_step_markers, "index_version": active_index.version}
+            "write_step_markers": s.write_step_markers, "index_version": active_index.version,
+            "pilot_mode": pilot.get("pilot_mode")}
 
 
 @router.get("/jobs/{job_id}")

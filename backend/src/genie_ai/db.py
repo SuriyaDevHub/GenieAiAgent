@@ -268,6 +268,28 @@ class DirectoryEntry(Base):
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class ControlSetting(Base):
+    """Runtime switches Prod Support can change without a restart (pilot mode, kill switches)."""
+
+    __tablename__ = "control_settings"
+
+    key: Mapped[str] = mapped_column(String(50), primary_key=True)
+    value: Mapped[dict] = mapped_column(JSON)  # {"v": <value>}
+    updated_by: Mapped[str] = mapped_column(String(100), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class Signoff(Base):
+    """Manual go-live checks (guardrails, briefings, rollback test) – who confirmed what, and when."""
+
+    __tablename__ = "signoffs"
+
+    key: Mapped[str] = mapped_column(String(50), primary_key=True)
+    signed_by: Mapped[str] = mapped_column(String(100))
+    note: Mapped[str] = mapped_column(Text, default="")
+    signed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class VerifiedAnswer(Base):
     """Prod Support-approved answer for an error signature (the zero-token cache)."""
 

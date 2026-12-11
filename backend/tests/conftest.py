@@ -10,6 +10,7 @@ def _env(tmp_path_factory):
     os.environ["GENIE_DATABASE_URL"] = f"sqlite:///{d}/test.db"
     os.environ["GENIE_EMBEDDING_PROVIDER"] = "local_hash"
     os.environ["GENIE_EMBEDDING_DIMENSIONS"] = "256"
+    os.environ["GENIE_PILOT_MODE_DEFAULT"] = "live"  # tests exercise the live behaviour unless they switch
     from genie_ai.config import get_settings
     get_settings.cache_clear()
     yield

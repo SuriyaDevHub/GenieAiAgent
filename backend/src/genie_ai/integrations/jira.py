@@ -284,9 +284,11 @@ def register_manual(tr_id: int, key: str) -> None:
 
 def process_pending(limit: int = 20) -> dict:
     s = get_settings()
+    from genie_ai import pilot
+
     out = {"raised": 0, "linked": 0, "errors": 0}
-    if not (s.jira_enabled and s.jira_create_mode == "auto"):
-        return out
+    if not (s.jira_enabled and s.jira_create_mode == "auto") or pilot.is_shadow() or not pilot.get("jira_auto_create"):
+        return out  # shadow: requests are kept for comparison; L2 can still create one by hand
     with session_scope() as db:
         ids = list(db.scalars(select(TicketRequest.id).where(
             TicketRequest.status == "pending", TicketRequest.jira_attempts < s.jira_max_attempts)

@@ -227,6 +227,36 @@ namespace GenieGuard.Tests
         }
 
         [Fact]
+        public async Task Shadow_answer_is_not_shown_and_never_reruns()
+        {
+            using var h = new Harness();
+            h.Central.Answers.Enqueue(_ => { var st = Harness.Status("ENVIRONMENT", "offer"); st.Shadow = true; return st; });
+            h.Ui.Fallback = ResultChoice.EmailSupport;
+            Assert.Equal(1, await Run(h.Session(ErrorExit(), Ok())));
+            Assert.Single(h.Launcher!.Started);
+            Assert.Contains("fallback", h.Ui.Shown);
+            Assert.DoesNotContain(h.Ui.Shown, x => x.StartsWith("result"));
+            Assert.NotNull(h.Central.Read<RunMeta>("incidents/incoming/run0001abcd/meta.json")); // still reported
+
+            using var u = new Harness { Unattended = true };
+            u.Central.Answers.Enqueue(_ => { var st = Harness.Status("ENVIRONMENT", "auto"); st.Shadow = true; return st; });
+            await Run(u.Session(ErrorExit(), Ok()));
+            Assert.Single(u.Launcher!.Started);
+        }
+
+        [Fact]
+        public async Task Shadow_mode_shows_no_outage_warning()
+        {
+            using var h = new Harness();
+            h.Central.PilotMode = "shadow";
+            h.Central.SetDependencies(new DependencyStatus { Id = "ICON", Name = "ICON application", Status = "OPEN", UsedByBots = { "IM PROD" } });
+            h.Ui.Preflight = PreflightChoice.Cancel;
+            Assert.Equal(0, await Run(h.Session(Ok())));
+            Assert.Single(h.Launcher!.Started);
+            Assert.DoesNotContain(h.Ui.Shown, x => x.StartsWith("preflight"));
+        }
+
+        [Fact]
         public async Task No_answer_shows_fallback_and_email_support()
         {
             using var h = new Harness();
