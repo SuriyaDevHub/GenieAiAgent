@@ -8,6 +8,7 @@ L1 production-support agent for Genie Bot. Design documents are in [`docs/`](doc
 | `backend/` | Python 3.11+ FastAPI service: masking, log parsing, Jira knowledge base, embeddings, FAISS index |
 | `frontend/` | Vite + React + TypeScript + Fluent UI web console |
 | `docs/` | Plans, decisions, guardrails, workflow |
+| `deploy/` | Release build script and Windows Server templates (WinSW service, IIS `web.config`, UAT `.env`, smoke test) |
 
 ## Run locally
 
@@ -30,3 +31,9 @@ npm run build                                            # outputs to backend/st
 For offline development set `GENIE_EMBEDDING_PROVIDER=local_hash` and `GENIE_AI_AUTH_MODE=none` in `.env`.
 The AI platform uses `openam_dsp` auth (OpenAM login → DSP token per model → OpenAI call); see `.env.example`.
 `local_hash` embeddings are for development only; the service refuses to start in PROD with them.
+
+## Deploy to UAT (Windows Server)
+
+`deploy/build-release.sh <version>` builds an offline zip (tests, built UI, code, Windows wheels). Installing it on the
+server – SQL Server, Windows service, IIS with Windows sign-in, secrets, smoke test, rollback – is described step by
+step in `docs/DEPLOY_UAT_WINDOWS.md`. Outside dev the console requires `GENIE_AUTH_MODE=trusted_header`.

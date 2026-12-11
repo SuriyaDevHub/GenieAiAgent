@@ -9,7 +9,7 @@ criteria below are met. Everything here is operated from the web console: **Pilo
 
 | # | Item | Owner | Where it shows |
 |---|---|---|---|
-| 1 | UAT server up as a Windows service, SQL Server database, S3 prefix `uat/`, intake enabled | Prod Support / infra | Pilot control → Readiness (Service) |
+| 1 | UAT server up as a Windows service, SQL Server database, S3 prefix `uat/`, intake enabled – installed and accepted per `DEPLOY_UAT_WINDOWS.md` §11 | Prod Support / infra | Pilot control → Readiness (Service) |
 | 2 | AI platform: DSP sample request received, embedding + GPT model configured, index v1 built from the Jira export | Dev | Readiness (Diagnosis) |
 | 3 | 30 failed IM PROD logs replayed and reviewed, ≥ 80% correct | Prod Support | Readiness: "Replay accuracy" |
 | 4 | Write-step messages for IM PROD set (`GENIE_WRITE_STEP_MARKERS` and `GenieGuard.json`) | Genie team | Readiness + sign-off |

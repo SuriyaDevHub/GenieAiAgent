@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from genie_ai.api.deps import current_user
 from genie_ai.api.routers import dashboard, integrations, kb, lab, ops, pilot, system
 from genie_ai.config import get_settings
 from genie_ai.db import init_db
@@ -46,10 +46,12 @@ def create_app() -> FastAPI:
                   docs_url="/api/docs", openapi_url="/api/openapi.json")
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["*"],
                        allow_headers=["*"])
+    app.include_router(system.health_router, prefix="/api/v1")
+    signed_in = [Depends(current_user)]  # every console endpoint needs a signed-in user
     for r in (system.router, lab.router, kb.router, ops.router, integrations.router, dashboard.router, pilot.router):
-        app.include_router(r, prefix="/api/v1")
+        app.include_router(r, prefix="/api/v1", dependencies=signed_in)
 
-    static = Path(__file__).resolve().parents[3] / "static"
+    static = settings.static_dir
     if static.is_dir():
         app.mount("/assets", StaticFiles(directory=static / "assets"), name="assets")
 

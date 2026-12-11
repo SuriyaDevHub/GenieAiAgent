@@ -9,14 +9,15 @@ from genie_ai.db import AuditLog, Job, session_scope
 from genie_ai.kb.vector_index import active_index
 
 router = APIRouter(tags=["system"])
+health_router = APIRouter(tags=["health"])  # no sign-in: used by IIS / monitoring probes
 
 
-@router.get("/health/live")
+@health_router.get("/health/live")
 def live() -> dict:
     return {"status": "ok"}
 
 
-@router.get("/health/ready")
+@health_router.get("/health/ready")
 def ready() -> dict:
     checks = {}
     try:

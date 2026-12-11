@@ -1,0 +1,46 @@
+<!-- WinSW service definition (UNTESTED TEMPLATE). Copy to D:\genie-ai\service\GenieAI-UAT.xml next to
+     GenieAI-UAT.exe (the renamed WinSW-x64.exe). This folder must be readable only by Administrators and the
+     service account, because it holds the secrets below. See docs/DEPLOY_UAT_WINDOWS.md §6–7. -->
+<service>
+  <id>GenieAI-UAT</id>
+  <name>Genie AI Support Service (UAT)</name>
+  <description>Genie AI L1 support – API, web console, S3 intake and integrations worker.</description>
+
+  <!-- ONE process only: the S3 poller and the integration worker run inside it. Never add workers. -->
+  <executable>D:\genie-ai\current\venv\Scripts\python.exe</executable>
+  <arguments>-m uvicorn genie_ai.api.main:app --app-dir D:\genie-ai\current\src --host 127.0.0.1 --port 8000 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1 --no-server-header</arguments>
+  <workingdirectory>D:\genie-ai\config</workingdirectory>  <!-- .env is read from here -->
+
+  <!-- Service account: gMSA (preferred). Set with:  sc.exe config GenieAI-UAT obj= "CORP\svc-genie-uat$" -->
+
+  <!-- Secrets: set here, NOT in .env. Values come from the vault / the team that owns each account. -->
+  <env name="GENIE_JIRA_PAT" value="__SET_ON_SERVER__"/>
+  <env name="GENIE_GRAPH_CLIENT_SECRET" value="__SET_ON_SERVER__"/>
+  <env name="GENIE_DSP_KEY" value="__SET_ON_SERVER__"/>
+  <env name="GENIE_OPENAM_PASSWORD" value="__SET_ON_SERVER__"/>
+
+  <!-- Network: corporate proxy + internal CA for boto3/httpx -->
+  <env name="HTTPS_PROXY" value="http://<proxy-host>:<port>"/>
+  <env name="NO_PROXY" value="localhost,127.0.0.1,<sql-host>,.<internal-domain>"/>
+  <env name="AWS_CA_BUNDLE" value="D:\genie-ai\config\corp-ca.pem"/>
+  <!-- S3 credentials: AWS config file holding the agreed method (IAM Roles Anywhere credential_process preferred) -->
+  <env name="AWS_CONFIG_FILE" value="D:\genie-ai\config\aws\config"/>
+  <env name="AWS_PROFILE" value="genie-uat"/>
+  <env name="PYTHONUTF8" value="1"/>
+
+  <startmode>Automatic</startmode>
+  <delayedAutoStart>true</delayedAutoStart>
+  <onfailure action="restart" delay="10 sec"/>
+  <onfailure action="restart" delay="30 sec"/>
+  <onfailure action="restart" delay="2 min"/>
+  <resetfailure>1 hour</resetfailure>
+  <stoptimeout>30 sec</stoptimeout>
+
+  <logpath>D:\genie-ai\logs</logpath>
+  <log mode="roll-by-size-time">
+    <sizeThreshold>10240</sizeThreshold>
+    <pattern>yyyyMMdd</pattern>
+    <autoRollAtTime>00:00:00</autoRollAtTime>
+    <keepFiles>30</keepFiles>
+  </log>
+</service>

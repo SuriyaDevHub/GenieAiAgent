@@ -22,6 +22,14 @@ class Settings(BaseSettings):
     # ── Environment ────────────────────────────────────────────────────────────
     env: Literal["dev", "uat", "prod"] = "dev"
     app_version: str = "0.1.0"
+
+    # ── Console sign-in ────────────────────────────────────────────────────────
+    # dev            : X-Dev-User header, defaults to dev.user (developer laptops only)
+    # trusted_header : the user comes from a header set by IIS Windows Authentication; requests without it
+    #                  get 401. Uvicorn must listen on 127.0.0.1 only so the header cannot be forged.
+    auth_mode: Literal["dev", "trusted_header"] = "dev"
+    auth_header: str = "X-Genie-User"
+    auth_allowed_users: list[str] = []  # optional extra allow-list (lower-case logins); IIS AD group is the main gate
     database_url: str = "sqlite:///./data/genie_ai.db"
     data_dir: Path = Path("./data")
     keep_raw_uploads: bool = False  # raw Jira CSVs contain PII – deleted after processing by default
@@ -108,6 +116,7 @@ class Settings(BaseSettings):
 
     # ── Triage ────────────────────────────────────────────────────────────────
     config_dir: Path = Path(__file__).resolve().parents[2] / "config"  # rules.yaml, dependencies.yaml
+    static_dir: Path = Path(__file__).resolve().parents[2] / "static"  # built web UI (npm run build)
     correlation_window_min: int = 15
     correlation_min_failures: int = 3
     correlation_min_users: int = 2
@@ -215,6 +224,8 @@ class Settings(BaseSettings):
             raise RuntimeError("PROD instance is configured with a UAT database")
         if self.env != "prod" and self.notify_provider == "graph" and not self.notify_allowlist:
             raise RuntimeError("Outside PROD, real email needs GENIE_NOTIFY_ALLOWLIST (UAT must never email real users)")
+        if self.env != "dev" and self.auth_mode == "dev":
+            raise RuntimeError("UAT/PROD need GENIE_AUTH_MODE=trusted_header (the dev sign-in stub trusts anyone)")
         if self.env == "prod" and self.embedding_provider == "local_hash":
             raise RuntimeError("local_hash embeddings are for development only – configure the AI platform")
 

@@ -1,0 +1,15 @@
+# Runtime packages for the Windows Server service, pinned to the versions the test suite passed with.
+# The server installs from requirements-windows.lock (all transitive packages pinned for Windows).
+# After changing a pin here, regenerate the lock (command in its header) and rerun the tests.
+fastapi==0.167.0
+uvicorn[standard]==0.56.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+sqlalchemy==2.1.10
+python-multipart==0.0.34
+numpy==2.5.5
+faiss-cpu==1.16.1
+httpx==0.29.0
+pyyaml==6.0.4
+boto3==1.44.23
+pyodbc==5.3.0
