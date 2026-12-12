@@ -17,7 +17,6 @@
        Set here, NOT in .env. Delete the lines for secrets that come from Genie Auth. -->
   <env name="GENIE_JIRA_PAT" value="__SET_ON_SERVER__"/>
   <env name="GENIE_GRAPH_CLIENT_SECRET" value="__SET_ON_SERVER__"/>
-  <env name="GENIE_DSP_KEY" value="__SET_ON_SERVER__"/>
   <env name="GENIE_OPENAM_PASSWORD" value="__SET_ON_SERVER__"/>
 
   <!-- Network: corporate proxy + internal CA for boto3/httpx -->

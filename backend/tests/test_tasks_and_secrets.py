@@ -122,7 +122,7 @@ def genie_auth_server(request: httpx.Request) -> httpx.Response:
 def genie_auth(monkeypatch):
     monkeypatch.setenv("GENIE_GENIE_AUTH_URL", "https://genie-auth.test/api")
     monkeypatch.setenv("GENIE_OPENAM_PASSKEY", "OPENAM_PWD")
-    monkeypatch.setenv("GENIE_PASSKEYS", json.dumps({"dsp_key": "DSP_KEY"}))
+    monkeypatch.setenv("GENIE_PASSKEYS", json.dumps({"ai_api_key": "AI_KEY"}))
     CALLS.clear()
     secrets.reset()
     set_test_transport(httpx.MockTransport(genie_auth_server))
@@ -137,7 +137,7 @@ def test_service_psid_fills_secret_settings_without_exposing_them(genie_auth):
     get_settings.cache_clear()
     s = get_settings()
     assert s.openam_password.get_secret_value() == "value-of-OPENAM_PWD"
-    assert s.dsp_key.get_secret_value() == "value-of-DSP_KEY"
+    assert s.ai_api_key.get_secret_value() == "value-of-AI_KEY"
     assert CALLS.count("/api/UserAuthData/GetToken") == 1  # one token, reused for both passkeys
     st = secrets.status()
     assert st["source"] == "genie_auth" and {x["state"] for x in st["secrets"]} == {"ok"}
@@ -158,11 +158,11 @@ def test_login_user_psid_waits_for_the_first_sign_in(genie_auth):
 
 def test_failed_passkey_is_reported_and_prod_needs_a_service_psid(genie_auth):
     genie_auth.setenv("GENIE_GENIE_AUTH_PSID", "SVC001")
-    genie_auth.setenv("GENIE_PASSKEYS", json.dumps({"dsp_key": "MISSING"}))
+    genie_auth.setenv("GENIE_PASSKEYS", json.dumps({"ai_api_key": "MISSING"}))
     get_settings.cache_clear()
     s = get_settings()
-    assert s.dsp_key is None
-    bad = next(x for x in secrets.status()["secrets"] if x["setting"] == "dsp_key")
+    assert s.ai_api_key is None
+    bad = next(x for x in secrets.status()["secrets"] if x["setting"] == "ai_api_key")
     assert bad["state"] == "error" and "HTTP 404" in bad["error"]
     s.env, s.auth_mode, s.genie_auth_psid_mode = "prod", "trusted_header", "login_user"
     with pytest.raises(RuntimeError, match="service"):

@@ -9,20 +9,17 @@ from genie_ai.connectors.ai_auth import AiAuth
 from genie_ai.contracts import AiAuthError
 from genie_ai.masking.masker import LeakBlocked
 
-SECRET_KEY = "dsp-secret-key-value"
+SECRET = "openam-secret-password"
 
 
 def _settings(**kw) -> Settings:
     base = dict(
-        ai_auth_mode="openam_dsp",
+        ai_auth_mode="openam",
         openam_auth_url="https://sso.example/json/authenticate",
         openam_username="svc_genie",
-        openam_password="openam-pass",
-        dsp_token_url="https://dsp.example/token",
-        dsp_use_case_id="UC-123",
-        dsp_user_id="svc_genie",
-        dsp_key=SECRET_KEY,
-        ai_extra_headers={"X-Use-Case-Id": "{use_case_id}"},
+        openam_password=SECRET,
+        ai_user="UC0000001",
+        ai_extra_headers={"X-Use-Case-Id": "{use_case_id}", "X-Model": "{model}"},
         embedding_provider="openai",
         embedding_base_url="https://ai.example/v1",
         embedding_dimensions=4,
@@ -32,33 +29,25 @@ def _settings(**kw) -> Settings:
 
 
 class Platform:
-    """Fake OpenAM + DSP + OpenAI endpoints that record every call."""
+    """Fake OpenAM + OpenAI-compatible endpoints that record every call."""
 
-    def __init__(self, dsp_ttl=1800, fail_model_once=False):
+    def __init__(self, ttl=3000, fail_model_once=False):
         self.calls: list[httpx.Request] = []
-        self.dsp_ttl = dsp_ttl
         self.fail_model_once = fail_model_once
-        self.dsp_count = 0
+        self.logins = 0
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
         self.calls.append(req)
         if req.url.host == "sso.example":
-            assert req.headers["X-OpenAM-Username"] == "svc_genie"
-            return httpx.Response(200, json={"tokenId": "SSO-TOKEN"})
-        if req.url.host == "dsp.example":
-            body = json.loads(req.content)
-            assert req.headers.get("cookie") == "iPlanetDirectoryPro=SSO-TOKEN"
-            assert body == {"useCaseId": "UC-123", "modelName": body["modelName"], "userId": "svc_genie",
-                            "apiKey": SECRET_KEY}
-            self.dsp_count += 1
-            return httpx.Response(200, json={"access_token": f"AT-{body['modelName']}-{self.dsp_count}",
-                                             "expires_in": self.dsp_ttl})
+            assert req.headers["X-OpenAM-Username"] == "svc_genie" and req.headers["X-OpenAM-Password"] == SECRET
+            self.logins += 1
+            return httpx.Response(200, json={"tokenId": f"SSO-{self.logins}"})
         if req.url.host == "ai.example":
             if self.fail_model_once:
                 self.fail_model_once = False
                 return httpx.Response(401)
-            assert req.headers["Authorization"].startswith("Bearer AT-")
-            assert req.headers["X-Use-Case-Id"] == "UC-123"
+            assert req.headers["Authorization"].startswith("Bearer SSO-")
+            assert req.headers["X-Use-Case-Id"] == "UC0000001"
             n = len(json.loads(req.content)["input"])
             return httpx.Response(200, json={"data": [{"index": i, "embedding": [1, 0, 0, 0]} for i in range(n)],
                                              "usage": {"prompt_tokens": 7 * n}})
@@ -69,48 +58,44 @@ def _auth(platform, **kw):
     return AiAuth(_settings(**kw), client=httpx.Client(transport=httpx.MockTransport(platform)))
 
 
-def test_openam_then_dsp_token_per_model_and_cached():
+def test_openam_token_is_cached_and_sent_with_ai_user_headers():
     p = Platform()
     auth = _auth(p)
-    h1 = auth.headers("text-embedding-3-small")
-    h2 = auth.headers("text-embedding-3-small")
-    h3 = auth.headers("gpt-4o-mini")
-    assert h1 == h2 and h1["Authorization"] == "Bearer AT-text-embedding-3-small-1"
-    assert h3["Authorization"] == "Bearer AT-gpt-4o-mini-2"
-    hosts = [c.url.host for c in p.calls]
-    assert hosts.count("sso.example") == 1 and hosts.count("dsp.example") == 2
+    h1 = auth.headers("text-embedding-3-large")
+    h2 = auth.headers("gpt-4o")
+    assert h1["Authorization"] == h2["Authorization"] == "Bearer SSO-1"
+    assert h1["X-Use-Case-Id"] == "UC0000001" and h2["X-Model"] == "gpt-4o"
+    assert p.logins == 1
 
 
 def test_short_lived_token_is_refreshed():
-    p = Platform(dsp_ttl=0)  # already expired → fetched again on the next call
-    auth = _auth(p)
+    p = Platform()
+    auth = _auth(p, openam_token_ttl_s=0)  # already expired → log in again on the next call
     auth.headers("m")
     auth.headers("m")
-    assert p.dsp_count == 2
+    assert p.logins == 2
 
 
-def test_params_as_headers_and_errors_never_show_the_key():
+def test_errors_never_show_the_password():
     def deny(req: httpx.Request) -> httpx.Response:
-        if req.url.host == "sso.example":
-            return httpx.Response(200, json={"tokenId": "SSO"})
-        assert req.headers["apiKey"] == SECRET_KEY
-        return httpx.Response(403, text=f"bad key {SECRET_KEY}")
+        return httpx.Response(401, text=f"bad password {SECRET}")
 
-    auth = AiAuth(_settings(dsp_params_in="headers"), client=httpx.Client(transport=httpx.MockTransport(deny)))
+    auth = AiAuth(_settings(), client=httpx.Client(transport=httpx.MockTransport(deny)))
     with pytest.raises(AiAuthError) as e:
         auth.headers("m")
-    assert "403" in str(e.value) and SECRET_KEY not in str(e.value)
+    assert "401" in str(e.value) and SECRET not in str(e.value)
 
 
-def test_unreachable_query_mode_hides_url():
+def test_unreachable_hides_url_and_missing_password_is_explained():
     def boom(req):
         raise httpx.ConnectError(f"cannot reach {req.url}")
 
-    auth = AiAuth(_settings(ai_auth_mode="openam_dsp", dsp_params_in="query"),
-                  client=httpx.Client(transport=httpx.MockTransport(boom)))
+    auth = AiAuth(_settings(), client=httpx.Client(transport=httpx.MockTransport(boom)))
     with pytest.raises(AiAuthError) as e:
         auth.headers("m")
-    assert SECRET_KEY not in str(e.value) and "unreachable" in str(e.value)
+    assert SECRET not in str(e.value) and "unreachable" in str(e.value)
+    with pytest.raises(AiAuthError, match="GENIE_OPENAM_PASSKEY"):
+        AiAuth(_settings(openam_password=None), client=httpx.Client(transport=httpx.MockTransport(boom))).headers("m")
 
 
 def test_embedder_full_chain_retries_once_on_401(monkeypatch):
@@ -126,7 +111,7 @@ def test_embedder_full_chain_retries_once_on_401(monkeypatch):
     vecs = emb.embed(["masked text <ISIN_1>", "another"])
     assert vecs.shape == (2, 4) and np.allclose(np.linalg.norm(vecs, axis=1), 1)
     assert emb.last_usage_tokens == 14
-    assert p.dsp_count == 2  # 401 → token for this model re-fetched once
+    assert p.logins == 2  # 401 → OpenAM login again once
 
 
 def test_embedder_refuses_unmasked_text():
@@ -134,14 +119,6 @@ def test_embedder_refuses_unmasked_text():
 
     with pytest.raises(LeakBlocked):
         HttpEmbedder(_settings()).embed(["mail jane.doe@example.com"])
-
-
-def test_valid_token_is_reused_within_lifetime():
-    p = Platform(dsp_ttl=30)
-    auth = _auth(p)
-    auth.headers("m")
-    auth.headers("m")
-    assert p.dsp_count == 1
 
 
 def test_core_guard_checks_any_embedding_connector():

@@ -54,39 +54,27 @@ class Settings(BaseSettings):
     ca_bundle: str | None = None
 
     # ── AI platform authentication (see genie_ai/connectors/ai_auth.py) ──────────────────────
-    # none | static | openam | openam_dsp  (openam_dsp = OpenAM login → DSP token per model → OpenAI call)
-    ai_auth_mode: Literal["none", "static", "openam", "openam_dsp"] = "none"
+    # none | static | openam   (openam = OpenAM service-account login → token on every model call)
+    ai_auth_mode: Literal["none", "static", "openam"] = "none"
     ai_api_key: SecretStr | None = None
     ai_token_header: str = "Authorization"
     ai_token_prefix: str = "Bearer "
-    # Extra headers on every model call; values may use {use_case_id} and {model}. JSON in the env var.
+    # Extra headers on every model call; values may use {use_case_id} (= GENIE_AI_USER) and {model}. JSON.
     ai_extra_headers: dict[str, str] = {}
+    # The AI platform's use-case / service user (e.g. UC…). Not the person signed in to the console, and not the
+    # Genie Auth PSID.
+    ai_user: str = ""
 
-    # Step 1 – OpenAM login (service account)
+    # OpenAM service-account login
     openam_auth_url: str = ""
     openam_username: str = ""
-    openam_password: SecretStr | None = None
+    openam_password: SecretStr | None = None  # from Genie Auth: GENIE_OPENAM_PASSKEY=<passkey name>
     openam_token_field: str = "tokenId"
     openam_token_ttl_s: int = 3000
 
-    # Step 2 – DSP Auth token service
-    dsp_token_url: str = ""
-    dsp_method: Literal["POST", "GET"] = "POST"
-    dsp_params_in: Literal["json", "form", "headers", "query"] = "json"
-    dsp_use_case_id: str = ""
-    dsp_user_id: str = ""  # service account user id
-    dsp_key: SecretStr | None = None  # service account key – service environment / credential store only
-    dsp_field_use_case_id: str = "useCaseId"
-    dsp_field_model: str = "modelName"
-    dsp_field_user_id: str = "userId"
-    dsp_field_key: str = "apiKey"
-    # How the OpenAM token is passed to the DSP service: header | cookie | body | none
-    dsp_openam_token_in: Literal["header", "cookie", "body", "none"] = "cookie"
-    dsp_openam_token_name: str = "iPlanetDirectoryPro"
-    dsp_openam_token_prefix: str = ""
-    dsp_token_field: str = "access_token"  # dotted path allowed, e.g. data.token
-    dsp_expires_field: str = "expires_in"  # seconds, or absolute epoch; blank = use dsp_token_ttl_s
-    dsp_token_ttl_s: int = 1800
+    # JWT translator (AI gateway) – used by the gateway connector
+    gateway_fqdn: str = ""
+    gateway_jwt_version: str = "v2"
 
     # ── Embeddings ─────────────────────────────────────────────────────────────
     # local_hash   – deterministic offline embedding for development and tests ONLY

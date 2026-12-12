@@ -5,7 +5,7 @@ All the code that talks to external systems is in **one folder**:
 ```
 backend/src/genie_ai/connectors/
     storage.py      S3 (and the local folder used in development)
-    ai_auth.py      AI platform sign-in: OpenAM → DSP token, caching, refresh
+    ai_auth.py      AI platform sign-in: OpenAM service account (→ AI gateway), caching, refresh
     embeddings.py   text-embedding calls
     llm.py          GPT chat/completions call
     jira.py         Jira (gojira) REST calls
@@ -81,7 +81,7 @@ set (they may be filled from Genie Auth passkeys), otherwise the normal AWS cred
 ### `ai_auth.py`
 | Function | Returns / does |
 |---|---|
-| `get_ai_auth(settings)` | An object with `headers(model) -> dict` (auth headers for a call to that model), `invalidate(model)` (forget the token after a 401) and `describe() -> dict` (non-secret status shown on the Embeddings page, e.g. `{"mode": ..., "openam_cached": bool, "dsp_models_cached": [...]}`). Raise `AiAuthError` on failure. |
+| `get_ai_auth(settings)` | An object with `headers(model) -> dict` (auth headers for a call to that model), `invalidate(model)` (forget the token after a 401) and `describe() -> dict` (non-secret status shown on the Embeddings page, e.g. `{"mode": ..., "openam_cached": bool, "ai_user": ...}`). Raise `AiAuthError` on failure. |
 
 Only the built-in `embeddings.py` and `llm.py` call this. If your versions of those handle sign-in themselves,
 keep `get_ai_auth` with a simple `describe()`.
@@ -167,6 +167,9 @@ is decided in the core (`genie_ai/secrets.py`, `GENIE_PASSKEYS`, `GENIE_GENIE_AU
 - `storage.py`: new `get_log_store(settings)`; `reset_store()` also clears it; optional `store.list_folders(prefix)`;
   use `settings.s3_access_key_id` / `s3_secret_access_key` when set.
 - New file `genie_auth.py` (copy the built-in one if you have nothing of your own).
+- `config.py`: the `dsp_*` settings and the `openam_dsp` mode are removed. New settings your connectors can read:
+  `ai_user` (GENIE_AI_USER), `gateway_fqdn`, `gateway_jwt_version`. Settings that `config.py` does not define are
+  dropped when the settings load, so a connector reading one fails with *'Settings' object has no attribute …*.
 
 I'll avoid it, but if a release needs a change:
 - The release notes say **"Connector contract changed"** and give the exact change, for example "jira.py:

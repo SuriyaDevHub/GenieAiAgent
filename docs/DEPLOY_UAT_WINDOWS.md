@@ -17,7 +17,7 @@ this guide, so note every difference you find and fix this document.
  ───────────────────                      ─────────────────────────────────────────           ──────────────
  GenieGuard ──S3 (uat/ prefix)──────────► Genie AI service (one Python process)   ──────────► SQL Server (GenieAI_UAT)
                                            ├─ API + web console  127.0.0.1:8000    ──────────► S3 bucket, uat/ prefix
- Reviewers' browsers ─HTTPS 443─► IIS ────►├─ S3 intake poller (every 20 s)        ──────────► AI platform (OpenAM → DSP → GPT / embeddings)
+ Reviewers' browsers ─HTTPS 443─► IIS ────►├─ S3 intake poller (every 20 s)        ──────────► AI platform (OpenAM → gateway → GPT / embeddings)
           (login page,                     ├─ integrations worker (every 15 s)     ──────────► gojira TEST project
            AD group → role)               └─ FAISS index  D:\genie-ai\data\index  ──────────► Microsoft Graph (email, user lookup)
 ```
@@ -61,7 +61,7 @@ Several of these take more than a week to come back, and the Christmas break is 
 | R5 | **Three AD groups** for the console roles: *viewer* (dashboard, incidents), *admin* (L2 production support and the Genie bot team), *manager* (knowledge base, embeddings, pilot control). Also the **SSO token URL** for UAT | AD / identity team | sign-in |
 | R6 | **Firewall rules** listed in §10 | Network team | integrations |
 | R7 | **S3 access** for the service: read/write on `s3://<bucket>/uat/*`, ideally through IAM Roles Anywhere | Cloud team | intake |
-| R8 | **AI platform** service account, use case ID, and a DSP sample request | AI platform team | triage, embeddings |
+| R8 | **AI platform** OpenAM service account (password as a Genie Auth passkey), AI user / use-case ID, gateway host | AI platform team | triage, embeddings |
 | R9 | **gojira** service account + personal access token (PAT) for the TEST project | Jira admins | tickets |
 | R10 | **Entra app registration** with `Mail.Send` (limited to the UAT shared mailbox) and `User.Read.All`, plus a client secret | M365 / Entra team | email, user lookup |
 | R11 | **Approval to install software:** Python 3.13, ODBC Driver 18, IIS URL Rewrite + ARR, and WinSW (an open-source service wrapper) | Security / server team | install |
@@ -223,7 +223,7 @@ the values from Genie Auth when it starts (`GET /UserAuthData/GetToken?UserPSID=
 GENIE_GENIE_AUTH_URL=https://<genie-auth-host>/<base-path>
 GENIE_GENIE_AUTH_PSID_MODE=login_user      # DEV/UAT: PSID = the user signed in to the console
 GENIE_OPENAM_PASSKEY=<passkey name>        # → GENIE_OPENAM_PASSWORD
-GENIE_PASSKEYS={"dsp_key":"<passkey>","s3_access_key_id":"<passkey>","s3_secret_access_key":"<passkey>"}
+GENIE_PASSKEYS={"s3_access_key_id":"<passkey>","s3_secret_access_key":"<passkey>"}
 ```
 
 - **UAT (`login_user`):** nothing is fetched until someone signs in to the console; the poller and AI calls wait until
@@ -241,7 +241,6 @@ GENIE_PASSKEYS={"dsp_key":"<passkey>","s3_access_key_id":"<passkey>","s3_secret_
 |---|---|---|
 | Jira service account PAT | `GENIE_JIRA_PAT` | Jira admins (R9) |
 | Entra app client secret | `GENIE_GRAPH_CLIENT_SECRET` | Entra team (R10) |
-| DSP service account key | `GENIE_DSP_KEY` | AI platform team (R8) |
 | OpenAM service account password | `GENIE_OPENAM_PASSWORD` | AI platform team (R8) |
 
 - Put them in `D:\genie-ai\service\GenieAI-UAT.xml` (§8). **Never put them in `.env`, Git, email or chat.**
@@ -354,7 +353,7 @@ highest matching role is used:
 | Reviewers' PCs | UAT server | 443 | web console |
 | UAT server | SQL Server | 1433 | database |
 | UAT server (via proxy) | `s3.<region>.amazonaws.com` (or the S3 VPC endpoint) | 443 | incident mailbox |
-| UAT server | OpenAM, DSP token service, AI platform API | 443 | AI calls (masked text only) |
+| UAT server | OpenAM, AI gateway (JWT translator), AI platform API | 443 | AI calls (masked text only) |
 | UAT server | gojira | 443 | tickets |
 | UAT server | Genie Auth | 443 | secrets by passkey |
 | UAT server (via proxy) | `login.microsoftonline.com`, `graph.microsoft.com` | 443 | email, user lookup |
@@ -374,7 +373,7 @@ Work through the steps in order, and only move on when a step passes.
 | 2 | `deploy\windows\smoke-test.ps1 -Site https://genie-ai-uat.<domain>` | All 8 checks pass: service running, health, database, **401 without sign-in**, sign-in through IIS shows `env=uat`, UI loads, integrations status, port 8000 local only. |
 | 3 | Sign in as a user in **none** of the three AD groups, then as one user per role | No group: "You don't have access to Genie AI". Viewer sees only Incidents, Systems & outages and Dashboard; admin also the L2 pages; manager everything. Each sign-in is in the Audit log. |
 | 4 | **Integrations** page → test Jira, email and the user lookup | Jira: the service account and TEST project are found. Email: a test message reaches the **UAT test mailbox only**. Lookup: one pilot user's employee number resolves to an email address. |
-| 5 | **Embeddings** page → *Test AI platform connection* | One masked sentence is embedded, and the token count and cost are shown (this proves OpenAM → DSP → model works). |
+| 5 | **Embeddings** page → *Test AI platform connection* | One masked sentence is embedded, and the token count and cost are shown (this proves Genie Auth → OpenAM → gateway → model works). |
 | 6 | **Jira imports** → upload the reference export → process → **Embeddings** → build the index → **Search test** | The index has a version number and searching for a known error finds the right past tickets. Activate the new index version. |
 | 7 | **Log Lab** with a pilot task log | Masking is correct, the write-step check works, and the leak gate passes. |
 | 8 | Replay: copy 3 sample incidents (fake identifiers) to `s3://<bucket>/uat/incidents/incoming/…` → Integrations → *Poll now* | Each one appears as an incident with a diagnosis, and its `status/<run_id>.json` is written back to S3. |

@@ -23,7 +23,7 @@ class IntegrationError(Exception):
 
 
 class AiAuthError(RuntimeError):
-    """AI platform authentication (OpenAM / DSP / API key) failed. Safe message only."""
+    """AI platform authentication (OpenAM / gateway / API key) failed. Safe message only."""
 
 
 class ChatError(Exception):

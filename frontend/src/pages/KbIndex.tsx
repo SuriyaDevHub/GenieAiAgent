@@ -9,7 +9,7 @@ interface Estimate { documents: number; already_embedded: number; to_embed: numb
                      est_cost_usd: number; provider: string; model: string; dimensions: number }
 interface ConnTest { ok: boolean; error: string | null; provider: string; model: string; dimensions: number | null;
                     expected_dimensions: number; usage_tokens: number; latency_ms: number;
-                    auth: { mode: string; openam_cached: boolean; dsp_models_cached: string[] } }
+                    auth: { mode: string; openam_cached?: boolean; ai_user?: string } }
 interface Version { version: number; created_at: string; created_by: string; provider: string; model: string;
                     dimensions: number; doc_count: number; is_active: boolean; tokens_used: number; cost_usd: number;
                     snapshot: boolean | null }
@@ -80,9 +80,7 @@ export default function KbIndex() {
                 ? `Connected: ${conn.data.model} returned ${conn.data.dimensions} dimensions in ${conn.data.latency_ms} ms` +
                   (conn.data.usage_tokens ? ` · ${conn.data.usage_tokens} tokens` : "") +
                   ` · auth ${conn.data.auth.mode}` +
-                  (conn.data.auth.mode === "openam_dsp"
-                    ? ` (OpenAM ${conn.data.auth.openam_cached ? "✓" : "–"}, DSP token: ${conn.data.auth.dsp_models_cached.join(", ") || "–"})`
-                    : "") +
+                  (conn.data.auth.mode === "openam" ? ` (OpenAM token ${conn.data.auth.openam_cached ? "✓" : "–"})` : "") +
                   (conn.data.dimensions !== conn.data.expected_dimensions ? ` · WARNING: expected ${conn.data.expected_dimensions}` : "")
                 : `Failed (${conn.data.auth.mode}): ${conn.data.error}`}
             </MessageBarBody>

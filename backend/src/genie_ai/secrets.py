@@ -2,7 +2,7 @@
 
 Called from config.get_settings() when the settings load, again when a user signs in (PSID mode login_user), and
 on every intake poll so values past their cache time are fetched again. Connectors are not changed: they keep reading
-settings.openam_password, settings.dsp_key, … exactly as before. Values are never logged or returned by the API.
+settings.openam_password, settings.ai_api_key, … exactly as before. Values are never logged or returned by the API.
 """
 
 from __future__ import annotations
