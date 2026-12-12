@@ -94,6 +94,8 @@ def poll_logs(store: ObjectStore) -> dict:
     since = datetime.now(UTC) - timedelta(hours=settings.intake_log_lookback_h)
     done = skipped = failed = unmatched = disabled = 0
     prefixes = pattern.scan_prefixes(store, base, datetime.now(UTC), _folders)
+    if not prefixes:  # no folder listing from this S3 endpoint – read the files under the prefix directly
+        prefixes = [base]
     for prefix in prefixes:
         for obj in store.list(prefix):
             if obj.modified < since or not obj.key.lower().endswith((".log", ".txt")):

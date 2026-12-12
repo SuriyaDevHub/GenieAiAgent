@@ -75,6 +75,9 @@ def candidates(d_from: date, d_to: date, bot: str | None = None, task: str | Non
     fallback_bot = default_bot(base, s.log_key_pattern)
     _folders.ttl_s = s.intake_folder_cache_s
     prefixes = pattern.scan_prefixes(store, base, datetime.now(UTC), _folders, months=_months(d_from, d_to))
+    flat = False
+    if not prefixes:  # some S3-compatible stores return no folder list (Delimiter) – read the files directly
+        prefixes, flat = [base], True
     found, unmatched, listed, outside = [], 0, 0, 0
     examples: list[str] = []
     for prefix in prefixes:
@@ -96,9 +99,20 @@ def candidates(d_from: date, d_to: date, bot: str | None = None, task: str | Non
                 found.append((obj, lk))
     if diag is not None:
         top = store.list_folders(base) if hasattr(store, "list_folders") else []
-        diag.update(prefix=base, folders_checked=prefixes[:12], folders_total=len(prefixes), files_listed=listed,
-                    outside_dates=outside, unmatched_examples=examples, top_level_folders=top[:20])
+        diag.update(prefix=base, folders_checked=[] if flat else prefixes[:12], folders_total=0 if flat else len(prefixes),
+                    files_listed=listed, outside_dates=outside, unmatched_examples=examples, top_level_folders=top[:20],
+                    flat_listing=flat, store=_describe(store, s))
     return store, found, unmatched, len(prefixes)
+
+
+def _describe(store, s) -> dict:
+    """Where the listing really went (bucket names that came from a passkey stay hidden)."""
+    from genie_ai.secrets import from_passkey
+
+    bucket = getattr(store, "bucket", None)
+    hidden = from_passkey("s3_log_bucket") or (not s.s3_log_bucket and from_passkey("s3_bucket"))
+    return {"type": type(store).__name__, "bucket": "(from passkey)" if hidden and bucket else (bucket or ""),
+            "key_prefix": getattr(store, "prefix", ""), "endpoint": s.s3_endpoint_url or ""}
 
 
 def _states(keys: list[str]) -> dict[str, IntakeObject]:

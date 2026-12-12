@@ -11,7 +11,8 @@ interface Scan {
   date_from: string; date_to: string; mode: "range" | "recent"; folders: number; unmatched: number; tasks: TaskScan[];
   totals: { found: number; new: number; processed: number; no_error: number; failed: number };
   diagnostics?: { prefix: string; folders_checked: string[]; folders_total: number; files_listed: number; outside_dates: number;
-                 unmatched_examples: string[]; top_level_folders: string[] };
+                 unmatched_examples: string[]; top_level_folders: string[]; flat_listing?: boolean;
+                 store?: { type: string; bucket: string; key_prefix: string; endpoint: string } };
   estimate: { new_logs: number; max_ai_calls: number; max_tokens: number; max_cost_usd: number; note: string }; limit: number;
 }
 interface JobTask { bot: string; task: string; queued: number; processed: number; no_error: number; failed: number;
@@ -203,8 +204,12 @@ function NoLogs({ s, pattern }: { s: Scan; pattern: string }) {
     <MessageBar intent="warning" style={{ marginTop: 12 }}><MessageBarBody>
       <b>No logs counted for these dates.</b>
       {d && <ul style={{ margin: "6px 0 0 16px" }}>
+        {d.store && <li>Listed in: {d.store.type} · bucket <span className="mono">{d.store.bucket || "(not set)"}</span>
+          {d.store.key_prefix ? <> · extra key prefix <span className="mono">{d.store.key_prefix}</span> (logs are read from <span className="mono">{d.store.key_prefix}{d.prefix}</span> – the log bucket normally needs none)</> : ""}
+          {d.store.endpoint ? <> · endpoint <span className="mono">{d.store.endpoint}</span></> : ""}</li>}
         <li>Folder read: <span className="mono">{d.prefix}</span> – sub-folders there: {d.top_level_folders.length
           ? <span className="mono">{d.top_level_folders.join(", ")}</span> : "none (check GENIE_INTAKE_LOG_PREFIX and the bucket)"}</li>
+        {d.flat_listing && <li>This S3 endpoint returned no folder list, so every file under the folder was listed instead.</li>}
         <li>Month folders checked ({d.folders_total}): {d.folders_checked.length
           ? <span className="mono">{d.folders_checked.join(" · ")}</span> : "none matched the pattern"}</li>
         <li>Log files in them: {d.files_listed}{d.outside_dates ? ` – ${d.outside_dates} dated outside ${s.date_from} → ${s.date_to}, widen the dates` : ""}</li>

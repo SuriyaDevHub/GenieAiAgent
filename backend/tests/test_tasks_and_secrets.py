@@ -272,3 +272,27 @@ def test_fetch_logs_with_bot_folder_in_the_prefix(monkeypatch):
     monkeypatch.undo()
     get_settings.cache_clear()
     reset_store()
+
+
+def test_fetch_logs_when_the_endpoint_returns_no_folder_list(monkeypatch, tmp_path):
+    """Some S3-compatible stores ignore Delimiter: the scan falls back to listing the files under the prefix."""
+    from datetime import date
+
+    from genie_ai.intake import log_scan, poller
+
+    class NoFolders(LocalStore):
+        def list_folders(self, prefix):
+            return []
+
+    store = NoFolders(tmp_path)
+    store.put("BOT_LOG/IM/Bond Set-up/2024/September/90000012_Log_16Sep2024 11.29.13_AM.txt", ERROR_LOG, "text/plain")
+    monkeypatch.setenv("GENIE_INTAKE_LOG_PREFIX", "BOT_LOG/IM/")
+    monkeypatch.setenv("GENIE_LOG_KEY_PATTERN", "{task}/{year}/{month}/{user_id}_Log_{started:%d%b%Y %I.%M.%S_%p}.txt")
+    get_settings.cache_clear()
+    monkeypatch.setattr(log_scan, "get_log_store", lambda s: store)
+    poller._folders.clear()
+    sc = log_scan.scan(date(2024, 9, 1), date(2024, 9, 30))
+    assert [(t["bot"], t["task"], t["found"]) for t in sc["tasks"]] == [("IM", "Bond Set-up", 1)]
+    assert sc["diagnostics"]["flat_listing"] is True and sc["diagnostics"]["store"]["type"] == "NoFolders"
+    monkeypatch.undo()
+    get_settings.cache_clear()
