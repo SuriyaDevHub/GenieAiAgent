@@ -1,0 +1,117 @@
+"""Genie bot log keys: parse them with GENIE_LOG_KEY_PATTERN and find the folders worth scanning.
+
+Example (below GENIE_INTAKE_LOG_PREFIX=BOT_LOG/):
+    IM/DMDS Bond Set-up/2026/September/12345678_Log_16Sep2026 11.29.13_AM.txt
+    {bot}/{task}/{year}/{month}/{user_id}_Log_{started:%d%b%Y %I.%M.%S_%p}.txt
+
+Bots and tasks are not configured anywhere: they are the folder names. Only the folders for the current month (and,
+in the first days of a month, the previous one) are listed, so years of old logs are never scanned.
+"""
+
+from __future__ import annotations
+
+import calendar
+import re
+import threading
+import time
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+PLACEHOLDER = re.compile(r"\{(\w+)(?::([^}]*))?\}")
+DATE_FIELDS = {"year", "month", "month_num", "mon"}
+PREVIOUS_MONTH_DAYS = 2  # logs uploaded just after midnight on the 1st still land in last month's folder
+
+
+@dataclass
+class LogKey:
+    bot: str = ""
+    task: str = ""
+    user_id: str = ""
+    started_at: str = ""  # ISO, from the file name when the pattern has {started:…}
+
+
+def _date_values(d: datetime) -> dict[str, str]:
+    return {"year": f"{d.year:04d}", "month": calendar.month_name[d.month], "month_num": f"{d.month:02d}",
+            "mon": calendar.month_abbr[d.month]}
+
+
+def _segment_regex(seg: str) -> re.Pattern:
+    out, pos = [], 0
+    for m in PLACEHOLDER.finditer(seg):
+        out.append(re.escape(seg[pos:m.start()]))
+        name = m.group(1)
+        group = "any" if name == "any" else name
+        out.append(f"(?P<{group}>[^/]+?)" if group != "any" else "[^/]+?")
+        pos = m.end()
+    out.append(re.escape(seg[pos:]))
+    return re.compile("^" + "".join(out) + "$", re.IGNORECASE)
+
+
+class LogKeyPattern:
+    def __init__(self, pattern: str):
+        self.pattern = pattern.strip("/")
+        self.segments = self.pattern.split("/")
+        self._formats = {m.group(1): m.group(2) for m in PLACEHOLDER.finditer(self.pattern) if m.group(2)}
+        self._regex = re.compile("/".join(_segment_regex(s).pattern[1:-1] for s in self.segments) + "$", re.IGNORECASE)
+        self._seg_regex = [_segment_regex(s) for s in self.segments]
+
+    def parse(self, key: str) -> LogKey | None:
+        m = self._regex.match(key)
+        if not m:
+            return None
+        g = m.groupdict()
+        started = ""
+        if g.get("started") and self._formats.get("started"):
+            try:
+                started = datetime.strptime(g["started"], self._formats["started"]).isoformat()
+            except ValueError:
+                return None  # matches the shape but not the time format: not a Genie log
+        return LogKey(bot=g.get("bot") or "", task=g.get("task") or "", user_id=g.get("user_id") or "",
+                      started_at=started)
+
+    def scan_prefixes(self, store, base: str, now: datetime, cache: FolderCache | None = None) -> list[str]:
+        """Folders to list for new logs. Needs store.list_folders(); without it, the whole base is listed."""
+        if not hasattr(store, "list_folders"):
+            return [base]
+        dates = {(now.year, now.month): now}
+        if now.day <= PREVIOUS_MONTH_DAYS:
+            prev = now.replace(day=1) - timedelta(days=1)
+            dates[(prev.year, prev.month)] = prev
+        current: list[tuple[str, datetime | None]] = [(base, None)]
+        for seg, rx in zip(self.segments[:-1], self._seg_regex[:-1], strict=True):
+            names = {m.group(1) for m in PLACEHOLDER.finditer(seg)}
+            nxt: list[tuple[str, datetime | None]] = []
+            for prefix, d in current:
+                if names and names <= DATE_FIELDS:
+                    for dd in ([d] if d else dates.values()):
+                        nxt.append((prefix + seg.format(**_date_values(dd)) + "/", dd))
+                elif not names:
+                    nxt.append((prefix + seg + "/", d))
+                else:
+                    folders = cache.get(store, prefix) if cache else store.list_folders(prefix)
+                    nxt.extend((prefix + f + "/", d) for f in folders if rx.match(f))
+            current = nxt
+        return sorted({p for p, _ in current})
+
+
+class FolderCache:
+    """Discovered folders (bots, tasks) are re-listed every GENIE_INTAKE_FOLDER_CACHE_S seconds, not every poll."""
+
+    def __init__(self, ttl_s: float):
+        self.ttl_s = ttl_s
+        self._d: dict[str, tuple[float, list[str]]] = {}
+        self._lock = threading.Lock()
+
+    def get(self, store, prefix: str) -> list[str]:
+        with self._lock:
+            hit = self._d.get(prefix)
+            if hit and time.time() - hit[0] < self.ttl_s:
+                return hit[1]
+        folders = store.list_folders(prefix)
+        with self._lock:
+            self._d[prefix] = (time.time(), folders)
+        return folders
+
+    def clear(self) -> None:
+        with self._lock:
+            self._d.clear()

@@ -8,7 +8,7 @@
   name: ICON application
   owner_team: ICON Support
   owner_email: ""          # owner team mailbox for outage emails (W5-4)
-  used_by_bots: ["IM PROD"]
+  used_by_bots: ["IM"]     # a bot (log folder name) or one task: "IM/DMDS Bond Set-up"
   evidence:
     - "(?i)ICON.*(not responding|unavailable|service is down)"
   also_requires_correlation: true

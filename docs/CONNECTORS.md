@@ -12,6 +12,7 @@ backend/src/genie_ai/connectors/
     graph.py        Microsoft Graph: send email, look up a user's email
     http.py         shared HTTP client: proxy, CA certificate, timeouts
     sso.py          console login: username + password → JWT → user and AD groups
+    genie_auth.py   Genie Auth: PSID → token → secret value by passkey
 ```
 
 You can keep **your own version of this folder**. When a new release arrives, copy everything **except**
@@ -65,14 +66,17 @@ or response bodies, because the messages are shown in the console.
 | Function | Returns / does |
 |---|---|
 | `get_store(settings)` | An object with the methods below. May be cached. |
-| `reset_store()` | Clear the cache (tests, settings change). |
+| `get_log_store(settings)` | The store holding the Genie bot logs (`settings.s3_log_bucket`, same keys, no environment prefix); the main store when no log bucket is set. Only read from. |
+| `reset_store()` | Clear the cache of both stores (tests, settings change, new keys from Genie Auth). |
+| `store.list_folders(prefix)` | *Optional.* Sub-folder names one level below `prefix` (S3 `Delimiter="/"`). Without it the log poller lists the whole `BOT_LOG/` prefix, which gets slow as logs build up. |
 | `store.list(prefix)` | `list[ObjectInfo]` (key **without** the environment prefix, size, modified time, etag). |
 | `store.get(key, max_bytes=None)` | `bytes`. With `max_bytes`, return only the **last** `max_bytes` bytes (long logs). |
 | `store.put(key, data, content_type="application/json")` | Write the object. Use server-side encryption. |
 | `store.exists(key)` | `bool` |
 
 Keys are relative, such as `incidents/status/<run_id>.json`. Your store adds the environment prefix
-(`settings.s3_prefix`, e.g. `uat/`).
+(`settings.s3_prefix`, e.g. `uat/`). Use `settings.s3_access_key_id` / `settings.s3_secret_access_key` when they are
+set (they may be filled from Genie Auth passkeys), otherwise the normal AWS credential chain.
 
 ### `ai_auth.py`
 | Function | Returns / does |
@@ -139,6 +143,16 @@ the user ID and display name from the first claim present in `GENIE_SSO_USER_CLA
 The core handles everything else: AD groups → role (`GENIE_ROLE_GROUPS`), sessions, lockout after failed
 sign-ins, the permission table (`genie_ai/auth.py`) and the audit log.
 
+### `genie_auth.py`
+| Function | Returns / does |
+|---|---|
+| `get_genie_auth_client(settings, psid)` | An object with `get_pass_value(passkey) -> str` (the secret value; cache it) and `clear_cache()`. Called **while the settings load**: do not call `get_settings()` inside it. Raise `IntegrationError` with a safe message on failure. |
+| `clear_genie_auth_cache()` | Forget all clients and cached values ("Fetch again" on the Integrations page). |
+
+The built-in version is the Threshold-Dashboard `GenieAuthClient` (`GetToken?UserPSID=`, `PassValue?PassKey=`,
+retry once on 401), with certificate checks on. Which settings are filled from which passkey, and which PSID is used,
+is decided in the core (`genie_ai/secrets.py`, `GENIE_PASSKEYS`, `GENIE_GENIE_AUTH_PSID_MODE`), not in this file.
+
 ### `http.py`
 | Function | Returns / does |
 |---|---|
@@ -148,6 +162,11 @@ sign-ins, the permission table (`genie_ai/auth.py`) and the audit log.
 ---
 
 ## When the contract changes
+
+**Changed in this release (Connector contract changed):**
+- `storage.py`: new `get_log_store(settings)`; `reset_store()` also clears it; optional `store.list_folders(prefix)`;
+  use `settings.s3_access_key_id` / `s3_secret_access_key` when set.
+- New file `genie_auth.py` (copy the built-in one if you have nothing of your own).
 
 I'll avoid it, but if a release needs a change:
 - The release notes say **"Connector contract changed"** and give the exact change, for example "jira.py:

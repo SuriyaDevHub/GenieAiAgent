@@ -13,7 +13,8 @@
 
   <!-- Service account: gMSA (preferred). Set with:  sc.exe config GenieAI-UAT obj= "CORP\svc-genie-uat$" -->
 
-  <!-- Secrets: set here, NOT in .env. Values come from the vault / the team that owns each account. -->
+  <!-- Secrets that are NOT fetched from Genie Auth by passkey (GENIE_PASSKEYS / GENIE_OPENAM_PASSKEY in .env).
+       Set here, NOT in .env. Delete the lines for secrets that come from Genie Auth. -->
   <env name="GENIE_JIRA_PAT" value="__SET_ON_SERVER__"/>
   <env name="GENIE_GRAPH_CLIENT_SECRET" value="__SET_ON_SERVER__"/>
   <env name="GENIE_DSP_KEY" value="__SET_ON_SERVER__"/>

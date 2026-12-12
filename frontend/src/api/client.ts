@@ -124,13 +124,13 @@ export interface SearchResult {
   masking_counts: Record<string, number>;
   index_version: number;
   results: { doc_id: number; jira_key: string; score: number; band: "high" | "similar" | "low";
-             summary: string; exception_type: string; text: string }[];
+             summary: string; exception_type: string; text: string; match?: "task" | "bot" | "" }[];
 }
 
 export type Category = "EXTERNAL_DEPENDENCY" | "ENVIRONMENT" | "ACCESS" | "DATA" | "BOT_DEFECT" | "UNKNOWN";
 
 export interface IncidentSummary {
-  id: number; run_id: string; created_at: string; bot: string; origin: string; mode: string; user_id: string;
+  id: number; run_id: string; created_at: string; bot: string; task: string; origin: string; mode: string; user_id: string;
   failure_type: string; category: Category; source: string; rule_id: string; verified: boolean; confidence: number;
   state: string; title: string; exception_type: string; signature: string;
   rerun: { allowed?: boolean; mode?: string; reason?: string }; ticket: { recommended?: boolean; auto_submit?: boolean };
@@ -180,3 +180,11 @@ export type Role = "viewer" | "admin" | "manager";
 export interface Me { user_id: string; display_name: string; role: Role; auth_mode: "dev" | "trusted_header" | "login";
                       expires_at: string | null; env: Meta["env"] }
 export interface AuthInfo { env: Meta["env"]; version: string; auth_mode: Me["auth_mode"] }
+
+export interface BotTask {
+  id: number; bot: string; task: string; enabled: boolean; write_step_markers: string[] | null; notes: string;
+  first_seen: string; last_seen: string; runs: number; incidents: number;
+}
+export interface BotList {
+  items: BotTask[]; days: number; default_write_step_markers: string[]; log_prefix: string; log_key_pattern: string;
+}

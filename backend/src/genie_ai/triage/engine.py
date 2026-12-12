@@ -43,10 +43,31 @@ TICKET_CATEGORIES = {"BOT_DEFECT", "UNKNOWN"}
 LEAK_NOTE = "leak gate blocked the AI call"
 
 
+def rank_by_task(hits: list[dict], bot: str, task: str, boost: float) -> list[dict]:
+    """Past tickets whose summary names this run's task (or, less so, its bot) come first.
+
+    The Jira summaries usually carry the parent bot and the task name ("IM – DMDS Bond Set-up: …"). The score shown
+    stays the real similarity; only the order changes, by at most `boost`.
+    """
+    def hint(h: dict) -> str:
+        text = (h.get("summary") or "").lower()
+        if task and task.lower() in text:
+            return "task"
+        if bot and re.search(rf"\b{re.escape(bot.lower())}\b", text):
+            return "bot"
+        return ""
+
+    for h in hits:
+        h["match"] = hint(h)
+    weight = {"task": boost, "bot": boost / 3, "": 0.0}
+    return sorted(hits, key=lambda h: h["score"] + weight[h["match"]], reverse=True)
+
+
 @dataclass
 class TriageInput:
     run_id: str
     bot: str
+    task: str = ""
     bot_version: str = ""
     mode: str = "attended"
     failure_type: str = ""
@@ -110,7 +131,7 @@ class TriageEngine:
 
     # ── 1. dependency ────────────────────────────────────────────────────────────────
     def _dependency(self, inp: TriageInput, rule: Rule | None) -> Decision | None:
-        deps = [d for d in self.k.dependencies.values() if d.used_by(inp.bot)]
+        deps = [d for d in self.k.dependencies.values() if d.used_by(inp.bot, inp.task)]
         evidence = {d.id for d in deps if inp.raw_error_text and d.evidence_in(inp.raw_error_text)}
         if rule and rule.dependency:
             linked = {rule.dependency}
@@ -238,7 +259,8 @@ class TriageEngine:
                 similar = self.searcher(query, self.s.retrieval_top_k) or []
             except Exception as e:  # noqa: BLE001 – search is best effort; triage continues without it
                 notes.append(f"similar-ticket search unavailable: {type(e).__name__}")
-        similar = [h for h in similar if h["score"] >= self.s.similarity_threshold]
+        similar = rank_by_task([h for h in similar if h["score"] >= self.s.similarity_threshold], inp.bot, inp.task,
+                               self.s.task_match_boost)
 
         top = similar[0] if similar else None
         if top and top["score"] >= self.s.high_confidence_threshold:

@@ -28,3 +28,5 @@ class IndexRequest(BaseModel):
 class SearchIn(BaseModel):
     text: str = Field(..., min_length=3, max_length=50_000)
     top_k: int | None = Field(None, ge=1, le=20)
+    bot: str = Field("", max_length=100)  # optional: rank tickets that name this bot / task first
+    task: str = Field("", max_length=150)

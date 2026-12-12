@@ -111,6 +111,7 @@ class Settings(BaseSettings):
     retrieval_top_k: int = 5
     similarity_threshold: float = 0.75
     high_confidence_threshold: float = 0.85
+    task_match_boost: float = 0.05  # past tickets naming the same task rank up to this much higher
 
     # ── Object storage (S3 mailbox) ───────────────────────────────────────────
     # local = folder under data_dir/objectstore (dev/tests) · s3 = AWS S3 (UAT/PROD, IAM role / profile credentials)
@@ -120,14 +121,25 @@ class Settings(BaseSettings):
     s3_prefix: str = ""  # e.g. "uat/" when UAT and PROD share a bucket
     s3_region: str | None = None
     s3_endpoint_url: str | None = None
+    # Optional explicit keys (both buckets use the same ones). Empty = boto3's normal chain (IAM role / profile).
+    # Usually filled from Genie Auth passkeys (GENIE_PASSKEYS), never typed into .env.
+    s3_access_key_id: SecretStr | None = None
+    s3_secret_access_key: SecretStr | None = None
+    # Bucket holding the Genie bot logs (read only). Empty = the logs are in GENIE_S3_BUCKET.
+    # DEV and UAT both read the UAT log bucket.
+    s3_log_bucket: str = ""
 
     # ── Intake ────────────────────────────────────────────────────────────────
     intake_enabled: bool = False  # start the background pollers with the API
     intake_poll_interval_s: int = 20
     intake_max_log_bytes: int = 10 * 1024 * 1024  # larger logs: only the last part is analysed
     intake_max_attempts: int = 3
-    intake_log_fallback_enabled: bool = False  # also triage end-of-run logs under logs/ (no GenieGuard)
-    intake_log_prefix: str = "logs/"
+    intake_log_fallback_enabled: bool = False  # also triage end-of-run logs in the log bucket (no GenieGuard)
+    intake_log_prefix: str = "BOT_LOG/"
+    # Layout of a log key below the prefix. Placeholders: {bot} {task} {year} {month} (September) {month_num} (09)
+    # {mon} (Sep) {user_id} {started:<strftime format>} {any}. Bots and tasks are discovered from the folders.
+    log_key_pattern: str = "{bot}/{task}/{year}/{month}/{user_id}_Log_{started:%d%b%Y %I.%M.%S_%p}.txt"
+    intake_folder_cache_s: int = 600  # how long discovered bot / task folders are remembered
     intake_log_lookback_h: int = 24
 
     # ── Triage ────────────────────────────────────────────────────────────────
@@ -226,6 +238,29 @@ class Settings(BaseSettings):
         "System.", "Microsoft.", "TestStack.White.", "Newtonsoft.", "OpenQA.", "Castle.", "NLog.", "log4net.",
     ]
 
+    # ── Genie Auth (credentials by passkey) ─────────────────────────────────────
+    # Secrets are fetched from Genie Auth by passkey NAME and filled into the settings below when the settings load;
+    # every connector keeps reading the same settings as before. Passkey names are not secrets; the values never
+    # appear in .env, logs, the API or the UI.
+    genie_auth_url: str = ""  # e.g. https://<genie-auth-host>/api  → /UserAuthData/GetToken, /UserAuthData/PassValue
+    # login_user : PSID = the user signed in to the console (DEV/UAT). Until someone signs in, secrets are not loaded.
+    # service    : PSID = GENIE_GENIE_AUTH_PSID, a service account (PROD).
+    genie_auth_psid_mode: Literal["service", "login_user"] = "service"
+    genie_auth_psid: str = ""  # service PSID; in login_user mode also the fallback for developer laptops (auth_mode=dev)
+    genie_auth_timeout_s: float = 10.0
+    genie_auth_token_ttl_s: int = 1200
+    genie_auth_passvalue_ttl_s: int = 43200
+    genie_auth_token_params: dict[str, str] = {}  # extra query parameters for GetToken, if your Genie Auth needs them
+    openam_passkey: str = ""  # shorthand for GENIE_PASSKEYS={"openam_password": "<passkey>"}
+    # setting name → passkey, e.g. {"openam_password":"OPENAM_PWD","s3_secret_access_key":"S3_SECRET"}
+    passkeys: dict[str, str] = {}
+
+    def passkey_map(self) -> dict[str, str]:
+        m = dict(self.passkeys)
+        if self.openam_passkey:
+            m.setdefault("openam_password", self.openam_passkey)
+        return {k: v for k, v in m.items() if v}
+
     @property
     def index_dir(self) -> Path:
         return self.data_dir / "index"
@@ -253,10 +288,27 @@ class Settings(BaseSettings):
             unknown = set(self.role_groups) - {"manager", "admin", "viewer"}
             if unknown:
                 raise RuntimeError(f"GENIE_ROLE_GROUPS has unknown roles: {sorted(unknown)}")
+        if self.passkey_map():
+            if not self.genie_auth_url:
+                raise RuntimeError("GENIE_PASSKEYS / GENIE_OPENAM_PASSKEY need GENIE_GENIE_AUTH_URL")
+            bad = sorted(k for k in self.passkey_map() if k not in SECRET_FIELDS)
+            if bad:
+                raise RuntimeError(f"GENIE_PASSKEYS names unknown secret settings: {bad} (allowed: {sorted(SECRET_FIELDS)})")
+            if self.env == "prod" and (self.genie_auth_psid_mode != "service" or not self.genie_auth_psid):
+                raise RuntimeError("PROD needs GENIE_GENIE_AUTH_PSID_MODE=service and GENIE_GENIE_AUTH_PSID (service account)")
         if self.env == "prod" and self.embedding_provider == "local_hash":
             raise RuntimeError("local_hash embeddings are for development only – configure the AI platform")
 
 
+# Settings that may be filled from Genie Auth passkeys (all SecretStr).
+SECRET_FIELDS = {name for name, f in Settings.model_fields.items() if "SecretStr" in str(f.annotation)}
+
+
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    s = Settings()
+    if s.passkey_map():
+        from genie_ai import secrets  # late import: secrets → connectors → config
+
+        secrets.apply(s)
+    return s

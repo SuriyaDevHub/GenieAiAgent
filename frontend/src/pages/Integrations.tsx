@@ -13,7 +13,13 @@ interface Status {
            redirect_to: string; prod_support_email: string; outbox: Record<string, number> };
   directory: { provider: string; cache_hours: number };
   worker: { running: boolean; last_run: string | null; last_error: string | null; last_sync: string | null };
+  secrets: { source: "genie_auth" | "env"; url_set: boolean; psid_mode: "service" | "login_user"; psid_known: boolean;
+             secrets: { setting: string; passkey: string; state: string; fetched_at: string | null; error: string }[] };
+  storage: { backend: string; bucket: string; prefix: string; log_bucket: string; log_prefix: string;
+             log_key_pattern: string; explicit_keys: boolean };
 }
+
+const STATE = { ok: "success", error: "danger", waiting: "warning" } as const;
 
 const yes = (b: boolean) => (b ? <Badge color="success">on</Badge> : <Badge appearance="outline">off</Badge>);
 
@@ -27,6 +33,8 @@ export default function Integrations() {
                              onSuccess: () => qc.invalidateQueries({ queryKey: ["integrations"] }) });
   const [uid, setUid] = useState("");
   const dir = useMutation({ mutationFn: () => api.post<{ ok: boolean; found?: boolean; email?: string; name?: string; error?: string }>("/integrations/directory/test", { user_id: uid }) });
+  const refresh = useMutation({ mutationFn: () => api.post("/integrations/secrets/refresh", {}),
+                                onSuccess: () => qc.invalidateQueries({ queryKey: ["integrations"] }) });
   const s = st.data;
   if (!s) return <ErrorBar error={st.error} />;
   return (
@@ -41,6 +49,46 @@ export default function Integrations() {
           {s.worker.last_sync ? ` · last Jira sync ${new Date(s.worker.last_sync).toLocaleString()}` : ""}</p>
         {s.worker.last_error && <MessageBar intent="warning"><MessageBarBody>{s.worker.last_error}</MessageBarBody></MessageBar>}
         <ErrorBar error={run.error} />
+      </div>
+
+      <div className="grid2">
+        <div className="card">
+          <div className="row">
+            <h3 style={{ margin: 0 }}>Credentials (Genie Auth)</h3>
+            {s.secrets.source === "genie_auth" &&
+              <Button size="small" onClick={() => refresh.mutate()} disabled={refresh.isPending}>Fetch again</Button>}
+          </div>
+          {s.secrets.source === "env" ? (
+            <p className="muted">No passkeys configured – secrets come from the service environment (GENIE_PASSKEYS not set).</p>
+          ) : (
+            <>
+              <p className="muted">
+                Secret settings are fetched by passkey with {s.secrets.psid_mode === "service"
+                  ? "the service account PSID" : "the PSID of the user signed in to the console"}
+                {s.secrets.psid_known ? "" : " – nobody has signed in yet"}. Values are never shown.
+              </p>
+              <table className="t">
+                <thead><tr><th>Setting</th><th>Passkey</th><th>State</th><th>Fetched</th></tr></thead>
+                <tbody>{s.secrets.secrets.map((x) => (
+                  <tr key={x.setting}><td className="mono">{x.setting}</td><td className="mono">{x.passkey}</td>
+                    <td><Badge color={STATE[x.state as keyof typeof STATE] ?? "subtle"}>{x.state}</Badge>
+                      {x.error && <div className="muted small">{x.error}</div>}</td>
+                    <td>{x.fetched_at ? new Date(x.fetched_at).toLocaleString() : "–"}</td></tr>))}
+                </tbody>
+              </table>
+            </>
+          )}
+          <ErrorBar error={refresh.error} />
+        </div>
+        <div className="card">
+          <h3 style={{ marginTop: 0 }}>Storage (S3)</h3>
+          <table className="t"><tbody>
+            <tr><td>Service bucket</td><td className="mono">{s.storage.backend === "s3" ? `${s.storage.bucket}/${s.storage.prefix}` : "local folder (dev)"}</td></tr>
+            <tr><td>Bot log bucket (read only)</td><td className="mono">{s.storage.backend === "s3" ? s.storage.log_bucket : "local folder (dev)"}</td></tr>
+            <tr><td>Log path</td><td className="mono">{s.storage.log_prefix}{s.storage.log_key_pattern}</td></tr>
+            <tr><td>Keys</td><td>{s.storage.explicit_keys ? "access key from settings / Genie Auth" : "default AWS chain (role / profile)"}</td></tr>
+          </tbody></table>
+        </div>
       </div>
 
       <div className="grid2">

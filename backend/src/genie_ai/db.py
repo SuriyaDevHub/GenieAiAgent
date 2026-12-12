@@ -134,6 +134,7 @@ class Run(Base):
     parent_run_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     origin: Mapped[str] = mapped_column(String(20), default="guard")  # guard | log_fallback | replay
     bot: Mapped[str] = mapped_column(String(100), default="", index=True)
+    task: Mapped[str | None] = mapped_column(String(150), nullable=True, default="", index=True)
     bot_version: Mapped[str] = mapped_column(String(50), default="")
     user_id: Mapped[str] = mapped_column(String(100), default="")
     machine: Mapped[str] = mapped_column(String(100), default="")
@@ -154,6 +155,7 @@ class Incident(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     run_id: Mapped[str] = mapped_column(ForeignKey("runs.run_id"), unique=True)
     bot: Mapped[str] = mapped_column(String(100), default="", index=True)
+    task: Mapped[str | None] = mapped_column(String(150), nullable=True, default="", index=True)
     signature: Mapped[str] = mapped_column(String(40), default="", index=True)
     exception_type: Mapped[str] = mapped_column(String(255), default="")
     error_message: Mapped[str] = mapped_column(Text, default="")  # masked, normalised
@@ -220,6 +222,7 @@ class JiraTicket(Base):
 
     key: Mapped[str] = mapped_column(String(50), primary_key=True)
     bot: Mapped[str] = mapped_column(String(100), default="")
+    task: Mapped[str | None] = mapped_column(String(150), nullable=True, default="")
     signature: Mapped[str] = mapped_column(String(40), default="", index=True)
     summary: Mapped[str] = mapped_column(String(255), default="")
     status: Mapped[str] = mapped_column(String(60), default="")
@@ -380,6 +383,44 @@ _engine = None
 _SessionLocal: sessionmaker[Session] | None = None
 
 
+class BotTask(Base):
+    """A bot task found in the log folders (BOT_LOG/<bot>/<task>/…) or in a GenieGuard report.
+
+    Nothing has to be configured: a new folder becomes a new row. Managers can switch a task off or give it its own
+    write-step messages on the Bots & tasks page.
+    """
+
+    __tablename__ = "bot_tasks"
+    __table_args__ = (UniqueConstraint("bot", "task"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    bot: Mapped[str] = mapped_column(String(100))
+    task: Mapped[str] = mapped_column(String(150))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)  # False = its logs are not triaged
+    write_step_markers: Mapped[list | None] = mapped_column(JSON, nullable=True)  # None = the global list
+    notes: Mapped[str] = mapped_column(String(500), default="")
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    runs: Mapped[int] = mapped_column(Integer, default=0)
+
+
+def _add_missing_columns(engine) -> None:
+    """create_all() never changes an existing table: add columns that newer releases introduced (nullable)."""
+    from sqlalchemy import inspect, text
+
+    insp = inspect(engine)
+    for table in Base.metadata.sorted_tables:
+        if not insp.has_table(table.name):
+            continue
+        have = {c["name"] for c in insp.get_columns(table.name)}
+        for col in table.columns:
+            if col.name in have or col.primary_key:
+                continue
+            ddl = f"ALTER TABLE {table.name} ADD {col.name} {col.type.compile(dialect=engine.dialect)} NULL"
+            with engine.begin() as conn:
+                conn.execute(text(ddl))
+
+
 def init_db(database_url: str | None = None) -> None:
     global _engine, _SessionLocal
     settings = get_settings()
@@ -396,6 +437,7 @@ def init_db(database_url: str | None = None) -> None:
     _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
     # POC: create tables directly. Alembic migrations are introduced before the UAT deployment.
     Base.metadata.create_all(_engine)
+    _add_missing_columns(_engine)
 
 
 @contextmanager

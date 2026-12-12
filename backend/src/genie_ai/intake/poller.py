@@ -2,8 +2,8 @@
 
 * incoming: ``incidents/incoming/<run_id>/meta.json`` + ``log.txt`` written by GenieGuard.
   GenieGuard uploads log.txt FIRST and meta.json LAST, so meta.json marks a complete upload.
-* log fallback (optional): end-of-run logs under ``logs/<bot>/<date>/<user>/<file>`` for machines without
-  GenieGuard. These runs get an incident but no status file (nobody is waiting for an answer).
+* log fallback (optional): end-of-run logs in the log bucket, ``BOT_LOG/<bot>/<task>/<year>/<month>/<file>``
+  (GENIE_LOG_KEY_PATTERN), for machines without GenieGuard. These runs get an incident but no status file (nobody is waiting for an answer).
 """
 
 from __future__ import annotations
@@ -14,11 +14,13 @@ import logging
 import threading
 from datetime import UTC, datetime, timedelta
 
+from genie_ai import bot_tasks, secrets
 from genie_ai.config import get_settings
-from genie_ai.connectors.storage import get_store
+from genie_ai.connectors.storage import get_log_store, get_store
 from genie_ai.contracts import ObjectStore
 from genie_ai.db import IntakeObject, session_scope
 from genie_ai.intake.followup import poll_outcomes, poll_submissions
+from genie_ai.intake.log_keys import FolderCache, LogKeyPattern
 from genie_ai.intake.processor import IntakeError, process_run, validate_run_id
 
 log = logging.getLogger("genie_ai.intake")
@@ -77,33 +79,54 @@ def poll_incoming(store: ObjectStore) -> dict:
     return {"processed": done, "failed": failed}
 
 
+_folders = FolderCache(600)
+
+
 def poll_logs(store: ObjectStore) -> dict:
+    """End-of-run logs in the log bucket: BOT_LOG/<bot>/<task>/<year>/<month>/<user>_Log_<time>.txt.
+
+    Bots and tasks are discovered from the folders; only this month's folders are listed (see log_keys.py).
+    """
     settings = get_settings()
+    base = settings.intake_log_prefix
+    pattern = LogKeyPattern(settings.log_key_pattern)
+    _folders.ttl_s = settings.intake_folder_cache_s
     since = datetime.now(UTC) - timedelta(hours=settings.intake_log_lookback_h)
-    done = skipped = failed = 0
-    for obj in store.list(settings.intake_log_prefix):
-        if obj.modified < since or not obj.key.lower().endswith((".log", ".txt")):
-            continue
-        if _seen(obj.key, obj.etag, settings.intake_max_attempts):
-            continue
-        run_id = "log-" + hashlib.sha1(obj.key.encode()).hexdigest()[:24]
-        try:
-            data = store.get(obj.key, settings.intake_max_log_bytes)
-            if not any(h in data for h in ERROR_HINTS):
-                _mark(obj.key, "log", "skipped", obj.etag, run_id)
-                skipped += 1
+    done = skipped = failed = unmatched = disabled = 0
+    prefixes = pattern.scan_prefixes(store, base, datetime.now(UTC), _folders)
+    for prefix in prefixes:
+        for obj in store.list(prefix):
+            if obj.modified < since or not obj.key.lower().endswith((".log", ".txt")):
                 continue
-            parts = obj.key[len(settings.intake_log_prefix):].split("/")
-            meta = {"bot": parts[0] if len(parts) >= 2 else "",
-                    "user_id": parts[2] if len(parts) >= 4 else "", "mode": "unknown"}
-            process_run(run_id, meta, data, origin="log_fallback", source_key=obj.key, store=store)
-            _mark(obj.key, "log", "done", obj.etag, run_id)
-            done += 1
-        except Exception as e:  # noqa: BLE001
-            log.warning("log %s failed: %s", run_id, type(e).__name__)
-            _mark(obj.key, "log", "failed", obj.etag, run_id, f"{type(e).__name__}: {e}")
-            failed += 1
-    return {"processed": done, "skipped": skipped, "failed": failed}
+            if _seen(obj.key, obj.etag, settings.intake_max_attempts):
+                continue
+            lk = pattern.parse(obj.key[len(base):])
+            if lk is None:
+                _mark(obj.key, "log", "skipped", obj.etag, "", "file name does not match GENIE_LOG_KEY_PATTERN")
+                unmatched += 1
+                continue
+            if not bot_tasks.is_enabled(lk.bot, lk.task):
+                disabled += 1  # not marked: switching the task back on picks the log up
+                continue
+            run_id = "log-" + hashlib.sha1(obj.key.encode()).hexdigest()[:24]
+            try:
+                data = store.get(obj.key, settings.intake_max_log_bytes)
+                if not any(h in data for h in ERROR_HINTS):
+                    bot_tasks.touch(lk.bot, lk.task)  # a successful run still shows the task is alive
+                    _mark(obj.key, "log", "skipped", obj.etag, run_id)
+                    skipped += 1
+                    continue
+                meta = {"bot": lk.bot, "task": lk.task, "user_id": lk.user_id, "started_at": lk.started_at,
+                        "mode": "unknown"}
+                process_run(run_id, meta, data, origin="log_fallback", source_key=obj.key, store=store)
+                _mark(obj.key, "log", "done", obj.etag, run_id)
+                done += 1
+            except Exception as e:  # noqa: BLE001
+                log.warning("log %s failed: %s", run_id, type(e).__name__)
+                _mark(obj.key, "log", "failed", obj.etag, run_id, f"{type(e).__name__}: {e}")
+                failed += 1
+    return {"processed": done, "skipped": skipped, "failed": failed, "unmatched": unmatched,
+            "disabled": disabled, "folders": len(prefixes)}
 
 
 class IntakePoller:
@@ -115,6 +138,7 @@ class IntakePoller:
                              "polls": 0}
 
     def poll_once(self) -> dict:
+        secrets.refresh()  # Genie Auth values past their cache time are fetched again
         settings = get_settings()
         with self._lock:  # never two polls at once (API "poll now" + background thread)
             store = get_store(settings)
@@ -122,7 +146,7 @@ class IntakePoller:
                       "outcomes": poll_outcomes(store, _seen, _mark),
                       "submitted": poll_submissions(store, _seen, _mark)}
             if settings.intake_log_fallback_enabled:
-                result["logs"] = poll_logs(store)
+                result["logs"] = poll_logs(get_log_store(settings))
             self.status.update(last_poll=datetime.now(UTC).isoformat(), last_result=result, last_error=None)
             self.status["polls"] += 1
             return result

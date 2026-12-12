@@ -42,8 +42,12 @@ class Dependency:
     evidence: list[re.Pattern] = field(default_factory=list)
     also_requires_correlation: bool = False
 
-    def used_by(self, bot: str) -> bool:
-        return not self.used_by_bots or bot in self.used_by_bots
+    def used_by(self, bot: str, task: str = "") -> bool:
+        """used_by_bots entries are a bot ("IM") or one task of it ("IM/DMDS Bond Set-up"); empty = every bot."""
+        if not self.used_by_bots:
+            return True
+        names = {b.lower() for b in self.used_by_bots}
+        return bot.lower() in names or (bool(task) and f"{bot}/{task}".lower() in names)
 
     def evidence_in(self, raw_text: str) -> bool:
         return any(p.search(raw_text) for p in self.evidence)

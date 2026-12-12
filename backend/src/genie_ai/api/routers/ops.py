@@ -36,6 +36,7 @@ MAX_REPLAY_BYTES = 5 * 1024 * 1024
 def _summary(i: Incident, r: Run | None) -> dict:
     return {
         "id": i.id, "run_id": i.run_id, "created_at": i.created_at, "bot": i.bot,
+        "task": i.task or "",
         "origin": r.origin if r else "", "mode": r.mode if r else "", "user_id": r.user_id if r else "",
         "failure_type": r.failure_type if r else "", "category": i.category, "source": i.source,
         "rule_id": i.rule_id, "verified": i.verified, "confidence": i.confidence, "state": i.state,
@@ -48,7 +49,7 @@ def _summary(i: Incident, r: Run | None) -> dict:
 # ── incidents ────────────────────────────────────────────────────────────────────────
 @router.get("/incidents")
 def list_incidents(category: str | None = None, source: str | None = None, bot: str | None = None,
-                   origin: str | None = None, q: str = "", offset: int = Query(0, ge=0),
+                   task: str | None = None, origin: str | None = None, q: str = "", offset: int = Query(0, ge=0),
                    limit: int = Query(50, ge=1, le=200)) -> dict:
     with session_scope() as s:
         stmt = select(Incident, Run).join(Run, Run.run_id == Incident.run_id)
@@ -58,6 +59,8 @@ def list_incidents(category: str | None = None, source: str | None = None, bot: 
             stmt = stmt.where(Incident.source == source)
         if bot:
             stmt = stmt.where(Incident.bot == bot)
+        if task:
+            stmt = stmt.where(Incident.task == task)
         if origin:
             stmt = stmt.where(Run.origin == origin)
         if q:
@@ -113,7 +116,8 @@ def _ticket(t: TicketRequest | None) -> dict | None:
 
 
 @router.post("/incidents/replay")
-async def replay(files: list[UploadFile] = File(...), bot: str = Form(""), mode: str = Form("attended"),
+async def replay(files: list[UploadFile] = File(...), bot: str = Form(""), task: str = Form(""),
+                 mode: str = Form("attended"),
                  failure_type: str = Form(""), user: User = Depends(current_user)) -> dict:
     """Run historical or sample logs through the full triage. No status file, no outage records."""
     if len(files) > MAX_REPLAY_FILES:
@@ -125,7 +129,7 @@ async def replay(files: list[UploadFile] = File(...), bot: str = Form(""), mode:
             results.append({"file": f.filename, "error": "larger than 5 MB"})
             continue
         run_id = f"replay-{uuid.uuid4().hex[:20]}"
-        meta = {"bot": bot, "mode": mode, "failure_type": failure_type, "user_id": user.id}
+        meta = {"bot": bot, "task": task, "mode": mode, "failure_type": failure_type, "user_id": user.id}
         try:
             inc = process_run(run_id, meta, data, origin="replay", source_key=f.filename or "")
         except IntakeError as e:

@@ -32,7 +32,7 @@ POLICY: list[tuple[set[str], re.Pattern[str], str]] = [
     ({"GET"}, re.compile(r"^/(meta|jobs/\d+)$"), "viewer"),
     ({"GET"}, re.compile(r"^/dashboard$"), "viewer"),
     ({"GET"}, re.compile(r"^/incidents(/\d+)?$"), "viewer"),
-    ({"GET"}, re.compile(r"^/(dependencies|usage/summary)$"), "viewer"),
+    ({"GET"}, re.compile(r"^/(dependencies|usage/summary|bots)$"), "viewer"),
     # L2 / bot team
     ({"POST"}, re.compile(r"^/kb/search$"), "admin"),
     ({"GET", "POST"}, re.compile(r"^/lab/"), "admin"),

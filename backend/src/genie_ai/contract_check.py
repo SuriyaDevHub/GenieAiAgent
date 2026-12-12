@@ -12,7 +12,7 @@ import sys
 
 # module -> {name: required leading parameter names}
 CONTRACT: dict[str, dict[str, list[str]]] = {
-    "storage": {"get_store": ["settings"], "reset_store": []},
+    "storage": {"get_store": ["settings"], "get_log_store": ["settings"], "reset_store": []},
     "ai_auth": {"get_ai_auth": ["settings"]},
     "embeddings": {"get_embedder": ["settings"]},
     "llm": {"ChatClient": ["settings"]},
@@ -20,6 +20,7 @@ CONTRACT: dict[str, dict[str, list[str]]] = {
     "graph": {"send_mail": ["to", "subject", "html"], "find_user": ["odata_filter"], "check_signin": []},
     "http": {"make_client": ["timeout"], "safe_error": ["service", "r"]},
     "sso": {"authenticate": ["username", "password"]},
+    "genie_auth": {"get_genie_auth_client": ["settings", "psid"], "clear_genie_auth_cache": []},
 }
 METHODS: dict[tuple[str, str], dict[str, list[str]]] = {
     ("llm", "ChatClient"): {"complete": ["system", "user"]},

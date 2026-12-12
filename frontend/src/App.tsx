@@ -21,6 +21,7 @@ import Integrations from "./pages/Integrations";
 import Dashboard from "./pages/Dashboard";
 import PilotControl from "./pages/PilotControl";
 import Users from "./pages/Users";
+import Bots from "./pages/Bots";
 
 // [path, label, minimum role] – the server enforces the same rules (genie_ai/auth.py)
 const NAV: (string | [string, string, Role])[] = [
@@ -30,6 +31,7 @@ const NAV: (string | [string, string, Role])[] = [
   ["/notifications", "Notifications", "admin"], ["/dashboard", "Dashboard", "viewer"],
   ["/pilot", "Pilot control", "manager"],
   "Preparation",
+  ["/bots", "Bots & tasks", "admin"],
   ["/lab", "Log Lab", "admin"], ["/kb/imports", "Jira imports", "manager"], ["/kb/documents", "KB documents", "manager"],
   ["/kb/index", "Embeddings & index", "manager"], ["/kb/search", "Search test", "admin"],
   "Admin",
@@ -98,6 +100,7 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
           <Route path="/kb/search" element={page("/kb/search", <KbSearch />)} />
           <Route path="/audit" element={page("/audit", <AuditPage />)} />
           <Route path="/users" element={page("/users", <Users />)} />
+          <Route path="/bots" element={page("/bots", <Bots />)} />
           <Route path="*" element={<Placeholder title="Not found" />} />
         </Routes>
       </main>

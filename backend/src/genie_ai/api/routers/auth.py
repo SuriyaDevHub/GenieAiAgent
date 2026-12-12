@@ -7,7 +7,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from genie_ai import auth
+from genie_ai import auth, secrets
 from genie_ai.api.deps import User, current_user
 from genie_ai.config import get_settings
 from genie_ai.connectors import sso
@@ -59,6 +59,7 @@ def login(body: LoginIn, request: Request, response: Response) -> dict:
         raise HTTPException(403, "You don't have access to Genie AI. Ask for one of the Genie AI AD groups.")
     auth.clear_failures(username)
     token, su = auth.create_session(user.user_id, user.display_name, role)
+    secrets.set_login_psid(user.user_id)  # DEV/UAT: Genie Auth passkeys are fetched with the signed-in user's PSID
     response.set_cookie(auth.COOKIE, token, max_age=int(s.session_hours * 3600), httponly=True,
                         secure=s.env != "dev", samesite="strict", path="/")
     return {"user_id": su.user_id, "display_name": su.display_name, "role": su.role, "expires_at": su.expires_at}

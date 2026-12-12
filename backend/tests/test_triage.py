@@ -64,7 +64,7 @@ def test_api_outage_named_dependency_opens_outage_and_status_files():
 
 
 def test_many_users_same_window_error_becomes_icon_outage():
-    bot = "IM PROD"
+    bot = "IM"
     meta = lambda u: {"bot": bot, "user_id": u}  # noqa: E731
     sig_log = log("[ERROR] : TestStack.White.AutomationException: Couldn't find window with title Icon - Unique "
                   + uuid.uuid4().hex[:6] + ";", "   at Bot.Icon.Open() in C:\\src\\Icon.cs:line 10;")

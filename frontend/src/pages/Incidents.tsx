@@ -5,7 +5,7 @@ import { Badge, Button, Dropdown, Field, Input, Option } from "@fluentui/react-c
 import { useCan } from "../api/auth";
 import { api, IncidentSummary } from "../api/client";
 import { CATEGORY, RERUN, SOURCE } from "./catalog";
-import { ErrorBar } from "./common";
+import { BotTaskPicker, ErrorBar } from "./common";
 
 const PAGE = 25;
 
@@ -14,13 +14,17 @@ export default function Incidents() {
   const qc = useQueryClient();
   const [category, setCategory] = useState("");
   const [origin, setOrigin] = useState("");
+  const [bot, setBot] = useState("");
+  const [task, setTask] = useState("");
   const [q, setQ] = useState("");
   const [offset, setOffset] = useState(0);
   const params = new URLSearchParams({ q, offset: String(offset), limit: String(PAGE) });
   if (category) params.set("category", category);
   if (origin) params.set("origin", origin);
+  if (bot) params.set("bot", bot);
+  if (task) params.set("task", task);
   const list = useQuery({
-    queryKey: ["incidents", category, origin, q, offset],
+    queryKey: ["incidents", category, origin, bot, task, q, offset],
     queryFn: () => api.get<{ total: number; items: IncidentSummary[] }>(`/incidents?${params}`),
     placeholderData: keepPreviousData,
     refetchInterval: 15000,
@@ -44,17 +48,18 @@ export default function Incidents() {
             <Option value="">All origins</Option><Option value="guard">GenieGuard</Option>
             <Option value="log_fallback">Log folder</Option><Option value="replay">Replay</Option>
           </Dropdown>
+          <BotTaskPicker bot={bot} task={task} onChange={(b, t) => { setBot(b); setTask(t); setOffset(0); }} />
           <span className="muted">{total} incidents</span>
         </div>
         <ErrorBar error={list.error} />
         <table className="t" style={{ marginTop: 12 }}>
-          <thead><tr><th>#</th><th>When</th><th>Bot</th><th>Category</th><th>Answer</th><th>Title</th><th>Rerun</th><th>Ticket</th><th>Tokens</th></tr></thead>
+          <thead><tr><th>#</th><th>When</th><th>Bot / task</th><th>Category</th><th>Answer</th><th>Title</th><th>Rerun</th><th>Ticket</th><th>Tokens</th></tr></thead>
           <tbody>
             {list.data?.items.map((i) => (
               <tr key={i.id}>
                 <td><Link to={`/incidents/${i.id}`}>{i.id}</Link></td>
                 <td>{new Date(i.created_at).toLocaleString()}<div className="muted">{i.origin}{i.mode ? ` · ${i.mode}` : ""}</div></td>
-                <td>{i.bot || "–"}</td>
+                <td>{i.bot || "–"}{i.task && <div className="muted">{i.task}</div>}</td>
                 <td><Badge color={CATEGORY[i.category].color}>{CATEGORY[i.category].label}</Badge></td>
                 <td>{SOURCE[i.source] ?? i.source}{i.rule_id && <div className="muted mono">{i.rule_id}</div>}</td>
                 <td><Link to={`/incidents/${i.id}`}>{i.title}</Link><div className="muted mono">{i.exception_type}</div></td>
@@ -81,12 +86,14 @@ interface ReplayResult { file: string; incident_id?: number; category?: keyof ty
 function Replay({ onDone }: { onDone: () => void }) {
   const [files, setFiles] = useState<FileList | null>(null);
   const [bot, setBot] = useState("");
+  const [task, setTask] = useState("");
   const [mode, setMode] = useState("attended");
   const run = useMutation({
     mutationFn: () => {
       const fd = new FormData();
       Array.from(files ?? []).forEach((f) => fd.append("files", f));
       fd.append("bot", bot);
+      fd.append("task", task);
       fd.append("mode", mode);
       return api.post<{ results: ReplayResult[] }>("/incidents/replay", fd);
     },
@@ -104,7 +111,7 @@ function Replay({ onDone }: { onDone: () => void }) {
       </p>
       <div className="row">
         <input type="file" multiple accept=".log,.txt" onChange={(e) => setFiles(e.target.files)} />
-        <Field label="Bot (blank = from log)"><Input value={bot} onChange={(_, d) => setBot(d.value)} /></Field>
+        <BotTaskPicker bot={bot} task={task} allLabel="No" onChange={(b, t) => { setBot(b); setTask(t); }} />
         <Field label="Run mode">
           <Dropdown value={mode} selectedOptions={[mode]} onOptionSelect={(_, d) => setMode(d.optionValue ?? "attended")}>
             <Option value="attended">attended</Option><Option value="unattended">unattended</Option>

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
+from genie_ai import secrets
 from genie_ai.api.deps import User, current_user
 from genie_ai.config import get_settings
 from genie_ai.connectors.jira import JiraClient
@@ -42,7 +43,23 @@ def status() -> dict:
                   "prod_support_email": s.prod_support_email, "outbox": by_status},
         "directory": {"provider": s.directory_provider, "cache_hours": s.directory_cache_hours},
         "worker": worker.status,
+        "secrets": secrets.status(),
+        "storage": {"backend": s.storage_backend, "bucket": s.s3_bucket, "prefix": s.s3_prefix,
+                    "log_bucket": s.s3_log_bucket or s.s3_bucket, "log_prefix": s.intake_log_prefix,
+                    "log_key_pattern": s.log_key_pattern, "explicit_keys": bool(s.s3_access_key_id)},
     }
+
+
+@router.post("/integrations/secrets/refresh")
+def refresh_secrets(user: User = Depends(current_user)) -> dict:
+    """Fetch every Genie Auth passkey again now (e.g. after a password change)."""
+    from genie_ai.connectors.genie_auth import clear_genie_auth_cache
+
+    clear_genie_auth_cache()
+    secrets.apply(get_settings(), force=True)
+    with session_scope() as db:
+        audit(db, user.id, "secrets.refreshed", "settings", "genie_auth")
+    return secrets.status()
 
 
 @router.post("/integrations/run")

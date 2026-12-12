@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select
 
-from genie_ai import pilot
+from genie_ai import bot_tasks, pilot
 from genie_ai.config import Settings, get_settings
 from genie_ai.connectors.storage import get_store
 from genie_ai.contracts import ObjectStore
@@ -22,7 +22,7 @@ from genie_ai.triage.engine import Decision, TriageEngine, TriageInput, record_u
 from genie_ai.triage.knowledge import get_knowledge
 
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$")
-META_FIELDS = {"parent_run_id", "bot", "bot_version", "user_id", "machine", "mode", "exit_code", "failure_type",
+META_FIELDS = {"parent_run_id", "bot", "task", "bot_version", "user_id", "machine", "mode", "exit_code", "failure_type",
                "last_step", "write_step_reached", "started_at", "ended_at"}
 LOG_EXCERPT_LINES = 150
 EVIDENCE_LINES_BEFORE = 30
@@ -76,7 +76,9 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
     raw = log_bytes.decode("utf-8", errors="replace")
     masker = get_masker()
     masked = masker.mask(raw)
-    parsed = parse_log(masked.text, settings.library_namespaces, settings.write_step_markers)
+    meta_bot, meta_task = _str(meta, "bot", 100), _str(meta, "task", 150)
+    markers = bot_tasks.markers_for(settings, meta_bot, meta_task)
+    parsed = parse_log(masked.text, settings.library_namespaces, markers)
 
     runs = parsed.runs
     run = next((r for r in reversed(runs) if r.errors), runs[-1] if runs else None)
@@ -94,7 +96,8 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
     failure_type = _str(meta, "failure_type", 30).upper() or ("ERROR" if primary else "")
     inp = TriageInput(
         run_id=run_id,
-        bot=_str(meta, "bot", 100) or (run.bot if run else ""),
+        bot=meta_bot or (run.bot if run else ""),
+        task=meta_task,
         bot_version=_str(meta, "bot_version", 50) or (run.version if run else ""),
         mode=_str(meta, "mode", 20) or "attended",
         failure_type=failure_type,
@@ -117,6 +120,8 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
     if inp.parent_run_id:
         validate_run_id(inp.parent_run_id)
 
+    if origin != "replay":
+        bot_tasks.touch(inp.bot, inp.task)
     engine = engine or build_engine(settings, replay=origin == "replay")
     decision = engine.triage(inp)
     del raw, raw_error  # nothing unmasked survives past triage
@@ -137,12 +142,12 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
     }
     with session_scope() as s:
         s.add(Run(run_id=run_id, parent_run_id=inp.parent_run_id, origin=origin, bot=inp.bot,
-                  bot_version=inp.bot_version, user_id=inp.user_id, machine=_str(meta, "machine", 100),
+                  task=inp.task, bot_version=inp.bot_version, user_id=inp.user_id, machine=_str(meta, "machine", 100),
                   mode=inp.mode, exit_code=_int(meta.get("exit_code")), failure_type=failure_type,
                   last_step=inp.last_step, write_step_reached=inp.write_step_reached,
                   started_at=_str(meta, "started_at", 40), ended_at=_str(meta, "ended_at", 40), source_key=source_key))
         s.flush()
-        inc = Incident(run_id=run_id, bot=inp.bot, signature=inp.signature, exception_type=inp.exception_type,
+        inc = Incident(run_id=run_id, bot=inp.bot, task=inp.task, signature=inp.signature, exception_type=inp.exception_type,
                        error_message=inp.message[:4000], category=decision.category, source=decision.source,
                        rule_id=decision.rule_id, verified=decision.verified, confidence=decision.confidence,
                        state="DIAGNOSED", decision=status_doc, evidence=evidence,

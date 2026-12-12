@@ -6,7 +6,7 @@ import logging
 import re
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from genie_ai.config import get_settings
 from genie_ai.connectors.jira import JiraClient
@@ -42,6 +42,14 @@ def raw_log_key(run: Run | None) -> str:
     return run.source_key[:-len("meta.json")] + "log.txt" if run.source_key.endswith("/meta.json") else run.source_key
 
 
+def raw_log_store(run: Run | None):
+    """Log-folder runs are in the log bucket; GenieGuard uploads are in the service's own bucket."""
+    from genie_ai.connectors.storage import get_log_store, get_store
+
+    s = get_settings()
+    return get_log_store(s) if run is not None and run.origin == "log_fallback" else get_store(s)
+
+
 def _unmasker(mapping: dict[str, str] | None):
     """Replace only allowed placeholder types (D-16) with their real values; everything else stays masked."""
     allowed = set(get_settings().jira_unmask_types)
@@ -55,10 +63,8 @@ def log_unmasker(run: Run | None):
     if not key or not get_settings().jira_unmask_types:
         return None
     try:
-        from genie_ai.connectors.storage import get_store
-
         s = get_settings()
-        raw = get_store(s).get(key, s.intake_max_log_bytes).decode("utf-8", errors="replace")
+        raw = raw_log_store(run).get(key, s.intake_max_log_bytes).decode("utf-8", errors="replace")
     except Exception as e:  # noqa: BLE001 – ticket is still raised, with identifiers masked
         log.info("raw log for %s unavailable: %s", key, type(e).__name__)
         return None
@@ -82,9 +88,11 @@ def build_fields(inc: Incident, run: Run | None, tr: TicketRequest, preview: boo
     comments = tr.comments_masked if preview else jira_comments(tr.comments_raw)
     title = d.get("title") or inc.exception_type or "Bot failure"
     bot = inc.bot or "unknown bot"
+    task = inc.task or ""
     lines = [
         "h3. What happened",
         f"*Bot:* {_inline(bot)} {_inline(run.bot_version) if run and run.bot_version else ''} | "
+        + (f"*Task:* {_inline(task)} | " if task else "") +
         f"*Mode:* {_inline(run.mode if run else '')} | *Run:* {_inline(inc.run_id)}",
         f"*Reported by (employee no.):* {_inline(tr.user_id or (run.user_id if run else ''))} | *Requested by:* "
         f"{'unattended run (automatic)' if tr.source == 'auto' else 'the user, after reviewing the template'}",
@@ -112,12 +120,14 @@ def build_fields(inc: Incident, run: Run | None, tr: TicketRequest, preview: boo
     if raw_log_key(run):
         lines.append(f"Full log (unmasked, S3): {_inline(raw_log_key(run))}")
     labels = [*s.jira_labels, f"genie-run-{_label(inc.run_id)}", f"genie-bot-{_label(bot)}"]
+    if task:
+        labels.append(f"genie-task-{_label(task)}")
     if inc.signature:
         labels.append(f"genie-sig-{inc.signature[:12]}")
     fields: dict = {
         "project": {"key": s.jira_project_key},
         "issuetype": {"name": s.jira_issue_type},
-        "summary": " ".join(f"[Genie] {bot}: {title}".split())[:250],
+        "summary": " ".join(f"[Genie] {bot}{' – ' + task if task else ''}: {title}".split())[:250],
         "description": "\n".join(lines),
         "labels": [x for x in labels if x],
     }
@@ -129,13 +139,14 @@ def build_fields(inc: Incident, run: Run | None, tr: TicketRequest, preview: boo
 
 
 # ── create / link ─────────────────────────────────────────────────────────────────────
-def _open_duplicate(bot: str, signature: str) -> str | None:
+def _open_duplicate(bot: str, signature: str, task: str = "") -> str | None:
     s = get_settings()
     if not (s.jira_link_duplicates and signature):
         return None
     since = utcnow() - timedelta(days=s.jira_duplicate_days)
     with session_scope() as db:
-        jt = db.scalar(select(JiraTicket).where(JiraTicket.bot == bot, JiraTicket.signature == signature,
+        same_task = JiraTicket.task == task if task else or_(JiraTicket.task.is_(None), JiraTicket.task == "")
+        jt = db.scalar(select(JiraTicket).where(JiraTicket.bot == bot, same_task, JiraTicket.signature == signature,
                                                 JiraTicket.status_category != "done", JiraTicket.created_at >= since)
                        .order_by(JiraTicket.created_at.desc()))
         return jt.key if jt else None
@@ -162,7 +173,7 @@ def process_request(tr_id: int, actor: str = "system") -> dict:
     assert inc is not None
     try:
         client = JiraClient()
-        dup = _open_duplicate(inc.bot, inc.signature)
+        dup = _open_duplicate(inc.bot, inc.signature, inc.task or "")
         if dup:
             client.comment(dup, f"Another occurrence reported by the Genie AI Support Service: run "
                                 f"{_inline(inc.run_id)}, user {_inline(tr.user_id)}, "
@@ -179,9 +190,7 @@ def process_request(tr_id: int, actor: str = "system") -> dict:
             status = "raised"
             if s.jira_attach_raw_log and raw_log_key(run):
                 try:
-                    from genie_ai.connectors.storage import get_store
-
-                    client.attach(key, f"{inc.run_id}.log", get_store(s).get(raw_log_key(run), s.intake_max_log_bytes))
+                    client.attach(key, f"{inc.run_id}.log", raw_log_store(run).get(raw_log_key(run), s.intake_max_log_bytes))
                 except Exception as e:  # noqa: BLE001 – ticket exists; the attachment is a bonus
                     log.warning("attachment for %s failed: %s", key, type(e).__name__)
         if s.jira_add_watcher and tr.user_id:
@@ -207,7 +216,7 @@ def process_request(tr_id: int, actor: str = "system") -> dict:
             i.state = "TICKET_RAISED"
         jt = db.get(JiraTicket, key)
         if jt is None:
-            db.add(JiraTicket(key=key, bot=inc.bot, signature=inc.signature,
+            db.add(JiraTicket(key=key, bot=inc.bot, task=inc.task or "", signature=inc.signature,
                               summary=(inc.decision or {}).get("title", "")[:255], status="Open"))
         else:
             jt.occurrences += 1
@@ -225,7 +234,7 @@ def register_manual(tr_id: int, key: str) -> None:
             return
         jt = db.get(JiraTicket, key)
         if jt is None:
-            db.add(JiraTicket(key=key, bot=inc.bot, signature=inc.signature, created_by_service=False,
+            db.add(JiraTicket(key=key, bot=inc.bot, task=inc.task or "", signature=inc.signature, created_by_service=False,
                               summary=(inc.decision or {}).get("title", "")[:255]))
         else:
             jt.occurrences += 1

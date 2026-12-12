@@ -1,6 +1,7 @@
 import { Fragment, ReactNode } from "react";
-import { MessageBar, MessageBarBody, ProgressBar, Text } from "@fluentui/react-components";
-import { Job } from "../api/client";
+import { useQuery } from "@tanstack/react-query";
+import { Dropdown, Field, MessageBar, MessageBarBody, Option, ProgressBar, Text } from "@fluentui/react-components";
+import { api, BotList, Job } from "../api/client";
 
 /** Highlights masking placeholders like <ISIN_1> so reviewers can see what was hidden. */
 export function Masked({ text }: { text: string }) {
@@ -48,4 +49,32 @@ export function CountChips({ counts }: { counts: Record<string, number> }) {
   const entries = Object.entries(counts);
   if (!entries.length) return <span className="muted">none</span>;
   return <span>{entries.map(([k, v]) => `${k} ×${v}`).join(" · ")}</span>;
+}
+
+/** Bot + task dropdowns from the discovered folders (GET /bots). Empty value = all / none. */
+export function BotTaskPicker({ bot, task, onChange, allLabel = "All" }: {
+  bot: string; task: string; onChange: (bot: string, task: string) => void; allLabel?: string;
+}) {
+  const bots = useQuery({ queryKey: ["bots"], queryFn: () => api.get<BotList>("/bots"), staleTime: 60_000 });
+  const items = bots.data?.items ?? [];
+  const botNames = [...new Set(items.map((b) => b.bot))];
+  const tasks = items.filter((b) => b.bot === bot).map((b) => b.task);
+  return (
+    <>
+      <Field label="Bot">
+        <Dropdown value={bot || `${allLabel} bots`} selectedOptions={[bot]}
+                  onOptionSelect={(_, d) => onChange(d.optionValue ?? "", "")}>
+          <Option value="">{`${allLabel} bots`}</Option>
+          {botNames.map((b) => <Option key={b} value={b}>{b}</Option>)}
+        </Dropdown>
+      </Field>
+      <Field label="Task">
+        <Dropdown disabled={!bot} value={task || `${allLabel} tasks`} selectedOptions={[task]}
+                  onOptionSelect={(_, d) => onChange(bot, d.optionValue ?? "")}>
+          <Option value="">{`${allLabel} tasks`}</Option>
+          {tasks.map((t) => <Option key={t} value={t}>{t}</Option>)}
+        </Dropdown>
+      </Field>
+    </>
+  );
 }

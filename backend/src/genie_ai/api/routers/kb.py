@@ -163,4 +163,9 @@ def activate(version: int, user: User = Depends(current_user)) -> dict:
 
 @router.post("/search")
 def search(body: SearchIn, _: User = Depends(current_user)) -> dict:
-    return _wrap(service.search, body.text, body.top_k)
+    out = _wrap(service.search, body.text, body.top_k)
+    if body.bot or body.task:
+        from genie_ai.triage.engine import rank_by_task
+
+        out["results"] = rank_by_task(out["results"], body.bot, body.task, get_settings().task_match_boost)
+    return out

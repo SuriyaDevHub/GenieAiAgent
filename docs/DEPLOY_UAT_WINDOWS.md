@@ -213,7 +213,29 @@ Start from `deploy/windows/uat.env.example` and replace every `<placeholder>`. T
 | `GENIE_INTAKE_ENABLED` | `true` | Starts the S3 poller and the integrations worker. |
 | `GENIE_STATIC_DIR` / `GENIE_CONFIG_DIR` / `GENIE_DATA_DIR` | `D:\genie-ai\…` | Fixed folders that stay the same across releases. |
 
-### 7.2 Secrets: only in the service definition
+### 7.2 Secrets: Genie Auth passkeys (preferred) or the service definition
+
+**Genie Auth (the same approach as the Threshold Dashboard).** `.env` holds only passkey *names*; the service fetches
+the values from Genie Auth when it starts (`GET /UserAuthData/GetToken?UserPSID=…`, then
+`GET /UserAuthData/PassValue?PassKey=…`) and fills in the secret settings. The connectors read the settings as before.
+
+```ini
+GENIE_GENIE_AUTH_URL=https://<genie-auth-host>/<base-path>
+GENIE_GENIE_AUTH_PSID_MODE=login_user      # DEV/UAT: PSID = the user signed in to the console
+GENIE_OPENAM_PASSKEY=<passkey name>        # → GENIE_OPENAM_PASSWORD
+GENIE_PASSKEYS={"dsp_key":"<passkey>","s3_access_key_id":"<passkey>","s3_secret_access_key":"<passkey>"}
+```
+
+- **UAT (`login_user`):** nothing is fetched until someone signs in to the console; the poller and AI calls wait until
+  then. After a restart the newest active console session is reused, so a restart during the day does not need a new
+  sign-in. The latest user to sign in is the PSID used.
+- **PROD (`service`):** set `GENIE_GENIE_AUTH_PSID=<service account PSID>`; the service refuses to start in PROD
+  without it.
+- Values are cached for 12 h (`GENIE_GENIE_AUTH_PASSVALUE_TTL_S`) and fetched again after that. **Integrations →
+  Credentials** shows each passkey's state (never the value) and has **Fetch again** for a changed password.
+- Certificates are verified (`GENIE_CA_BUNDLE`); Genie Auth must be reachable from the server on 443 (§10).
+
+**Without a passkey**, a secret goes in the service definition:
 
 | Secret | Setting name | Source |
 |---|---|---|
@@ -245,8 +267,15 @@ Start from `deploy/windows/uat.env.example` and replace every `<placeholder>`. T
   region = <region>
   credential_process = "C:\Program Files\AWS\aws_signing_helper.exe" credential-process --certificate D:\genie-ai\config\aws\uat.pem --private-key D:\genie-ai\config\aws\uat.key --trust-anchor-arn <arn> --profile-arn <arn> --role-arn <arn>
   ```
-  If the cloud team issues static keys instead, store them the same way as the secrets in §7.2 and rotate them every
-  90 days. The IAM policy must be limited to `s3://<bucket>/uat/*`.
+  If the cloud team issues static keys instead, fetch them by passkey (`s3_access_key_id`, `s3_secret_access_key` in
+  `GENIE_PASSKEYS`, §7.2) and rotate them every 90 days.
+- **Two buckets, same keys:** `GENIE_S3_BUCKET` is the service's own bucket (`incidents/`, `status/`, `faiss/` under
+  `uat/`); `GENIE_S3_LOG_BUCKET` holds the Genie bot logs and is only read. DEV and UAT both read the **UAT** log
+  bucket. The keys need read/write on `s3://<bucket>/uat/*` and read + list on `s3://<log-bucket>/BOT_LOG/*`.
+- **Log layout:** `BOT_LOG/<bot>/<task>/<year>/<month>/<user>_Log_<ddMonyyyy hh.mm.ss_AM>.txt`
+  (`GENIE_LOG_KEY_PATTERN`). Bots and tasks are found from the folders – nothing to configure per task. Only the
+  current month's folders are listed (and the previous month on the 1st and 2nd). New tasks appear on **Bots & tasks**,
+  where a manager can switch one off or give it its own write-step messages.
 
 ---
 
@@ -327,6 +356,7 @@ highest matching role is used:
 | UAT server (via proxy) | `s3.<region>.amazonaws.com` (or the S3 VPC endpoint) | 443 | incident mailbox |
 | UAT server | OpenAM, DSP token service, AI platform API | 443 | AI calls (masked text only) |
 | UAT server | gojira | 443 | tickets |
+| UAT server | Genie Auth | 443 | secrets by passkey |
 | UAT server (via proxy) | `login.microsoftonline.com`, `graph.microsoft.com` | 443 | email, user lookup |
 | UAT server | IAM Roles Anywhere endpoint `rolesanywhere.<region>.amazonaws.com` | 443 | S3 credentials (if used) |
 

@@ -1,0 +1,188 @@
+"""Bot tasks from the log folders, two buckets, and secrets from Genie Auth passkeys."""
+
+import json
+from datetime import UTC, datetime
+
+import httpx
+import pytest
+from sqlalchemy import create_engine, text
+
+from genie_ai import bot_tasks, secrets
+from genie_ai.config import get_settings
+from genie_ai.connectors.http import set_test_transport
+from genie_ai.connectors.storage import LocalStore
+from genie_ai.db import BotTask, Incident, Run, _add_missing_columns, init_db, session_scope
+from genie_ai.intake.log_keys import LogKeyPattern
+from genie_ai.triage.engine import rank_by_task
+
+PATTERN = "{bot}/{task}/{year}/{month}/{user_id}_Log_{started:%d%b%Y %I.%M.%S_%p}.txt"
+ERROR_LOG = (b"9/16/2026 11:29:13 AM\t[INFO] : IM Bot triggered\n"
+             b"9/16/2026 11:29:20 AM\t[ERROR] : Pricing API returned (503) Service Unavailable\n")
+
+
+def test_log_key_pattern_reads_bot_task_user_and_time():
+    p = LogKeyPattern(PATTERN)
+    k = p.parse("IM/DMDS Bond Set-up/2026/September/12345678_Log_16Sep2026 11.29.13_AM.txt")
+    assert (k.bot, k.task, k.user_id, k.started_at) == ("IM", "DMDS Bond Set-up", "12345678", "2026-09-16T11:29:13")
+    assert p.parse("IM/DMDS Bond Set-up/2026/September/notes.txt") is None
+    assert p.parse("IM/2026/September/12345678_Log_16Sep2026 11.29.13_AM.txt") is None
+
+
+def test_scan_lists_only_this_month_of_every_discovered_task(tmp_path):
+    store = LocalStore(tmp_path)
+    for key in ["BOT_LOG/IM/DMDS Bond Set-up/2026/September/1_Log_16Sep2026 11.29.13_AM.txt",
+                "BOT_LOG/IM/MF Task/2026/August/2_Log_02Aug2026 01.00.00_PM.txt",
+                "BOT_LOG/FX/Rates Upload/2026/September/3_Log_01Sep2026 09.00.00_AM.txt"]:
+        store.put(key, b"x")
+    p = LogKeyPattern(PATTERN)
+    assert p.scan_prefixes(store, "BOT_LOG/", datetime(2026, 9, 20, tzinfo=UTC)) == [
+        "BOT_LOG/FX/Rates Upload/2026/September/", "BOT_LOG/IM/DMDS Bond Set-up/2026/September/",
+        "BOT_LOG/IM/MF Task/2026/September/"]
+    # first days of a month: last month's folder too
+    assert "BOT_LOG/IM/MF Task/2026/August/" in p.scan_prefixes(store, "BOT_LOG/", datetime(2026, 9, 1, tzinfo=UTC))
+
+
+def test_poller_triages_logs_per_task_and_skips_disabled_tasks(monkeypatch):
+    from genie_ai.connectors.storage import get_store, reset_store
+    from genie_ai.intake import poller
+
+    get_settings.cache_clear()
+    reset_store()
+    init_db()
+    store = get_store(get_settings())
+    now = datetime.now(UTC)
+    folder = f"BOT_LOG/TB/Bond Setup/{now.year}/{now.strftime('%B')}/"
+    stamp = now.strftime("%d%b%Y %I.%M.%S_%p")
+    store.put(f"{folder}11112222_Log_{stamp}.txt", ERROR_LOG, "text/plain")
+    store.put(f"BOT_LOG/TB/Other Task/{now.year}/{now.strftime('%B')}/33334444_Log_{stamp}.txt", ERROR_LOG, "text/plain")
+    store.put(f"{folder}readme.txt", ERROR_LOG, "text/plain")
+    poller._folders.clear()
+    bot_tasks.touch("TB", "Other Task", count_run=False)
+    with session_scope() as s:
+        s.query(BotTask).filter(BotTask.bot == "TB", BotTask.task == "Other Task").one().enabled = False
+
+    r = poller.poll_logs(store)
+    assert (r["processed"], r["disabled"], r["unmatched"]) == (1, 1, 1)
+    with session_scope() as s:
+        inc = s.query(Incident).filter(Incident.bot == "TB").one()
+        run = s.get(Run, inc.run_id)
+        assert (inc.task, run.task, run.user_id) == ("Bond Setup", "Bond Setup", "11112222")
+        assert s.query(BotTask).filter(BotTask.bot == "TB", BotTask.task == "Bond Setup").one().runs == 1
+
+
+def test_task_write_steps_override_the_global_list():
+    init_db()
+    bot_tasks.touch("WS", "Booking", count_run=False)
+    s = get_settings()
+    assert bot_tasks.markers_for(s, "WS", "Booking") == s.write_step_markers
+    with session_scope() as db:
+        db.query(BotTask).filter(BotTask.bot == "WS").one().write_step_markers = ["Booking trade"]
+    assert bot_tasks.markers_for(s, "WS", "Booking") == ["Booking trade"]
+
+
+def test_similar_tickets_naming_the_same_task_rank_first():
+    hits = [{"jira_key": "A", "score": 0.80, "summary": "[Genie] FX: timeout"},
+            {"jira_key": "B", "score": 0.78, "summary": "IM - DMDS Bond Set-up fails with timeout"},
+            {"jira_key": "C", "score": 0.79, "summary": "IM MF Task timeout"}]
+    ranked = rank_by_task(hits, "IM", "DMDS Bond Set-up", 0.05)
+    assert [h["jira_key"] for h in ranked] == ["B", "C", "A"]
+    assert ranked[0]["score"] == 0.78 and ranked[0]["match"] == "task" and ranked[1]["match"] == "bot"
+
+
+def test_new_columns_are_added_to_existing_tables(tmp_path):
+    eng = create_engine(f"sqlite:///{tmp_path}/old.db")
+    with eng.begin() as c:
+        c.execute(text("CREATE TABLE runs (run_id VARCHAR(64) PRIMARY KEY, bot VARCHAR(100))"))
+    _add_missing_columns(eng)
+    with eng.begin() as c:
+        cols = {r[1] for r in c.execute(text("PRAGMA table_info(runs)"))}
+    assert {"task", "source_key", "user_id"} <= cols
+
+
+# ── Genie Auth ─────────────────────────────────────────────────────────────────────────
+CALLS: list[str] = []
+
+
+def genie_auth_server(request: httpx.Request) -> httpx.Response:
+    CALLS.append(request.url.path)
+    if request.url.path.endswith("/GetToken"):
+        assert request.url.params["UserPSID"] in ("SVC001", "12345678")
+        return httpx.Response(200, json=f"tok-{request.url.params['UserPSID']}-{len(CALLS)}")
+    if request.url.path.endswith("/PassValue"):
+        if not request.headers.get("Authorization", "").startswith("Bearer tok-"):
+            return httpx.Response(401)
+        if request.url.params["PassKey"] == "MISSING":
+            return httpx.Response(404)
+        return httpx.Response(200, text=f"value-of-{request.url.params['PassKey']}",
+                              headers={"Content-Type": "text/plain"})
+    return httpx.Response(404)
+
+
+@pytest.fixture
+def genie_auth(monkeypatch):
+    monkeypatch.setenv("GENIE_GENIE_AUTH_URL", "https://genie-auth.test/api")
+    monkeypatch.setenv("GENIE_OPENAM_PASSKEY", "OPENAM_PWD")
+    monkeypatch.setenv("GENIE_PASSKEYS", json.dumps({"dsp_key": "DSP_KEY"}))
+    CALLS.clear()
+    secrets.reset()
+    set_test_transport(httpx.MockTransport(genie_auth_server))
+    yield monkeypatch
+    set_test_transport(None)
+    secrets.reset()
+    get_settings.cache_clear()
+
+
+def test_service_psid_fills_secret_settings_without_exposing_them(genie_auth):
+    genie_auth.setenv("GENIE_GENIE_AUTH_PSID", "SVC001")
+    get_settings.cache_clear()
+    s = get_settings()
+    assert s.openam_password.get_secret_value() == "value-of-OPENAM_PWD"
+    assert s.dsp_key.get_secret_value() == "value-of-DSP_KEY"
+    assert CALLS.count("/api/UserAuthData/GetToken") == 1  # one token, reused for both passkeys
+    st = secrets.status()
+    assert st["source"] == "genie_auth" and {x["state"] for x in st["secrets"]} == {"ok"}
+    assert "value-of" not in json.dumps(st)
+    get_settings.cache_clear()
+    get_settings()  # values come from the client cache: no new Genie Auth calls
+    assert len(CALLS) == 3
+
+
+def test_login_user_psid_waits_for_the_first_sign_in(genie_auth):
+    genie_auth.setenv("GENIE_GENIE_AUTH_PSID_MODE", "login_user")
+    get_settings.cache_clear()
+    s = get_settings()
+    assert s.openam_password is None and {x["state"] for x in secrets.status()["secrets"]} == {"waiting"}
+    secrets.set_login_psid("12345678")
+    assert s.openam_password.get_secret_value() == "value-of-OPENAM_PWD"
+
+
+def test_failed_passkey_is_reported_and_prod_needs_a_service_psid(genie_auth):
+    genie_auth.setenv("GENIE_GENIE_AUTH_PSID", "SVC001")
+    genie_auth.setenv("GENIE_PASSKEYS", json.dumps({"dsp_key": "MISSING"}))
+    get_settings.cache_clear()
+    s = get_settings()
+    assert s.dsp_key is None
+    bad = next(x for x in secrets.status()["secrets"] if x["setting"] == "dsp_key")
+    assert bad["state"] == "error" and "HTTP 404" in bad["error"]
+    s.env, s.auth_mode, s.genie_auth_psid_mode = "prod", "trusted_header", "login_user"
+    with pytest.raises(RuntimeError, match="service"):
+        s.safety_check()
+    s.genie_auth_psid_mode, s.passkeys = "service", {"not_a_secret": "X"}
+    with pytest.raises(RuntimeError, match="unknown secret settings"):
+        s.safety_check()
+
+
+def test_bots_api_lists_tasks_and_manager_can_edit():
+    from fastapi.testclient import TestClient
+
+    from genie_ai.api.main import create_app
+
+    init_db()
+    bot_tasks.touch("API", "Upload", count_run=False)
+    with TestClient(create_app()) as c:
+        c.headers["X-Requested-With"] = "genie"
+        items = c.get("/api/v1/bots").json()["items"]
+        bt = next(b for b in items if b["bot"] == "API")
+        r = c.put(f"/api/v1/bots/{bt['id']}", json={"enabled": False, "write_step_markers": ["Uploading"]})
+        assert r.status_code == 200 and r.json()["write_step_markers"] == ["Uploading"]
+    assert not bot_tasks.is_enabled("API", "Upload")

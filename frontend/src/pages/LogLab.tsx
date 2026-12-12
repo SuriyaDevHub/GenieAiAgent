@@ -1,12 +1,20 @@
 import { useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Badge, Button, Field, Input, Textarea } from "@fluentui/react-components";
-import { api, LabResult } from "../api/client";
-import { CountChips, ErrorBar, Kpi, Masked } from "./common";
+import { api, BotList, LabResult } from "../api/client";
+import { BotTaskPicker, CountChips, ErrorBar, Kpi, Masked } from "./common";
 
 export default function LogLab() {
   const [text, setText] = useState("");
   const [markers, setMarkers] = useState("");
+  const [bot, setBot] = useState("");
+  const [task, setTask] = useState("");
+  const bots = useQuery({ queryKey: ["bots"], queryFn: () => api.get<BotList>("/bots"), staleTime: 60_000 });
+  const pickTask = (b: string, t: string) => {  // fill in the task's own write-step messages (or the global list)
+    setBot(b); setTask(t);
+    const bt = bots.data?.items.find((x) => x.bot === b && x.task === t);
+    setMarkers(t ? (bt?.write_step_markers ?? bots.data?.default_write_step_markers ?? []).join(", ") : "");
+  };
   const analyse = useMutation({
     mutationFn: () =>
       api.post<LabResult>("/lab/analyse", {
@@ -32,6 +40,7 @@ export default function LogLab() {
         <div className="row" style={{ marginTop: 8 }}>
           <Button onClick={loadSample}>Load sample log</Button>
           <input type="file" accept=".log,.txt" onChange={(e) => onFile(e.target.files?.[0])} />
+          <BotTaskPicker bot={bot} task={task} allLabel="No" onChange={pickTask} />
           <Field label="Write-step markers (comma separated, blank = configured)" style={{ minWidth: 320 }}>
             <Input value={markers} onChange={(_, d) => setMarkers(d.value)} placeholder="Creating ICON record, Saving to ICON" />
           </Field>

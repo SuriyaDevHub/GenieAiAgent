@@ -9,10 +9,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from genie_ai import contract_check
+from genie_ai import contract_check, secrets
 from genie_ai.api.deps import authorize
 from genie_ai.api.routers import auth as auth_router
-from genie_ai.api.routers import dashboard, integrations, kb, lab, ops, pilot, system, users
+from genie_ai.api.routers import bots, dashboard, integrations, kb, lab, ops, pilot, system, users
 from genie_ai.config import get_settings
 from genie_ai.db import init_db
 from genie_ai.intake.poller import poller
@@ -29,6 +29,7 @@ async def lifespan(_: FastAPI):
     if problems:
         raise RuntimeError("Connector contract not met (python -m genie_ai.contract_check): " + "; ".join(problems))
     init_db()
+    secrets.restore_login_psid()  # login_user PSID mode: reuse the newest active console session after a restart
     load_active_index()
     get_knowledge(settings)  # fail fast on a broken rules.yaml
     if settings.intake_enabled:
@@ -55,7 +56,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_router.router, prefix="/api/v1")  # login page; /auth/me and logout check the session
     signed_in = [Depends(authorize)]  # every console endpoint: signed-in user (+ role check in login mode)
     for r in (system.router, lab.router, kb.router, ops.router, integrations.router, dashboard.router, pilot.router,
-              users.router):
+              users.router, bots.router):
         app.include_router(r, prefix="/api/v1", dependencies=signed_in)
 
     static = settings.static_dir

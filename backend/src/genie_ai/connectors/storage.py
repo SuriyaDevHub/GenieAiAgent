@@ -41,6 +41,10 @@ class LocalStore:
                 out.append(ObjectInfo(key, st.st_size, datetime.fromtimestamp(st.st_mtime, UTC), str(st.st_mtime_ns)))
         return out
 
+    def list_folders(self, prefix: str) -> list[str]:
+        d = self.root / prefix if prefix else self.root
+        return sorted(p.name for p in d.iterdir() if p.is_dir()) if d.is_dir() else []
+
     def get(self, key: str, max_bytes: int | None = None) -> bytes:
         p = self._path(key)
         size = p.stat().st_size
@@ -69,8 +73,12 @@ class S3Store:
         self.bucket = settings.s3_bucket
         self.prefix = settings.s3_prefix
         verify = settings.ca_bundle or settings.verify_tls
+        keys = {}
+        if settings.s3_access_key_id and settings.s3_secret_access_key:  # e.g. from Genie Auth passkeys
+            keys = {"aws_access_key_id": settings.s3_access_key_id.get_secret_value(),
+                    "aws_secret_access_key": settings.s3_secret_access_key.get_secret_value()}
         self.s3 = boto3.client("s3", region_name=settings.s3_region, endpoint_url=settings.s3_endpoint_url,
-                               verify=verify)
+                               verify=verify, **keys)
 
     def _k(self, key: str) -> str:
         return self.prefix + _check_key(key)
@@ -81,6 +89,15 @@ class S3Store:
             for o in page.get("Contents", []):
                 out.append(ObjectInfo(o["Key"][len(self.prefix):], o["Size"], o["LastModified"],
                                       o.get("ETag", "").strip('"')))
+        return out
+
+    def list_folders(self, prefix: str) -> list[str]:
+        """Sub-folder names directly below prefix (one level; optional – speeds up the log scan)."""
+        out = []
+        for page in self.s3.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=self.prefix + prefix,
+                                                                       Delimiter="/"):
+            for p in page.get("CommonPrefixes", []):
+                out.append(p["Prefix"][len(self.prefix + prefix):].rstrip("/"))
         return out
 
     def get(self, key: str, max_bytes: int | None = None) -> bytes:
@@ -117,6 +134,19 @@ def get_store(settings: Settings) -> ObjectStore:
     return _store
 
 
+_log_store: ObjectStore | None = None
+
+
+def get_log_store(settings: Settings) -> ObjectStore:
+    """Where the Genie bot logs are (read only): GENIE_S3_LOG_BUCKET with the same keys, else the main store."""
+    global _log_store
+    if settings.storage_backend != "s3" or not settings.s3_log_bucket or settings.s3_log_bucket == settings.s3_bucket:
+        return get_store(settings)
+    if _log_store is None:
+        _log_store = S3Store(settings.model_copy(update={"s3_bucket": settings.s3_log_bucket, "s3_prefix": ""}))
+    return _log_store
+
+
 def reset_store() -> None:
-    global _store
-    _store = None
+    global _store, _log_store
+    _store = _log_store = None
