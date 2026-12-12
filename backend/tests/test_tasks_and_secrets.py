@@ -384,3 +384,44 @@ def test_dev_scan_counts_logs_without_a_run_time_in_the_name(monkeypatch, tmp_pa
     assert [(t["task"], t["found"]) for t in strict["tasks"]] == [("", 1)] and strict["unmatched"] == 2
     monkeypatch.undo()
     get_settings.cache_clear()
+
+
+def test_utf16_logs_are_read_and_bot_task_split_and_recheck(monkeypatch, tmp_path):
+    """.NET bots often write UTF-16: errors must still be found. BOT_LOG/<bot>/<task>/… splits into bot + task."""
+    import time
+    from datetime import date
+
+    from genie_ai.intake import log_scan, poller
+    from genie_ai.intake.log_text import decode_log, has_error
+
+    text = ERROR_LOG.decode()
+    assert has_error(decode_log(text.encode("utf-16"))) and has_error(decode_log(text.encode("utf-16-le")[1:]))
+    assert not has_error("[INFO] : Completed. 0 errors found")
+
+    store = LocalStore(tmp_path)
+    store.put("BOT_LOG/Acc_&_SSI/Exchange Account Creation/2024/November/90000016_Log_x.txt",
+              text.encode("utf-16"), "text/plain")
+    monkeypatch.setenv("GENIE_INTAKE_LOG_PREFIX", "BOT_LOG/")
+    get_settings.cache_clear()
+    monkeypatch.setattr(log_scan, "get_log_store", lambda s: store)
+    poller._folders.clear()
+    sc = log_scan.scan(date(2024, 11, 1), date(2024, 11, 30))
+    assert [(t["bot"], t["task"], t["new"]) for t in sc["tasks"]] == [("Acc_&_SSI", "Exchange Account Creation", 1)]
+
+    def run(recheck=False):
+        log_scan.start(date(2024, 11, 1), date(2024, 11, 30), "Acc_&_SSI", None, 10, "tester", recheck)
+        for _ in range(100):
+            if log_scan.job["state"] != "running":
+                break
+            time.sleep(0.05)
+        return log_scan.snapshot()["tasks"][0]
+
+    assert run()["processed"] == 1
+    from genie_ai.db import IntakeObject
+    key = "BOT_LOG/Acc_&_SSI/Exchange Account Creation/2024/November/90000016_Log_x.txt"
+    with session_scope() as s:  # as if an older version had marked it "no error"
+        s.get(IntakeObject, key).status = "skipped"
+    assert log_scan.scan(date(2024, 11, 1), date(2024, 11, 30))["tasks"][0]["no_error"] == 1
+    assert run(recheck=True)["processed"] == 1
+    monkeypatch.undo()
+    get_settings.cache_clear()

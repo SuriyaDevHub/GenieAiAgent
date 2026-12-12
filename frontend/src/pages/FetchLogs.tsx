@@ -35,7 +35,8 @@ export default function FetchLogs() {
   const [from, setFrom] = useState(""), [to, setTo] = useState("");
   const [bot, setBot] = useState(""), [task, setTask] = useState("");
   useEffect(() => { if (cfg.data && !from) { setFrom(cfg.data.date_from); setTo(cfg.data.date_to); } }, [cfg.data, from]);
-  const body = (b = bot, t = task, limit = 0) => ({ date_from: from || null, date_to: to || null, bot: b || null, task: t || null, limit });
+  const body = (b = bot, t = task, limit = 0, recheck = false) =>
+    ({ date_from: from || null, date_to: to || null, bot: b || null, task: t || null, limit, recheck_no_error: recheck });
 
   const scan = useMutation({ mutationFn: () => api.post<Scan>("/intake/fetch/scan", body()) });
   const job = useQuery({
@@ -43,7 +44,8 @@ export default function FetchLogs() {
     refetchInterval: (q) => (q.state.data?.state === "running" ? 1500 : false),
   });
   const process = useMutation({
-    mutationFn: (a: { bot: string; task: string }) => api.post<Job>("/intake/fetch/process", body(a.bot, a.task, cfg.data?.limit ?? 0)),
+    mutationFn: (a: { bot: string; task: string; recheck?: boolean }) =>
+      api.post<Job>("/intake/fetch/process", body(a.bot, a.task, cfg.data?.limit ?? 0, a.recheck)),
     onSuccess: (j) => qc.setQueryData(["fetch-job"], j),
   });
   const running = job.data?.state === "running";
@@ -119,6 +121,10 @@ export default function FetchLogs() {
                     <Tooltip content={t.enabled ? "Process this task's new logs" : "Switched off in Bots & tasks"} relationship="label">
                       <Button size="small" disabled={!t.enabled || !t.new || running || process.isPending}
                               onClick={() => process.mutate({ bot: t.bot, task: t.task })}>Process</Button></Tooltip>
+                    {t.no_error > 0 && (
+                      <Tooltip content="Read the logs marked 'no error' again and diagnose any that do contain an error" relationship="label">
+                        <Button size="small" appearance="subtle" disabled={!t.enabled || running || process.isPending}
+                                onClick={() => process.mutate({ bot: t.bot, task: t.task, recheck: true })}>Re-check</Button></Tooltip>)}
                     {t.processed > 0 && <Link to={incidentsLink(t.bot, t.task)}>Incidents →</Link>}
                   </td>
                 </tr>))}</tbody>

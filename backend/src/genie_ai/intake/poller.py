@@ -21,12 +21,12 @@ from genie_ai.contracts import ObjectStore
 from genie_ai.db import IntakeObject, session_scope
 from genie_ai.intake.followup import poll_outcomes, poll_submissions
 from genie_ai.intake.log_keys import FolderCache, LogKeyPattern, default_bot, relative_key
+from genie_ai.intake.log_text import decode_log, has_error
 from genie_ai.intake.processor import IntakeError, process_run, validate_run_id
 
 log = logging.getLogger("genie_ai.intake")
 INCOMING = "incidents/incoming/"
 MAX_META_BYTES = 64 * 1024
-ERROR_HINTS = (b"[ERROR]", b"[FATAL]", b"Exception")
 
 
 def _seen(key: str, etag: str, max_attempts: int) -> bool:
@@ -141,7 +141,7 @@ def process_log(store: ObjectStore, obj, lk) -> str:
     run_id = log_run_id(obj.key)
     try:
         data = _read(store, obj.key, settings)
-        if not any(h in data for h in ERROR_HINTS):
+        if not has_error(decode_log(data)):
             bot_tasks.touch(lk.bot, lk.task)  # a successful run still shows the task is alive
             _mark(obj.key, "log", "skipped", obj.etag, run_id)
             return "skipped"

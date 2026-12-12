@@ -333,6 +333,7 @@ class FetchIn(BaseModel):
     bot: str | None = Field(None, max_length=100)
     task: str | None = Field(None, max_length=150)
     limit: int = Field(0, ge=0, le=1000)
+    recheck_no_error: bool = False  # process logs marked "no error in the log" again
 
 
 @router.get("/intake/fetch/config")
@@ -360,7 +361,7 @@ def fetch_scan(body: FetchIn) -> dict:
 def fetch_process(body: FetchIn, user: User = Depends(current_user)) -> dict:
     try:
         d_from, d_to = log_scan.resolve_range(body.date_from, body.date_to)
-        out = log_scan.start(d_from, d_to, body.bot, body.task, body.limit, user.id)
+        out = log_scan.start(d_from, d_to, body.bot, body.task, body.limit, user.id, body.recheck_no_error)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     except RuntimeError as e:

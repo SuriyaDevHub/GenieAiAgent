@@ -12,6 +12,7 @@ from genie_ai.config import get_settings
 from genie_ai.connectors.jira import JiraClient
 from genie_ai.contracts import IntegrationError
 from genie_ai.db import Incident, JiraTicket, Run, TicketRequest, audit, session_scope, utcnow
+from genie_ai.intake.log_text import decode_log
 from genie_ai.masking.masker import get_masker
 
 log = logging.getLogger(__name__)
@@ -64,7 +65,7 @@ def log_unmasker(run: Run | None):
         return None
     try:
         s = get_settings()
-        raw = raw_log_store(run).get(key, s.intake_max_log_bytes).decode("utf-8", errors="replace")
+        raw = decode_log(raw_log_store(run).get(key, s.intake_max_log_bytes))
     except Exception as e:  # noqa: BLE001 – ticket is still raised, with identifiers masked
         log.info("raw log for %s unavailable: %s", key, type(e).__name__)
         return None

@@ -13,7 +13,7 @@ from pathlib import Path
 from genie_ai.config import Settings
 from genie_ai.contracts import ObjectInfo, ObjectStore
 
-KEY_RE = re.compile(r"^[A-Za-z0-9!_.*'()/ -]+$")
+KEY_RE = re.compile(r"^[A-Za-z0-9!_.*'()/ &,+=@-]+$")  # S3 'safe' + common characters in Genie folder names
 
 
 def _check_key(key: str) -> str:

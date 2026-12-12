@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, File, Form, UploadFile
 from genie_ai.api.deps import User, current_user
 from genie_ai.api.schemas import ParseIn, TextIn
 from genie_ai.config import get_settings
+from genie_ai.intake.log_text import decode_log
 from genie_ai.masking.masker import LeakGate, get_masker
 from genie_ai.parsing.log_parser import parse_log
 
@@ -57,7 +58,7 @@ async def analyse_file(file: UploadFile = File(...), write_step_markers: str = F
         from fastapi import HTTPException
         raise HTTPException(413, "Log file larger than 5 MB")
     markers = [m.strip() for m in write_step_markers.split(",") if m.strip()] or None
-    return _analyse(data.decode("utf-8", errors="replace"), markers)
+    return _analyse(decode_log(data), markers)
 
 
 @router.post("/mask")

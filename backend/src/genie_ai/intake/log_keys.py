@@ -108,7 +108,7 @@ _MONTHS.update({m.lower(): i for i, m in enumerate(calendar.month_abbr) if m})
 _USER = re.compile(r"^_?(\d{4,})")
 
 
-def parse_lenient(key: str) -> LogKey | None:
+def parse_lenient(key: str, bot_in_prefix: bool = False) -> LogKey | None:
     """DEV/UAT: any .txt/.log under …/<year>/<month>/ counts – no run-time check on the file name.
 
     task = the folders before the year (may be empty), user = leading digits of the file name, period = year-month."""
@@ -119,9 +119,11 @@ def parse_lenient(key: str) -> LogKey | None:
         year, month = segs[i - 1], segs[i]
         mnum = _MONTHS.get(month.lower()) or (int(month) if month.isdigit() and 1 <= int(month) <= 12 else 0)
         if len(year) == 4 and year.isdigit() and mnum:
-            task = "/".join(x for x in segs[:i - 1] if x)
+            folders = segs[:i - 1]  # BOT_LOG/<bot>/<task>/… – the bot is the first folder unless it is in the prefix
+            bot = "" if bot_in_prefix or len(folders) < 2 else folders.pop(0)
             m = _USER.match(segs[-1])
-            return LogKey(task=task, user_id=m.group(1) if m else "", period=f"{year}-{mnum:02d}")
+            return LogKey(bot=bot, task="/".join(x for x in folders if x), user_id=m.group(1) if m else "",
+                          period=f"{year}-{mnum:02d}")
     return None
 
 

@@ -15,6 +15,7 @@ from genie_ai.config import Settings, get_settings
 from genie_ai.connectors.storage import get_store
 from genie_ai.contracts import ObjectStore
 from genie_ai.db import DependencyIncident, Incident, Run, audit, session_scope
+from genie_ai.intake.log_text import decode_log
 from genie_ai.kb.vector_index import active_index
 from genie_ai.masking.masker import get_masker
 from genie_ai.parsing.log_parser import parse_log
@@ -73,7 +74,7 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
 
     started = time.perf_counter()
     meta = {k: v for k, v in (meta or {}).items() if k in META_FIELDS}
-    raw = log_bytes.decode("utf-8", errors="replace")
+    raw = decode_log(log_bytes)
     masker = get_masker()
     masked = masker.mask(raw)
     meta_bot, meta_task = _str(meta, "bot", 100), _str(meta, "task", 150)

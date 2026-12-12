@@ -91,7 +91,7 @@ def candidates(d_from: date, d_to: date, bot: str | None = None, task: str | Non
             if len(raw) < 2:
                 raw.append(re.sub(r"\d", "#", obj.key))
             rel = relative_key(obj.key, base)
-            lk = pattern.parse(rel) or (None if s.strict_file_names else parse_lenient(rel))
+            lk = pattern.parse(rel) or (None if s.strict_file_names else parse_lenient(rel, bool(fallback_bot)))
             if lk is None:
                 unmatched += 1
                 if len(examples) < 3:
@@ -136,8 +136,10 @@ def _states(keys: list[str]) -> dict[str, IntakeObject]:
     return out
 
 
-def _is_new(o: IntakeObject | None, etag: str, max_attempts: int) -> bool:
+def _is_new(o: IntakeObject | None, etag: str, max_attempts: int, recheck: bool = False) -> bool:
     if o is None:
+        return True
+    if recheck and o.status == "skipped":  # "no error in the log" – look again (e.g. after a decoding fix)
         return True
     if o.status in ("done", "skipped"):
         return bool(etag and o.etag and o.etag != etag)  # the file was replaced
@@ -188,7 +190,8 @@ def _task_row(rows: dict, bot: str, task: str) -> dict:
                                                 "cost_usd": 0.0, "incident_ids": []})
 
 
-def start(d_from: date, d_to: date, bot: str | None, task: str | None, limit: int, actor: str) -> dict:
+def start(d_from: date, d_to: date, bot: str | None, task: str | None, limit: int, actor: str,
+          recheck: bool = False) -> dict:
     with _job_lock:
         if job.get("state") == "running":
             raise RuntimeError("a fetch is already running – wait for it to finish")
@@ -198,7 +201,7 @@ def start(d_from: date, d_to: date, bot: str | None, task: str | None, limit: in
         store, found, _, _ = candidates(d_from, d_to, bot, task)
         states = _states([o.key for o, _ in found])
         todo = [(o, lk) for o, lk in sorted(found, key=lambda x: x[1].started_at or x[0].key)
-                if _is_new(states.get(o.key), o.etag, s.intake_max_attempts) and bot_tasks.is_enabled(lk.bot, lk.task)]
+                if _is_new(states.get(o.key), o.etag, s.intake_max_attempts, recheck) and bot_tasks.is_enabled(lk.bot, lk.task)]
         rows: dict = {}
         for _, lk in todo[:limit]:
             _task_row(rows, lk.bot, lk.task)["queued"] += 1
