@@ -321,7 +321,7 @@ class Settings(BaseSettings):
 # Settings that may be filled from Genie Auth passkeys (all SecretStr).
 SECRET_FIELDS = {name for name, f in Settings.model_fields.items() if "SecretStr" in str(f.annotation)}
 # Plain settings that may also be kept in the password repository (their values are hidden in the console too).
-PLAIN_PASSKEY_FIELDS = {"s3_bucket", "s3_log_bucket", "s3_region", "openam_username", "ai_user", "gateway_fqdn",
+PLAIN_PASSKEY_FIELDS = {"s3_bucket", "s3_log_bucket", "s3_region", "s3_endpoint_url", "openam_username", "ai_user", "gateway_fqdn",
                         "jira_username"}
 PASSKEY_FIELDS = SECRET_FIELDS | PLAIN_PASSKEY_FIELDS
 
