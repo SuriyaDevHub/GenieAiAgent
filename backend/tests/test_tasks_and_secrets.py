@@ -357,9 +357,8 @@ def test_dev_scan_counts_logs_without_a_run_time_in_the_name(monkeypatch, tmp_pa
     """DEV/UAT: no run-time check – any .txt under <year>/<month>/ counts; PROD stays strict."""
     from datetime import date
 
-    from genie_ai.intake import log_scan, poller
-
     from genie_ai.contracts import ObjectInfo
+    from genie_ai.intake import log_scan, poller
 
     class EmptyTaskFolder(LocalStore):  # S3 keys like BOT_LOG/IM//2024/… (a local folder cannot be empty)
         def list(self, prefix):
