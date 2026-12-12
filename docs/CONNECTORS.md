@@ -11,6 +11,7 @@ backend/src/genie_ai/connectors/
     jira.py         Jira (gojira) REST calls
     graph.py        Microsoft Graph: send email, look up a user's email
     http.py         shared HTTP client: proxy, CA certificate, timeouts
+    sso.py          console login: username + password → JWT → user and AD groups
 ```
 
 You can keep **your own version of this folder**. When a new release arrives, copy everything **except**
@@ -119,6 +120,24 @@ If your Jira needs something different, adapt it here.
 If your company sends email another way, such as an SMTP relay, implement these three with that.
 `find_user` receives an OData filter such as `onPremisesSamAccountName eq '12345678'`. If you look users up
 another way, read the employee number from it.
+
+### `sso.py` (console login)
+| Function | Returns / does |
+|---|---|
+| `authenticate(username, password)` | `SsoUser(user_id, display_name, authorities)`, where `authorities` is the list of AD group strings. Raise `AuthFailed` for a wrong username or password, and `IntegrationError` if the sign-in service can't be used. |
+
+The built-in version sends the password grant (`grant_type=password`, `response_type=token`, username, password)
+to `GENIE_SSO_TOKEN_URL`. It reads the JWT payload: `authorities` (setting `GENIE_SSO_AUTHORITIES_CLAIM`), then
+the user ID and display name from the first claim present in `GENIE_SSO_USER_CLAIMS` and `GENIE_SSO_NAME_CLAIMS`.
+
+**Rules for your version:**
+- Never log the password or put it in an error message.
+- Never return the token.
+- **Never turn off TLS verification:** the token's contents are trusted only because the token comes straight
+  from the token URL over verified HTTPS.
+
+The core handles everything else: AD groups → role (`GENIE_ROLE_GROUPS`), sessions, lockout after failed
+sign-ins, the permission table (`genie_ai/auth.py`) and the audit log.
 
 ### `http.py`
 | Function | Returns / does |

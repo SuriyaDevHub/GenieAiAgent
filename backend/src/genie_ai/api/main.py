@@ -10,7 +10,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from genie_ai import contract_check
-from genie_ai.api.deps import current_user
+from genie_ai.api.deps import authorize
+from genie_ai.api.routers import auth as auth_router
 from genie_ai.api.routers import dashboard, integrations, kb, lab, ops, pilot, system
 from genie_ai.config import get_settings
 from genie_ai.db import init_db
@@ -51,7 +52,8 @@ def create_app() -> FastAPI:
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["*"],
                        allow_headers=["*"])
     app.include_router(system.health_router, prefix="/api/v1")
-    signed_in = [Depends(current_user)]  # every console endpoint needs a signed-in user
+    app.include_router(auth_router.router, prefix="/api/v1")  # login page; /auth/me and logout check the session
+    signed_in = [Depends(authorize)]  # every console endpoint: signed-in user (+ role check in login mode)
     for r in (system.router, lab.router, kb.router, ops.router, integrations.router, dashboard.router, pilot.router):
         app.include_router(r, prefix="/api/v1", dependencies=signed_in)
 

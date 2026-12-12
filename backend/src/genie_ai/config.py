@@ -27,9 +27,24 @@ class Settings(BaseSettings):
     # dev            : X-Dev-User header, defaults to dev.user (developer laptops only)
     # trusted_header : the user comes from a header set by IIS Windows Authentication; requests without it
     #                  get 401. Uvicorn must listen on 127.0.0.1 only so the header cannot be forged.
-    auth_mode: Literal["dev", "trusted_header"] = "dev"
+    auth_mode: Literal["dev", "trusted_header", "login"] = "dev"
     auth_header: str = "X-Genie-User"
     auth_allowed_users: list[str] = []  # optional extra allow-list (lower-case logins); IIS AD group is the main gate
+
+    # login          : users sign in on the console's login page. The SSO connector (connectors/sso.py) exchanges
+    #                  username + password for a JWT at GENIE_SSO_TOKEN_URL; its "authorities" (AD groups) give the
+    #                  role. Sessions: HttpOnly cookie, stored in SQL. Passwords and JWTs are never stored or logged.
+    sso_token_url: str = ""
+    sso_timeout_s: float = 20.0
+    sso_authorities_claim: str = "authorities"
+    sso_user_claims: list[str] = ["user_name", "preferred_username", "username", "sub"]  # first present wins
+    sso_name_claims: list[str] = ["name", "display_name", "given_name"]
+    # role -> AD groups (exact strings from "authorities"); highest role wins: manager > admin > viewer
+    role_groups: dict[str, list[str]] = {"manager": [], "admin": [], "viewer": []}
+    session_hours: float = 8.0
+    session_idle_minutes: int = 30
+    login_max_failures: int = 5  # per username within login_lock_minutes, then locked for login_lock_minutes
+    login_lock_minutes: int = 15
     database_url: str = "sqlite:///./data/genie_ai.db"
     data_dir: Path = Path("./data")
     keep_raw_uploads: bool = False  # raw Jira CSVs contain PII – deleted after processing by default
@@ -229,7 +244,15 @@ class Settings(BaseSettings):
         if self.env != "prod" and self.notify_provider == "graph" and not self.notify_allowlist:
             raise RuntimeError("Outside PROD, real email needs GENIE_NOTIFY_ALLOWLIST (UAT must never email real users)")
         if self.env != "dev" and self.auth_mode == "dev":
-            raise RuntimeError("UAT/PROD need GENIE_AUTH_MODE=trusted_header (the dev sign-in stub trusts anyone)")
+            raise RuntimeError("UAT/PROD need GENIE_AUTH_MODE=login or trusted_header (the dev sign-in stub trusts anyone)")
+        if self.auth_mode == "login":
+            if not self.sso_token_url:
+                raise RuntimeError("GENIE_AUTH_MODE=login needs GENIE_SSO_TOKEN_URL")
+            if not any(self.role_groups.get(r) for r in ("manager", "admin", "viewer")):
+                raise RuntimeError("GENIE_AUTH_MODE=login needs GENIE_ROLE_GROUPS (AD group per role) – nobody could sign in")
+            unknown = set(self.role_groups) - {"manager", "admin", "viewer"}
+            if unknown:
+                raise RuntimeError(f"GENIE_ROLE_GROUPS has unknown roles: {sorted(unknown)}")
         if self.env == "prod" and self.embedding_provider == "local_hash":
             raise RuntimeError("local_hash embeddings are for development only – configure the AI platform")
 

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Checkbox, Dropdown, Field, Input, MessageBar, MessageBarBody, Option, Textarea } from "@fluentui/react-components";
+import { useCan } from "../api/auth";
 import { api, Category, IncidentDetail as Detail, Meta } from "../api/client";
 import { CATEGORY, RERUN, SOURCE, STATE } from "./catalog";
 import { CountChips, ErrorBar, Masked } from "./common";
@@ -9,6 +10,7 @@ import Notifications from "./Notifications";
 
 export default function IncidentDetail() {
   const { id } = useParams();
+  const canAct = useCan("admin");
   const q = useQuery({ queryKey: ["incident", id], queryFn: () => api.get<Detail>(`/incidents/${id}`) });
   const i = q.data;
   if (q.error) return <ErrorBar error={q.error} />;
@@ -83,10 +85,10 @@ export default function IncidentDetail() {
           ))}
         </div>
       </div>
-      <FollowUp detail={i} />
-      <TicketPreview detail={i} />
-      <Notifications incidentId={i.id} />
-      {i.signature && <VerifyForm detail={i} />}
+      {canAct ? <FollowUp detail={i} /> : <ReadOnlyNote />}
+      {canAct && <TicketPreview detail={i} />}
+      {canAct && <Notifications incidentId={i.id} />}
+      {canAct && i.signature && <VerifyForm detail={i} />}
     </>
   );
 }
@@ -306,4 +308,8 @@ function TicketPreview({ detail }: { detail: Detail }) {
       )}
     </div>
   );
+}
+
+function ReadOnlyNote() {
+  return <div className="card muted">View only – reviewing, tickets and follow-up are done by the L2 / bot team (admin role).</div>;
 }

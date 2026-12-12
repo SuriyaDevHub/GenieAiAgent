@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Dropdown, Field, Input, Option } from "@fluentui/react-components";
+import { useCan } from "../api/auth";
 import { api, IncidentSummary } from "../api/client";
 import { CATEGORY, RERUN, SOURCE } from "./catalog";
 import { ErrorBar } from "./common";
@@ -9,6 +10,7 @@ import { ErrorBar } from "./common";
 const PAGE = 25;
 
 export default function Incidents() {
+  const canAct = useCan("admin");
   const qc = useQueryClient();
   const [category, setCategory] = useState("");
   const [origin, setOrigin] = useState("");
@@ -27,7 +29,7 @@ export default function Incidents() {
 
   return (
     <>
-      <Replay onDone={() => qc.invalidateQueries({ queryKey: ["incidents"] })} />
+      {canAct && <Replay onDone={() => qc.invalidateQueries({ queryKey: ["incidents"] })} />}
       <div className="card">
         <h2 style={{ marginTop: 0 }}>Incidents</h2>
         <div className="row">

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Input } from "@fluentui/react-components";
+import { useCan } from "../api/auth";
 import { api } from "../api/client";
 import { ErrorBar } from "./common";
 
@@ -14,6 +15,7 @@ export default function Outages() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["deps"], queryFn: () => api.get<Deps>("/dependencies"), refetchInterval: 15000 });
   const [note, setNote] = useState("");
+  const canAct = useCan("admin");
   const refresh = () => qc.invalidateQueries({ queryKey: ["deps"] });
   const declare = useMutation({ mutationFn: (id: string) => api.post(`/dependencies/${id}/declare`, { note }), onSuccess: refresh });
   const recover = useMutation({ mutationFn: (id: number) => api.post(`/dependency-incidents/${id}/recover`), onSuccess: refresh });
@@ -27,7 +29,7 @@ export default function Outages() {
           When a system is marked down, failures that point at it are answered as "not a bot problem", GenieGuard warns
           users before they start a bot that uses it, and safe runs are rerun when it is marked as recovered.
         </p>
-        <div className="row"><Input placeholder="Note for a new outage (optional)" value={note} onChange={(_, d) => setNote(d.value)} style={{ minWidth: 320 }} /></div>
+        {canAct && <div className="row"><Input placeholder="Note for a new outage (optional)" value={note} onChange={(_, d) => setNote(d.value)} style={{ minWidth: 320 }} /></div>}
         <table className="t" style={{ marginTop: 12 }}>
           <thead><tr><th>System</th><th>Owner</th><th>Used by</th><th>Status</th><th /></tr></thead>
           <tbody>
@@ -38,7 +40,7 @@ export default function Outages() {
                   <td>{d.name}<div className="muted mono">{d.id}</div></td><td>{d.owner_team}</td>
                   <td>{d.used_by_bots.join(", ") || "all bots"}</td>
                   <td>{di ? <Badge color="danger">DOWN since {new Date(di.opened_at).toLocaleTimeString()} · {di.affected_runs} runs</Badge> : <Badge color="success">OK</Badge>}</td>
-                  <td>{di ? <Button size="small" onClick={() => recover.mutate(di.id)}>Mark recovered</Button>
+                  <td>{!canAct ? null : di ? <Button size="small" onClick={() => recover.mutate(di.id)}>Mark recovered</Button>
                           : <Button size="small" onClick={() => declare.mutate(d.id)}>Declare outage</Button>}</td>
                 </tr>
               );

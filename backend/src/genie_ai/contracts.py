@@ -30,6 +30,18 @@ class ChatError(Exception):
     """The chat/completions call failed (unreachable, HTTP error, empty answer). Safe message only."""
 
 
+class AuthFailed(Exception):
+    """Wrong username or password (or account locked/disabled at the identity provider). Safe message only."""
+
+
+# ── console sign-in (SSO) ─────────────────────────────────────────────────────────────
+@dataclass
+class SsoUser:
+    user_id: str  # login / employee number, as the audit log should show it
+    display_name: str
+    authorities: list[str]  # AD groups (exact strings); the core maps them to a role
+
+
 # ── object storage (S3 mailbox, FAISS snapshots) ──────────────────────────────────────
 @dataclass
 class ObjectInfo:

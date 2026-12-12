@@ -6,9 +6,11 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers: Record<string, string> = { ...(init.headers as Record<string, string>) };
+  // X-Requested-With: the server refuses changes without it (CSRF protection for the session cookie)
+  const headers: Record<string, string> = { "X-Requested-With": "genie", ...(init.headers as Record<string, string>) };
   if (init.body && !(init.body instanceof FormData)) headers["Content-Type"] = "application/json";
-  const res = await fetch(`/api/v1${path}`, { ...init, headers });
+  const res = await fetch(`/api/v1${path}`, { ...init, headers, credentials: "same-origin" });
+  if (res.status === 401 && !path.startsWith("/auth/")) window.dispatchEvent(new Event("genie:signed-out"));
   if (!res.ok) {
     let msg = res.statusText;
     try {
@@ -173,3 +175,8 @@ export interface IncidentDetail extends IncidentSummary {
   run: { parent_run_id: string | null; bot_version: string; machine: string; exit_code: number | null;
          last_step: string; write_step_reached: boolean; started_at: string; ended_at: string; source_key: string } | null;
 }
+
+export type Role = "viewer" | "admin" | "manager";
+export interface Me { user_id: string; display_name: string; role: Role; auth_mode: "dev" | "trusted_header" | "login";
+                      expires_at: string | null; env: Meta["env"] }
+export interface AuthInfo { env: Meta["env"]; version: string; auth_mode: Me["auth_mode"] }

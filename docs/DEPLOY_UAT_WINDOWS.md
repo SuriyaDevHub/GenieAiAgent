@@ -18,14 +18,14 @@ this guide, so note every difference you find and fix this document.
  GenieGuard ──S3 (uat/ prefix)──────────► Genie AI service (one Python process)   ──────────► SQL Server (GenieAI_UAT)
                                            ├─ API + web console  127.0.0.1:8000    ──────────► S3 bucket, uat/ prefix
  Reviewers' browsers ─HTTPS 443─► IIS ────►├─ S3 intake poller (every 20 s)        ──────────► AI platform (OpenAM → DSP → GPT / embeddings)
-          (Windows sign-in,                ├─ integrations worker (every 15 s)     ──────────► gojira TEST project
-           AD group check)                 └─ FAISS index  D:\genie-ai\data\index  ──────────► Microsoft Graph (email, user lookup)
+          (login page,                     ├─ integrations worker (every 15 s)     ──────────► gojira TEST project
+           AD group → role)               └─ FAISS index  D:\genie-ai\data\index  ──────────► Microsoft Graph (email, user lookup)
 ```
 
 | Piece | Runs as | Notes |
 |---|---|---|
 | **Genie AI service** | Windows service `GenieAI-UAT`, wrapped by WinSW, running as a gMSA | **Must be exactly one process** (`--workers 1`). The S3 poller and the integrations worker run inside it; two copies would process each incident twice. |
-| **IIS site** | IIS, HTTPS 443 | Handles Windows sign-in and the AD group check, then forwards requests to `127.0.0.1:8000`. It passes the signed-in user to the service in the `X-Genie-User` header. |
+| **IIS site** | IIS, HTTPS 443 | Provides HTTPS and forwards requests to `127.0.0.1:8000`. Users sign in on the console's own **login page**: the service checks the password with the SSO token URL and gives the role (viewer, admin, manager) from the user's AD groups. |
 | **SQL Server database** | `GenieAI_UAT` | Holds incidents, the review queue, tickets, notifications, the audit trail and pilot settings. Tables are created when the service first starts. |
 | **Data folder** | `D:\genie-ai\data` | Holds the FAISS index versions and temporary uploads. It contains no raw logs. |
 
@@ -58,7 +58,7 @@ Several of these take more than a week to come back, and the Christmas break is 
 | R2 | **gMSA** `svc-genie-uat$`, allowed to sign in on the UAT server ("Log on as a service") | AD team | service, SQL login |
 | R3 | **SQL Server database** `GenieAI_UAT` (the name must contain `uat`, which the service checks) with a login for the gMSA (§5) | DBA | data |
 | R4 | **DNS name + TLS certificate** for the console, e.g. `genie-ai-uat.<domain>`, from the internal CA | Server / PKI team | IIS |
-| R5 | **AD group** `GG-GenieAI-Console-UAT` containing the Genie AI team and the L2 reviewers | AD team | sign-in |
+| R5 | **Three AD groups** for the console roles: *viewer* (dashboard, incidents), *admin* (L2 production support and the Genie bot team), *manager* (knowledge base, embeddings, pilot control). Also the **SSO token URL** for UAT | AD / identity team | sign-in |
 | R6 | **Firewall rules** listed in §10 | Network team | integrations |
 | R7 | **S3 access** for the service: read/write on `s3://<bucket>/uat/*`, ideally through IAM Roles Anywhere | Cloud team | intake |
 | R8 | **AI platform** service account, use case ID, and a DSP sample request | AI platform team | triage, embeddings |
@@ -88,8 +88,8 @@ C:\Python313\python.exe --version
 # 3.3 Microsoft ODBC Driver 18 for SQL Server
 msiexec /i msodbcsql.msi /quiet IACCEPTMSODBCSQLLICENSETERMS=YES
 
-# 3.4 IIS with Windows Authentication, then URL Rewrite 2.1 and ARR 3.0 (MSIs from Microsoft)
-Install-WindowsFeature Web-Server, Web-Windows-Auth, Web-Http-Logging, Web-Filtering -IncludeManagementTools
+# 3.4 IIS, then URL Rewrite 2.1 and ARR 3.0 (MSIs from Microsoft)
+Install-WindowsFeature Web-Server, Web-Http-Logging, Web-Filtering -IncludeManagementTools
 msiexec /i rewrite_amd64_en-US.msi /quiet
 msiexec /i requestRouter_amd64.msi /quiet
 
@@ -202,7 +202,8 @@ Start from `deploy/windows/uat.env.example` and replace every `<placeholder>`. T
 | Setting | UAT value | Why |
 |---|---|---|
 | `GENIE_ENV` | `uat` | Turns on the UAT safety checks and the `[UAT]` prefix on email subjects. |
-| `GENIE_AUTH_MODE` | `trusted_header` | **Required.** The service refuses to start in UAT with the dev sign-in. |
+| `GENIE_AUTH_MODE` | `login` | **Required.** Users sign in on the login page. The service refuses to start in UAT with the dev sign-in. |
+| `GENIE_SSO_TOKEN_URL` / `GENIE_ROLE_GROUPS` | the UAT token URL; the three AD groups | Without both, the service refuses to start (nobody could sign in). |
 | `GENIE_DATABASE_URL` | contains `GenieAI_UAT` | The service refuses to start if UAT points at a database whose name contains `prod`. |
 | `GENIE_S3_PREFIX` | `uat/` | UAT and PROD never read each other's incidents. |
 | `GENIE_NOTIFY_ALLOWLIST` | `["<uat-test-mailbox>"]` | **UAT must never email real users.** Anyone else is redirected to `GENIE_NOTIFY_REDIRECT_TO`. Real email without an allow-list stops the service at startup. |
@@ -267,11 +268,11 @@ Key points of the service definition:
 - `python -m uvicorn genie_ai.api.main:app --app-dir D:\genie-ai\current\src --host 127.0.0.1 --port 8000 --workers 1`
 - The working folder is `D:\genie-ai\config`, so that `.env` is read from there.
 - Restarts after 10 s, then 30 s, then 2 min if the process crashes. Logs roll daily and are kept for 30 days.
-- **127.0.0.1 only.** This is a security requirement, not a default: the service trusts the `X-Genie-User` header,
+- **127.0.0.1 only.** This is a security requirement, not a default: users must reach the service through IIS and HTTPS,
   so only IIS on the same machine may be able to reach it.
 
 If the service stops straight away, look in `GenieAI-UAT.err.log`. The startup safety check prints one clear line,
-for example `UAT/PROD need GENIE_AUTH_MODE=trusted_header`.
+for example `GENIE_AUTH_MODE=login needs GENIE_SSO_TOKEN_URL`.
 
 ---
 
@@ -294,15 +295,26 @@ Remove-WebBinding -Name "Default Web Site" -Port 80 -ErrorAction SilentlyContinu
 ```
 
 What `web.config` does:
-- **Windows Authentication on, anonymous access off,** and only the `GG-GenieAI-Console-UAT` group is allowed in.
-  Change `CORP\` to your domain.
-- **Sets `X-Genie-User` from `{LOGON_USER}` and clears `X-Dev-User`.** Whatever the browser sends is overwritten,
-  so users can't pretend to be someone else.
+- **No Windows sign-in at IIS.** Anonymous access is on, because users sign in on the console's login page.
+- Clears the `X-Genie-User` and `X-Dev-User` headers, so a browser can never send them through.
 - Forwards everything to `http://127.0.0.1:8000`, allows uploads up to 100 MB (for the Jira CSV), and adds standard
   security headers.
 
-The service turns `CORP\L2.Reviewer` into `l2.reviewer` for the audit trail. `GENIE_AUTH_ALLOWED_USERS` can add a
-second, narrower allow-list. Leave it empty to rely on the AD group.
+**Sign-in and roles.** On the login page the user enters their company username and password. The service sends
+them to `GENIE_SSO_TOKEN_URL` (password grant) and reads the `authorities` list (AD groups) from the token. The
+highest matching role is used:
+
+| Role | AD group setting | Can use |
+|---|---|---|
+| viewer | `GENIE_ROLE_GROUPS.viewer` | Dashboard, Incidents (read only), Systems & outages |
+| admin | `GENIE_ROLE_GROUPS.admin` | L2 production support and the Genie bot team: everything a viewer can, plus Review queue, tickets, outages, notifications, Log Lab, Search test, Integrations, Audit log |
+| manager | `GENIE_ROLE_GROUPS.manager` | Everything, including Jira imports, KB documents, Embeddings & index, rules, Pilot control and the report export |
+
+- Passwords and tokens are never stored or logged.
+- The session is a secure, HttpOnly cookie. It lasts 8 hours and ends after 30 minutes without activity.
+- After 5 failed sign-ins in 15 minutes, that username is locked for 15 minutes.
+- Sign-ins, refusals and sign-outs are recorded in the audit log.
+- The login page shows **UAT** in orange, so nobody mistakes it for PROD.
 
 ---
 
@@ -330,7 +342,7 @@ Work through the steps in order, and only move on when a step passes.
 |---|---|---|
 | 1 | Service starts (§8) | The log shows `Application startup complete`, and SQL Server now contains the 18 tables in schema `genie_ai`. |
 | 2 | `deploy\windows\smoke-test.ps1 -Site https://genie-ai-uat.<domain>` | All 8 checks pass: service running, health, database, **401 without sign-in**, sign-in through IIS shows `env=uat`, UI loads, integrations status, port 8000 local only. |
-| 3 | Open the console in a browser while **not** in the AD group | Access denied (401 or 403). |
+| 3 | Sign in as a user in **none** of the three AD groups, then as one user per role | No group: "You don't have access to Genie AI". Viewer sees only Incidents, Systems & outages and Dashboard; admin also the L2 pages; manager everything. Each sign-in is in the Audit log. |
 | 4 | **Integrations** page → test Jira, email and the user lookup | Jira: the service account and TEST project are found. Email: a test message reaches the **UAT test mailbox only**. Lookup: one pilot user's employee number resolves to an email address. |
 | 5 | **Embeddings** page → *Test AI platform connection* | One masked sentence is embedded, and the token count and cost are shown (this proves OpenAM → DSP → model works). |
 | 6 | **Jira imports** → upload the reference export → process → **Embeddings** → build the index → **Search test** | The index has a version number and searching for a known error finds the right past tickets. Activate the new index version. |
@@ -423,8 +435,10 @@ Raw logs stay in S3 under the bucket's own retention policy. The service doesn't
 | `Login failed for user 'CORP\<server>$'` | The service runs as LocalSystem, not the gMSA | Repeat `sc.exe config … obj=` (§8). |
 | SSL certificate errors on S3, Jira or the AI platform | Internal CA missing from `corp-ca.pem`, or proxy TLS inspection | Add the root and intermediate certificates and check `GENIE_CA_BUNDLE` and `AWS_CA_BUNDLE`. |
 | Browser shows 502.3 | Service not running, or ARR proxy not enabled | `Get-Service GenieAI-UAT`; repeat §9.1. |
-| Console says *Not signed in* (401) everywhere | The rewrite rule isn't setting the header (server variable not allowed) | Repeat §9.2. Check that Windows Authentication is on for the site. |
-| 403 *Not allowed* | The user isn't in `GENIE_AUTH_ALLOWED_USERS` | Empty that list or add the user. Use the AD group as the main control. |
+| Login page says *Sign-in service unavailable* | `GENIE_SSO_TOKEN_URL` wrong, firewall, or the internal CA missing from `corp-ca.pem` | Check the URL and §10, and test the token URL from the server. |
+| Login works but the user gets *You don't have access* | None of their `authorities` matches `GENIE_ROLE_GROUPS` | Compare the group names exactly (case doesn't matter). The audit log shows `auth.denied`. |
+| Signed out after every click | The browser refuses the Secure cookie because the site isn't on HTTPS | Always use `https://`; UAT and PROD set the Secure flag. |
+| 403 *Your role (…) cannot do this* | The page or action needs a higher role | Expected; add the user to the right AD group, then sign in again. |
 | Incidents aren't picked up | `GENIE_INTAKE_ENABLED` is false, the S3 prefix differs from GenieGuard's, or S3 access is denied | Integrations → status; check that the prefix is `uat/` on both sides. |
 | A user received a UAT email | Should be impossible (allow-list) | **Stop the service, tell security**, check `GENIE_NOTIFY_ALLOWLIST`, and see the Notifications page for what was sent. |
 
@@ -437,7 +451,7 @@ Raw logs stay in S3 under the bucket's own retention policy. The service doesn't
 | U-1 | **The Windows steps are untested.** This guide, the WinSW file, `web.config` and the smoke-test script were written but never run on Windows. | The first install will find small errors. | Allow a full day for the first install. Fix this guide as you go. |
 | U-2 | **SQL Server is untested** (only SQLite so far) | Possible type or SQL differences on first start | §11 step 1; developer available on install day. |
 | U-3 | **No database migrations** | Schema changes need SQL applied by hand | Release notes carry the SQL. Add Alembic before PROD. |
-| U-4 | **Console sign-in relies on IIS + the AD group**, not Entra ID SSO | Fine for UAT, as long as port 8000 stays local | Entra SSO before PROD (BUILD_PLAN U1). |
-| U-5 | **Everyone signed in has full rights** (no separate reviewer and admin roles) | Any reviewer can change pilot switches. Every change is in the audit log. | Keep the AD group small. Add roles before PROD. |
+| U-4 | **The token's signature isn't checked.** Safe only because the service gets it directly from the token URL over verified TLS | Never set `GENIE_VERIFY_TLS=false` | Keep the CA bundle correct. |
+| U-5 | **The failed-login count is kept in memory** | A restart resets the lockout counters | Acceptable for one service process. |
 | U-6 | **One process, one server** | No high availability. A restart pauses intake for about 30 s, and GenieGuard falls back to "email support". | Acceptable for the POC. |
 | U-7 | **WinSW approval** may take time | Blocks §8 | Ask now (R11). NSSM or a Scheduled Task are fallbacks. |

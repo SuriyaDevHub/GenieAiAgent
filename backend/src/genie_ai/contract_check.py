@@ -19,6 +19,7 @@ CONTRACT: dict[str, dict[str, list[str]]] = {
     "jira": {"JiraClient": []},
     "graph": {"send_mail": ["to", "subject", "html"], "find_user": ["odata_filter"], "check_signin": []},
     "http": {"make_client": ["timeout"], "safe_error": ["service", "r"]},
+    "sso": {"authenticate": ["username", "password"]},
 }
 METHODS: dict[tuple[str, str], dict[str, list[str]]] = {
     ("llm", "ChatClient"): {"complete": ["system", "user"]},
@@ -27,7 +28,8 @@ METHODS: dict[tuple[str, str], dict[str, list[str]]] = {
                              "attach": ["key", "filename", "data"]},
 }
 KEYWORD_ONLY = {("llm", "ChatClient", "complete"): {"max_tokens", "temperature", "json_mode"}}
-SHARED_ERRORS = {"http": ["IntegrationError"], "ai_auth": ["AiAuthError"], "llm": ["ChatError", "AiAuthError"]}
+SHARED_ERRORS = {"http": ["IntegrationError"], "ai_auth": ["AiAuthError"], "llm": ["ChatError", "AiAuthError"],
+                 "sso": ["AuthFailed", "IntegrationError"]}
 
 
 def _params(fn) -> list[inspect.Parameter]:
