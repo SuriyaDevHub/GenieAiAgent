@@ -204,10 +204,11 @@ def test_bucket_names_can_come_from_passkeys_and_are_hidden(genie_auth):
     assert "value-of" not in json.dumps(st)
 
 
-def test_fetch_logs_scans_a_date_range_per_task_and_processes_on_click():
+def test_fetch_logs_scans_a_date_range_per_task_and_processes_on_click(monkeypatch):
     """DEV/UAT: test logs in old month folders are found by date range, counted per task, processed on click."""
     import time
 
+    monkeypatch.setenv("GENIE_INTAKE_STRICT_FILE_NAMES", "true")
     from fastapi.testclient import TestClient
 
     from genie_ai.api.main import create_app
@@ -254,6 +255,7 @@ def test_fetch_logs_with_bot_folder_in_the_prefix(monkeypatch):
     from genie_ai.intake import log_scan, poller
 
     monkeypatch.setenv("GENIE_INTAKE_LOG_PREFIX", "BOT_LOG/ZQ")
+    monkeypatch.setenv("GENIE_INTAKE_STRICT_FILE_NAMES", "true")
     monkeypatch.setenv("GENIE_LOG_KEY_PATTERN", "{task}/{year}/{month}/{user_id}_Log_{started:%d%b%Y %I.%M.%S_%p}.txt")
     get_settings.cache_clear()
     reset_store()
@@ -294,6 +296,7 @@ def test_fetch_logs_when_the_endpoint_returns_no_folder_list(monkeypatch, tmp_pa
     sc = log_scan.scan(date(2024, 9, 1), date(2024, 9, 30))
     assert [(t["bot"], t["task"], t["found"]) for t in sc["tasks"]] == [("IM", "Bond Set-up", 1)]
     assert sc["diagnostics"]["flat_listing"] is True and sc["diagnostics"]["store"]["type"] == "NoFolders"
+    assert sc["tasks"][0]["found"] == 1
     monkeypatch.undo()
     get_settings.cache_clear()
 
@@ -348,3 +351,37 @@ def test_log_key_with_an_empty_task_folder_still_parses():
     p = LogKeyPattern("{task}/{year}/{month}/{user_id}_Log_{started:%d%b%Y %I.%M.%S_%p}.txt")
     lk = p.parse(relative_key("BOT_LOG/IM//2026/November/90000001_Log_05Nov2026 02.10.11_PM.txt", "BOT_LOG/IM/"))
     assert (lk.task, lk.user_id, lk.started_at) == ("", "90000001", "2026-11-05T14:10:11")
+
+
+def test_dev_scan_counts_logs_without_a_run_time_in_the_name(monkeypatch, tmp_path):
+    """DEV/UAT: no run-time check – any .txt under <year>/<month>/ counts; PROD stays strict."""
+    from datetime import date
+
+    from genie_ai.intake import log_scan, poller
+
+    from genie_ai.contracts import ObjectInfo
+
+    class EmptyTaskFolder(LocalStore):  # S3 keys like BOT_LOG/IM//2024/… (a local folder cannot be empty)
+        def list(self, prefix):
+            return [ObjectInfo(key=o.key.replace("IM/_none_/", "IM//"), last_modified=o.modified)
+                    for o in super().list(prefix)]
+
+    store = EmptyTaskFolder(tmp_path)
+    store.put("BOT_LOG/IM/_none_/2024/August/_90000014_Log File.txt", ERROR_LOG, "text/plain")
+    store.put("BOT_LOG/IM/_none_/2024/November/90000015_Log_05Nov2024 02.10.11_PM.txt", ERROR_LOG, "text/plain")
+    store.put("BOT_LOG/IM/Bond Set-up/2024/November/oddly named.txt", ERROR_LOG, "text/plain")
+    monkeypatch.setenv("GENIE_INTAKE_LOG_PREFIX", "BOT_LOG/IM/")
+    monkeypatch.setenv("GENIE_LOG_KEY_PATTERN", "{task}/{year}/{month}/{user_id}_Log_{started:%d%b%Y %I.%M.%S_%p}.txt")
+    get_settings.cache_clear()
+    monkeypatch.setattr(log_scan, "get_log_store", lambda s: store)
+    poller._folders.clear()
+    sc = log_scan.scan(date(2024, 8, 1), date(2024, 11, 30))
+    assert sorted((t["task"], t["found"]) for t in sc["tasks"]) == [("", 2), ("Bond Set-up", 1)]
+    assert sc["unmatched"] == 0
+    assert [t["found"] for t in log_scan.scan(date(2024, 11, 1), date(2024, 11, 30))["tasks"]] == [1, 1]
+    monkeypatch.setenv("GENIE_INTAKE_STRICT_FILE_NAMES", "true")
+    get_settings.cache_clear()
+    strict = log_scan.scan(date(2024, 8, 1), date(2024, 11, 30))
+    assert [(t["task"], t["found"]) for t in strict["tasks"]] == [("", 1)] and strict["unmatched"] == 2
+    monkeypatch.undo()
+    get_settings.cache_clear()

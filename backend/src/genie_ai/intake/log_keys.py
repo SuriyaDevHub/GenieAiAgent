@@ -28,6 +28,7 @@ class LogKey:
     task: str = ""
     user_id: str = ""
     started_at: str = ""  # ISO, from the file name when the pattern has {started:…}
+    period: str = ""  # YYYY-MM from the year / month folders (lenient matching)
 
 
 def _date_values(d: datetime) -> dict[str, str]:
@@ -100,6 +101,28 @@ class LogKeyPattern:
                     nxt.extend((prefix + f + "/", d) for f in folders if rx.match(f))
             current = nxt
         return sorted({p for p, _ in current})
+
+
+_MONTHS = {m.lower(): i for i, m in enumerate(calendar.month_name) if m}
+_MONTHS.update({m.lower(): i for i, m in enumerate(calendar.month_abbr) if m})
+_USER = re.compile(r"^_?(\d{4,})")
+
+
+def parse_lenient(key: str) -> LogKey | None:
+    """DEV/UAT: any .txt/.log under …/<year>/<month>/ counts – no run-time check on the file name.
+
+    task = the folders before the year (may be empty), user = leading digits of the file name, period = year-month."""
+    segs = key.strip().split("/")
+    if len(segs) < 3 or not segs[-1].lower().endswith((".txt", ".log")):
+        return None
+    for i in range(len(segs) - 2, 0, -1) if len(segs) > 2 else []:
+        year, month = segs[i - 1], segs[i]
+        mnum = _MONTHS.get(month.lower()) or (int(month) if month.isdigit() and 1 <= int(month) <= 12 else 0)
+        if len(year) == 4 and year.isdigit() and mnum:
+            task = "/".join(x for x in segs[:i - 1] if x)
+            m = _USER.match(segs[-1])
+            return LogKey(task=task, user_id=m.group(1) if m else "", period=f"{year}-{mnum:02d}")
+    return None
 
 
 def relative_key(key: str, base: str) -> str:

@@ -19,7 +19,7 @@ from genie_ai import bot_tasks, secrets
 from genie_ai.config import get_settings
 from genie_ai.connectors.storage import get_log_store
 from genie_ai.db import Incident, IntakeObject, session_scope
-from genie_ai.intake.log_keys import LogKeyPattern, default_bot, relative_key
+from genie_ai.intake.log_keys import LogKeyPattern, default_bot, parse_lenient, relative_key
 from genie_ai.intake.poller import _folders, log_run_id, poller, process_log
 
 log = logging.getLogger("genie_ai.intake")
@@ -74,8 +74,10 @@ def candidates(d_from: date, d_to: date, bot: str | None = None, task: str | Non
     pattern = LogKeyPattern(s.log_key_pattern)
     fallback_bot = default_bot(base, s.log_key_pattern)
     _folders.ttl_s = s.intake_folder_cache_s
-    prefixes = pattern.scan_prefixes(store, base, datetime.now(UTC), _folders, months=_months(d_from, d_to))
-    flat = False
+    if not s.strict_file_names:  # DEV/UAT: every file under the folder, whatever the folder layout
+        prefixes, flat = [base], True
+    else:
+        prefixes, flat = pattern.scan_prefixes(store, base, datetime.now(UTC), _folders, months=_months(d_from, d_to)), False
     if not prefixes:  # some S3-compatible stores return no folder list (Delimiter) – read the files directly
         prefixes, flat = [base], True
     found, unmatched, listed, outside = [], 0, 0, 0
@@ -88,15 +90,21 @@ def candidates(d_from: date, d_to: date, bot: str | None = None, task: str | Non
             listed += 1
             if len(raw) < 2:
                 raw.append(re.sub(r"\d", "#", obj.key))
-            lk = pattern.parse(relative_key(obj.key, base))
+            rel = relative_key(obj.key, base)
+            lk = pattern.parse(rel) or (None if s.strict_file_names else parse_lenient(rel))
             if lk is None:
                 unmatched += 1
                 if len(examples) < 3:
                     examples.append(re.sub(r"\d", "#", relative_key(obj.key, base)))  # shape only – no employee ids
                 continue
             lk.bot = lk.bot or fallback_bot
-            when = date.fromisoformat(lk.started_at[:10]) if lk.started_at else obj.modified.date()
-            if not (d_from <= when <= d_to):
+            if lk.started_at:
+                inside = d_from <= date.fromisoformat(lk.started_at[:10]) <= d_to
+            elif lk.period:  # month folder overlaps the range
+                inside = f"{d_from:%Y-%m}" <= lk.period <= f"{d_to:%Y-%m}"
+            else:
+                inside = d_from <= obj.modified.date() <= d_to
+            if not inside:
                 outside += 1
             elif _same(lk.bot, bot) and _same(lk.task, task):
                 found.append((obj, lk))

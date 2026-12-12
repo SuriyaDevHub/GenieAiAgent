@@ -136,7 +136,10 @@ class Settings(BaseSettings):
     intake_scan_days: int = 2  # recent mode
     # Process bot-folder logs on the poller's timer. Empty = off in dev/uat (click "Process"), on in prod.
     intake_auto_process: bool | None = None
-    intake_process_limit: int = 50  # most logs one "Process" click handles
+    intake_process_limit: int = 50
+    # File names must match GENIE_LOG_KEY_PATTERN exactly (run time included). Empty = strict in prod only;
+    # dev/uat accept any .txt/.log under <year>/<month>/ (Genie test logs).
+    intake_strict_file_names: bool | None = None  # most logs one "Process" click handles
     llm_est_tokens_per_call: int = 2500  # for the cost estimate shown before processing
 
     # ── Triage ────────────────────────────────────────────────────────────────
@@ -270,6 +273,10 @@ class Settings(BaseSettings):
     @property
     def scan_mode(self) -> str:
         return self.intake_scan_mode or ("recent" if self.env == "prod" else "range")
+
+    @property
+    def strict_file_names(self) -> bool:
+        return self.intake_strict_file_names if self.intake_strict_file_names is not None else self.env == "prod"
 
     @property
     def auto_process_logs(self) -> bool:
