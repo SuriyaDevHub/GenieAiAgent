@@ -167,6 +167,11 @@ class Settings(BaseSettings):
     jira_issue_type: str = "Bug"
     jira_labels: list[str] = ["genie-ai"]
     jira_components: list[str] = []
+    # Create every ticket under this epic, e.g. GENAI-123 (must be in jira_project_key). Blank = no epic.
+    jira_epic_key: str = ""
+    # Jira Server / Data Center: the "Epic Link" custom field id, e.g. customfield_10008 (see /rest/api/2/field).
+    # Blank = Jira Cloud style: the epic is set as "parent".
+    jira_epic_link_field: str = ""
     jira_priority_urgent: str = ""  # Jira priority name for "urgent" requests, e.g. High; blank = project default
     # auto    = a submitted ticket request is created in Jira straight away (the user already reviewed it)
     # approve = Genie L2 clicks "Create in Jira" in the console first
@@ -276,6 +281,9 @@ class Settings(BaseSettings):
             unknown = set(self.role_groups) - {"manager", "admin", "viewer"}
             if unknown:
                 raise RuntimeError(f"GENIE_ROLE_GROUPS has unknown roles: {sorted(unknown)}")
+        if self.jira_epic_key and self.jira_project_key and not self.jira_epic_key.upper().startswith(
+                self.jira_project_key.upper() + "-"):
+            raise RuntimeError(f"GENIE_JIRA_EPIC_KEY {self.jira_epic_key} is not in project {self.jira_project_key}")
         if self.passkey_map():
             if not self.genie_auth_url:
                 raise RuntimeError("GENIE_PASSKEYS / GENIE_OPENAM_PASSKEY need GENIE_GENIE_AUTH_URL")

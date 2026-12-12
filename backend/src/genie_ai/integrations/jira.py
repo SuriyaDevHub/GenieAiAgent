@@ -133,6 +133,11 @@ def build_fields(inc: Incident, run: Run | None, tr: TicketRequest, preview: boo
     }
     if s.jira_components:
         fields["components"] = [{"name": c} for c in s.jira_components]
+    if s.jira_epic_key:  # Server/DC: Epic Link custom field; Cloud: parent
+        if s.jira_epic_link_field:
+            fields[s.jira_epic_link_field] = s.jira_epic_key
+        else:
+            fields["parent"] = {"key": s.jira_epic_key}
     if tr.urgency == "urgent" and s.jira_priority_urgent:
         fields["priority"] = {"name": s.jira_priority_urgent}
     return fields

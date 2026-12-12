@@ -261,7 +261,7 @@ def test_integration_api_status_and_tests_hide_secrets(services):
         assert st.status_code == 200 and "jira-pat" not in st.text and "graph-secret" not in st.text
         assert st.json()["email"]["allowlist_applies"] is True
         assert c.post("/api/v1/integrations/jira/test").json() == {"ok": True, "account": "svc-genie",
-                                                                   "project": "Genie L2", "issue_types": ["Bug"]}
+                                                                   "project": "Genie L2", "issue_types": ["Bug"], "epic": None}
         e = c.post("/api/v1/integrations/email/test", json={"to": "someone@company.test"}).json()
         assert e["status"] == "sent" and e["recipients"] == ["qa@allowed.test"] and e["redirected"] == 1
         dt = c.post("/api/v1/integrations/directory/test", json={"user_id": "u1"}).json()
@@ -291,3 +291,25 @@ def test_ticket_preview_stays_masked_and_simulate_requests_it(services):
         assert c.get(f"/api/v1/incidents/{inc_id}/ticket-preview").json()["draft"] is False
     with session_scope() as s:  # leave nothing pending for the other tests
         s.scalar(select(TicketRequest).where(TicketRequest.run_id == run_id)).status = "rejected"
+
+
+def test_tickets_go_under_the_epic(services, monkeypatch):
+    from genie_ai.integrations.jira import build_fields
+
+    run_id = rid()
+    raw = log("[ERROR] : System.InvalidOperationException: Sequence contains no elements;")
+    process_run(run_id, {"bot": "BOT_EP", "user_id": "u1"}, raw)
+    with session_scope() as s:
+        inc = s.scalar(select(Incident).where(Incident.run_id == run_id))
+        tr = TicketRequest(incident_id=inc.id, run_id=run_id, user_id="u1", comments_raw="", comments_masked="")
+        monkeypatch.setenv("GENIE_JIRA_EPIC_KEY", "GEN-42")
+        monkeypatch.setenv("GENIE_JIRA_EPIC_LINK_FIELD", "customfield_10008")
+        get_settings.cache_clear()
+        assert build_fields(inc, None, tr, preview=True)["customfield_10008"] == "GEN-42"
+        monkeypatch.setenv("GENIE_JIRA_EPIC_LINK_FIELD", "")
+        get_settings.cache_clear()
+        assert build_fields(inc, None, tr, preview=True)["parent"] == {"key": "GEN-42"}
+    monkeypatch.setenv("GENIE_JIRA_EPIC_KEY", "OTHER-1")
+    get_settings.cache_clear()
+    with pytest.raises(RuntimeError, match="not in project"):
+        get_settings().safety_check()

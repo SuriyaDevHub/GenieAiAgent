@@ -247,7 +247,7 @@ function FollowUp({ detail }: { detail: Detail }) {
 type Preview = {
   draft: boolean; recommended: boolean; duplicate_of: string | null; project: string; issue_type: string;
   jira_enabled: boolean; summary: string; description: string; labels: string[]; priority: string;
-  components: string[]; unmask_types: string[]; attach_raw_log: boolean;
+  components: string[]; unmask_types: string[]; attach_raw_log: boolean; epic: string;
 };
 
 function TicketPreview({ detail }: { detail: Detail }) {
@@ -281,7 +281,7 @@ function TicketPreview({ detail }: { detail: Detail }) {
       {open && v && (
         <>
           <table className="t" style={{ marginTop: 8 }}><tbody>
-            <tr><th>Project / type</th><td>{v.project || <span className="muted">(GENIE_JIRA_PROJECT_KEY not set)</span>} · {v.issue_type}{v.priority ? ` · priority ${v.priority}` : ""}{v.components.length ? ` · ${v.components.join(", ")}` : ""}</td></tr>
+            <tr><th>Project / type</th><td>{v.project || <span className="muted">(GENIE_JIRA_PROJECT_KEY not set)</span>} · {v.issue_type}{v.priority ? ` · priority ${v.priority}` : ""}{v.components.length ? ` · ${v.components.join(", ")}` : ""}{v.epic ? ` · under epic ${v.epic}` : ""}</td></tr>
             <tr><th>Summary</th><td><strong><Masked text={v.summary} /></strong></td></tr>
             <tr><th>Labels</th><td className="mono">{v.labels.join("  ")}</td></tr>
           </tbody></table>

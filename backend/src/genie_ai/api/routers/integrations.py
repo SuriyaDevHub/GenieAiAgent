@@ -39,7 +39,9 @@ def status() -> dict:
     return {
         "env": s.env,
         "jira": {"enabled": s.jira_enabled, "base_url": s.jira_base_url, "project": s.jira_project_key,
-                 "auth": s.jira_auth, "credentials_set": bool(s.jira_pat if s.jira_auth == "pat" else s.jira_password),
+                 "auth": s.jira_auth, "epic": s.jira_epic_key, "epic_link_field": s.jira_epic_link_field or "parent",
+                 "username": _shown(s, "jira_username") if s.jira_auth == "basic" else "",
+                 "credentials_set": bool(s.jira_pat if s.jira_auth == "pat" else s.jira_password),
                  "create_mode": s.jira_create_mode, "link_duplicates": s.jira_link_duplicates,
                  "attach_raw_log": s.jira_attach_raw_log, "add_watcher": s.jira_add_watcher,
                  "sync_interval_s": s.jira_sync_interval_s, "tickets": tickets, "failed_requests": failed_requests},
@@ -82,10 +84,20 @@ def jira_test(user: User = Depends(current_user)) -> dict:
     try:
         c = JiraClient()
         me, proj = c.myself(), c.project()
+        epic = None
+        s = get_settings()
+        if s.jira_epic_key:
+            found = c.search(f'key = "{s.jira_epic_key}"', fields="issuetype,summary,status", limit=1)
+            if not found:
+                return {"ok": False, "error": f"Epic {s.jira_epic_key} not found (or no permission to see it)"}
+            f = found[0].get("fields", {})
+            epic = {"key": s.jira_epic_key, "summary": f.get("summary", ""),
+                    "type": (f.get("issuetype") or {}).get("name", ""), "status": (f.get("status") or {}).get("name", ""),
+                    "link_field": s.jira_epic_link_field or "parent"}
     except IntegrationError as e:
         return {"ok": False, "error": str(e)}
     return {"ok": True, "account": me.get("name") or me.get("displayName", ""), "project": proj.get("name", ""),
-            "issue_types": [t.get("name") for t in proj.get("issueTypes", [])][:20]}
+            "issue_types": [t.get("name") for t in proj.get("issueTypes", [])][:20], "epic": epic}
 
 
 class EmailTestIn(BaseModel):
@@ -182,7 +194,7 @@ def ticket_preview(incident_id: int) -> dict:
             tr = TicketRequest(incident_id=incident_id, run_id=inc.run_id, source="user", urgency="normal",
                                user_id=run.user_id if run else "", comments_raw="", comments_masked="")
         fields = jira.build_fields(inc, run, tr, preview=True)
-        duplicate = jira._open_duplicate(inc.bot or "unknown bot", inc.signature or "")
+        duplicate = jira._open_duplicate(inc.bot or "unknown bot", inc.signature or "", inc.task or "")
         recommended = bool(((inc.decision or {}).get("ticket") or {}).get("recommended"))
     return {
         "draft": draft, "recommended": recommended, "duplicate_of": duplicate,
@@ -190,6 +202,7 @@ def ticket_preview(incident_id: int) -> dict:
         "summary": fields["summary"], "description": fields["description"], "labels": fields["labels"],
         "priority": (fields.get("priority") or {}).get("name", ""),
         "components": [c["name"] for c in fields.get("components", [])],
+        "epic": s.jira_epic_key,
         "unmask_types": s.jira_unmask_types,
         "attach_raw_log": s.jira_attach_raw_log,
     }

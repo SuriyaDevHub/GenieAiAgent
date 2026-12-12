@@ -6,7 +6,8 @@ import { ErrorBar, Kpi } from "./common";
 
 interface Status {
   env: string;
-  jira: { enabled: boolean; base_url: string; project: string; auth: string; credentials_set: boolean; create_mode: string;
+  jira: { enabled: boolean; base_url: string; project: string; auth: string; credentials_set: boolean;
+          epic: string; epic_link_field: string; username: string; create_mode: string;
           link_duplicates: boolean; attach_raw_log: boolean; add_watcher: boolean; sync_interval_s: number;
           tickets: Record<string, number>; failed_requests: number };
   email: { provider: string; sender: string; configured: boolean; allowlist: string[]; allowlist_applies: boolean;
@@ -27,7 +28,8 @@ export default function Integrations() {
   const qc = useQueryClient();
   const st = useQuery({ queryKey: ["integrations"], queryFn: () => api.get<Status>("/integrations/status"), refetchInterval: 15000 });
   const run = useMutation({ mutationFn: () => api.post("/integrations/run", {}), onSuccess: () => qc.invalidateQueries() });
-  const jiraTest = useMutation({ mutationFn: () => api.post<{ ok: boolean; error?: string; account?: string; project?: string; issue_types?: string[] }>("/integrations/jira/test", {}) });
+  const jiraTest = useMutation({ mutationFn: () => api.post<{ ok: boolean; error?: string; account?: string; project?: string; issue_types?: string[];
+    epic?: { key: string; summary: string; type: string; status: string } | null }>("/integrations/jira/test", {}) });
   const [to, setTo] = useState("");
   const mail = useMutation({ mutationFn: () => api.post<{ status: string; recipients?: string[]; redirected?: number; error?: string }>("/integrations/email/test", { to }),
                              onSuccess: () => qc.invalidateQueries({ queryKey: ["integrations"] }) });
@@ -97,7 +99,8 @@ export default function Integrations() {
           <table className="t"><tbody>
             <tr><th>Enabled</th><td>{yes(s.jira.enabled)}</td></tr>
             <tr><th>Server / project</th><td>{s.jira.base_url || "–"} · {s.jira.project || "–"}</td></tr>
-            <tr><th>Login</th><td>{s.jira.auth === "pat" ? "Personal access token" : "Username + password"} · {s.jira.credentials_set ? "set" : <Badge color="danger">missing</Badge>}</td></tr>
+            <tr><th>Epic</th><td>{s.jira.epic ? `${s.jira.epic} (via ${s.jira.epic_link_field})` : "none – tickets are not linked to an epic"}</td></tr>
+            <tr><th>Login</th><td>{s.jira.auth === "pat" ? "Personal access token" : `Username + password${s.jira.username ? ` (${s.jira.username})` : ""}`} · {s.jira.credentials_set ? "set" : <Badge color="danger">missing</Badge>}</td></tr>
             <tr><th>Creating tickets</th><td>{s.jira.create_mode === "auto" ? "Automatically after the user submits" : "After Genie L2 approves in the console"}</td></tr>
             <tr><th>Link duplicates</th><td>{yes(s.jira.link_duplicates)}</td></tr>
             <tr><th>Attach unmasked log</th><td>{yes(s.jira.attach_raw_log)}</td></tr>
@@ -111,7 +114,8 @@ export default function Integrations() {
           </div>
           <Button style={{ marginTop: 8 }} onClick={() => jiraTest.mutate()} disabled={jiraTest.isPending}>Test Jira connection</Button>
           {jiraTest.data && <MessageBar intent={jiraTest.data.ok ? "success" : "error"}><MessageBarBody>
-            {jiraTest.data.ok ? `Connected as ${jiraTest.data.account} · project "${jiraTest.data.project}" · issue types: ${jiraTest.data.issue_types?.join(", ")}` : jiraTest.data.error}
+            {jiraTest.data.ok ? `Connected as ${jiraTest.data.account} · project "${jiraTest.data.project}" · issue types: ${jiraTest.data.issue_types?.join(", ")}` +
+              (jiraTest.data.epic ? ` · epic ${jiraTest.data.epic.key} "${jiraTest.data.epic.summary}" (${jiraTest.data.epic.type}, ${jiraTest.data.epic.status})` : "") : jiraTest.data.error}
           </MessageBarBody></MessageBar>}
         </div>
 
