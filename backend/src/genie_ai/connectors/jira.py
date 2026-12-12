@@ -38,6 +38,8 @@ class JiraClient:
                 r = c.request(method, self.base + path, headers=headers, auth=self.auth, **kw)
         except httpx.HTTPError as e:
             raise IntegrationError(f"Jira unreachable ({type(e).__name__})") from None
+        if r.status_code == 400:
+            raise IntegrationError(f"Jira returned HTTP 400: {_jira_detail(r)}")
         if r.status_code not in ok:
             raise safe_error("Jira", r)
         return r
@@ -55,6 +57,34 @@ class JiraClient:
     def create(self, fields: dict) -> str:
         return self._req("POST", "/issue", ok=(200, 201), json={"fields": fields}).json()["key"]
 
+    def create_fields(self, issue_type: str) -> list[dict]:
+        """Fields on the create screen of `issue_type` in the project: [{id, name, required, has_default}].
+
+        Optional contract method (used by Test Jira connection). Jira DC 8.4+/9 and Cloud use the paged
+        createmeta endpoints; older Server falls back to the expand form."""
+        p = self.s.jira_project_key
+        try:
+            types = self._req("GET", f"/issue/createmeta/{p}/issuetypes", params={"maxResults": 100}).json()
+            types = types.get("values", types.get("issueTypes", [])) if isinstance(types, dict) else types
+            it = next((t for t in types if str(t.get("name", "")).lower() == issue_type.lower()), None)
+            if it is None:
+                raise IntegrationError(f"issue type '{issue_type}' is not available in project {p} "
+                                       f"(available: {', '.join(str(t.get('name')) for t in types)[:300]})")
+            got = self._req("GET", f"/issue/createmeta/{p}/issuetypes/{it['id']}", params={"maxResults": 200}).json()
+            raw = got.get("values", got.get("fields", [])) if isinstance(got, dict) else got
+            return [{"id": f.get("fieldId") or f.get("key"), "name": f.get("name", ""),
+                     "required": bool(f.get("required")), "has_default": bool(f.get("hasDefaultValue"))} for f in raw]
+        except IntegrationError as e:
+            if "HTTP 404" not in str(e) and "not found" not in str(e):
+                raise
+        meta = self._req("GET", "/issue/createmeta", params={"projectKeys": p, "issuetypeNames": issue_type,
+                                                             "expand": "projects.issuetypes.fields"}).json()
+        its = [t for pr in meta.get("projects", []) for t in pr.get("issuetypes", [])]
+        if not its:
+            raise IntegrationError(f"issue type '{issue_type}' is not available in project {p}")
+        return [{"id": fid, "name": f.get("name", ""), "required": bool(f.get("required")),
+                 "has_default": bool(f.get("hasDefaultValue"))} for fid, f in its[0].get("fields", {}).items()]
+
     def comment(self, key: str, body: str) -> None:
         self._req("POST", f"/issue/{key}/comment", ok=(200, 201), json={"body": body})
 
@@ -64,3 +94,17 @@ class JiraClient:
     def attach(self, key: str, filename: str, data: bytes) -> None:
         self._req("POST", f"/issue/{key}/attachments", headers={"X-Atlassian-Token": "no-check"},
                   files={"file": (filename, data, "text/plain")})
+
+
+def _jira_detail(r: httpx.Response) -> str:
+    """Jira's own reason for a 400 (field ids and messages, e.g. 'customfield_10008: Field cannot be set').
+
+    Jira's messages name fields and rule violations; they are trimmed and never include our credentials."""
+    try:
+        body = r.json()
+    except ValueError:
+        return "request rejected (check field values)"
+    parts = [str(m) for m in body.get("errorMessages") or []]
+    parts += [f"{k}: {v}" for k, v in (body.get("errors") or {}).items()]
+    text = " | ".join(" ".join(p.split()) for p in parts if p)
+    return text[:600] or "request rejected (check field values)"

@@ -29,7 +29,8 @@ export default function Integrations() {
   const st = useQuery({ queryKey: ["integrations"], queryFn: () => api.get<Status>("/integrations/status"), refetchInterval: 15000 });
   const run = useMutation({ mutationFn: () => api.post("/integrations/run", {}), onSuccess: () => qc.invalidateQueries() });
   const jiraTest = useMutation({ mutationFn: () => api.post<{ ok: boolean; error?: string; account?: string; project?: string; issue_types?: string[];
-    epic?: { key: string; summary: string; type: string; status: string } | null }>("/integrations/jira/test", {}) });
+    epic?: { key: string; summary: string; type: string; status: string } | null;
+    fields_check?: { checked: boolean; problems: string[]; note?: string } }>("/integrations/jira/test", {}) });
   const [to, setTo] = useState("");
   const mail = useMutation({ mutationFn: () => api.post<{ status: string; recipients?: string[]; redirected?: number; error?: string }>("/integrations/email/test", { to }),
                              onSuccess: () => qc.invalidateQueries({ queryKey: ["integrations"] }) });
@@ -117,6 +118,13 @@ export default function Integrations() {
             {jiraTest.data.ok ? `Connected as ${jiraTest.data.account} · project "${jiraTest.data.project}" · issue types: ${jiraTest.data.issue_types?.join(", ")}` +
               (jiraTest.data.epic ? ` · epic ${jiraTest.data.epic.key} "${jiraTest.data.epic.summary}" (${jiraTest.data.epic.type}, ${jiraTest.data.epic.status})` : "") : jiraTest.data.error}
           </MessageBarBody></MessageBar>}
+          {jiraTest.data?.ok && jiraTest.data.fields_check?.checked && (
+            <MessageBar intent={jiraTest.data.fields_check.problems.length ? "warning" : "success"} style={{ marginTop: 6 }}><MessageBarBody>
+              {jiraTest.data.fields_check.problems.length
+                ? <>Ticket fields – creating a ticket would fail:<ul style={{ margin: "4px 0 0 16px" }}>
+                    {jiraTest.data.fields_check.problems.map((p) => <li key={p}>{p}</li>)}</ul></>
+                : "Ticket fields OK – everything the project requires on create is filled in."}
+            </MessageBarBody></MessageBar>)}
         </div>
 
         <div className="card">

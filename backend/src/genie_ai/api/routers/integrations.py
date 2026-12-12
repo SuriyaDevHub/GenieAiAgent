@@ -94,9 +94,14 @@ def jira_test(user: User = Depends(current_user)) -> dict:
             epic = {"key": s.jira_epic_key, "summary": f.get("summary", ""),
                     "type": (f.get("issuetype") or {}).get("name", ""), "status": (f.get("status") or {}).get("name", ""),
                     "link_field": s.jira_epic_link_field or "parent"}
+        try:
+            fields_check = jira.check_create_fields(c)
+        except IntegrationError as e:
+            fields_check = ({"checked": False, "problems": [], "note": "this Jira does not offer createmeta"}
+                            if "HTTP 404" in str(e) else {"checked": True, "problems": [str(e)]})
     except IntegrationError as e:
         return {"ok": False, "error": str(e)}
-    return {"ok": True, "account": me.get("name") or me.get("displayName", ""), "project": proj.get("name", ""),
+    return {"ok": True, "fields_check": fields_check, "account": me.get("name") or me.get("displayName", ""), "project": proj.get("name", ""),
             "issue_types": [t.get("name") for t in proj.get("issueTypes", [])][:20], "epic": epic}
 
 

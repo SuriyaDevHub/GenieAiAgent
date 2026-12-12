@@ -131,6 +131,8 @@ def build_fields(inc: Incident, run: Run | None, tr: TicketRequest, preview: boo
         "description": "\n".join(lines),
         "labels": [x for x in labels if x],
     }
+    for k, v in s.jira_extra_fields.items():
+        fields.setdefault(k, v)
     if s.jira_components:
         fields["components"] = [{"name": c} for c in s.jira_components]
     if s.jira_epic_key:  # Server/DC: Epic Link custom field; Cloud: parent
@@ -144,6 +146,38 @@ def build_fields(inc: Incident, run: Run | None, tr: TicketRequest, preview: boo
 
 
 # ── create / link ─────────────────────────────────────────────────────────────────────
+# Fields Jira fills itself or that the service always sends.
+_AUTO_FIELDS = {"project", "issuetype", "summary", "description", "labels", "reporter", "attachment", "issuelinks"}
+
+
+def check_create_fields(client) -> dict:
+    """Compare the project's create screen with what build_fields sends. Read-only; no ticket is created."""
+    s = get_settings()
+    if not hasattr(client, "create_fields"):
+        return {"checked": False, "problems": [], "note": "connector has no create_fields(); not checked"}
+    fields = client.create_fields(s.jira_issue_type)
+    ids = {f["id"] for f in fields}
+    sent = _AUTO_FIELDS | set(s.jira_extra_fields) | ({"components"} if s.jira_components else set())
+    problems = []
+    if s.jira_epic_key:
+        ef = s.jira_epic_link_field or "parent"
+        sent.add(ef)
+        if ef != "parent" and ef not in ids:
+            names = [f"{f['id']} ({f['name']})" for f in fields if "epic" in f["name"].lower()]
+            problems.append(f"GENIE_JIRA_EPIC_LINK_FIELD={ef} is not on the '{s.jira_issue_type}' create screen"
+                            + (f"; epic fields there: {', '.join(names)}" if names else "; no epic field found there"))
+    for k in sorted(set(s.jira_extra_fields) - ids):
+        problems.append(f"GENIE_JIRA_EXTRA_FIELDS key {k} is not on the create screen")
+    if s.jira_components and "components" not in ids:
+        problems.append("GENIE_JIRA_COMPONENTS is set but Component is not on the create screen")
+    missing = [f"{f['id']} ({f['name']})" for f in fields
+               if f["required"] and not f["has_default"] and f["id"] not in sent]
+    if missing:
+        problems.append("required fields the service does not fill: " + ", ".join(missing)
+                        + " – add them to GENIE_JIRA_EXTRA_FIELDS")
+    return {"checked": True, "problems": problems, "required_missing": missing}
+
+
 def _open_duplicate(bot: str, signature: str, task: str = "") -> str | None:
     s = get_settings()
     if not (s.jira_link_duplicates and signature):

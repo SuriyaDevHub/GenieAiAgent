@@ -108,7 +108,8 @@ recorded correctly.
 | `.myself()` | dict with `name` or `displayName` |
 | `.project()` | dict with `name` and `issueTypes` |
 | `.search(jql, fields=..., limit=50)` | list of issue dicts (`key`, `fields.status`, `fields.resolution`, `fields.assignee`) |
-| `.create(fields)` | the new issue key, e.g. `GEN-123` |
+| `.create(fields)` | the new issue key, e.g. `GEN-123`. On HTTP 400, raise `IntegrationError` with Jira's `errors` / `errorMessages` so the console shows which field was refused |
+| `.create_fields(issue_type)` *(optional)* | fields on the project's create screen: `[{id, name, required, has_default}]`; used by Test Jira connection to find missing required fields and a wrong Epic Link field |
 | `.comment(key, body)`, `.add_watcher(key, username)`, `.attach(key, filename, data)` | nothing |
 
 The core builds `fields` (project, issue type, summary, description, labels, priority) in Jira REST v2 format.
@@ -167,6 +168,8 @@ is decided in the core (`genie_ai/secrets.py`, `GENIE_PASSKEYS`, `GENIE_GENIE_AU
 - `storage.py`: new `get_log_store(settings)`; `reset_store()` also clears it; optional `store.list_folders(prefix)`;
   use `settings.s3_access_key_id` / `s3_secret_access_key` when set.
 - New file `genie_auth.py` (copy the built-in one if you have nothing of your own).
+- `jira.py`: a 400 now carries Jira's own reason; new optional `create_fields(issue_type)`. If you use your own
+  `jira.py`, copy `_jira_detail` and `create_fields` from the built-in one (or Test Jira connection skips the field check).
 - `config.py`: the `dsp_*` settings and the `openam_dsp` mode are removed. New settings your connectors can read:
   `ai_user` (GENIE_AI_USER), `gateway_fqdn`, `gateway_jwt_version`. Settings that `config.py` does not define are
   dropped when the settings load, so a connector reading one fails with *'Settings' object has no attribute …*.

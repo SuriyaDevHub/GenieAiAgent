@@ -12,6 +12,7 @@ from genie_ai.config import Settings, get_settings
 from genie_ai.connectors import graph
 from genie_ai.connectors.http import set_test_transport
 from genie_ai.connectors.storage import get_store
+from genie_ai.contracts import IntegrationError
 from genie_ai.db import Incident, Notification, TicketRequest, session_scope
 from genie_ai.intake.followup import create_ticket_request
 from genie_ai.intake.processor import process_run
@@ -261,7 +262,8 @@ def test_integration_api_status_and_tests_hide_secrets(services):
         assert st.status_code == 200 and "jira-pat" not in st.text and "graph-secret" not in st.text
         assert st.json()["email"]["allowlist_applies"] is True
         assert c.post("/api/v1/integrations/jira/test").json() == {"ok": True, "account": "svc-genie",
-                                                                   "project": "Genie L2", "issue_types": ["Bug"], "epic": None}
+                                                                   "project": "Genie L2", "issue_types": ["Bug"], "epic": None,
+            "fields_check": {"checked": False, "problems": [], "note": "this Jira does not offer createmeta"}}
         e = c.post("/api/v1/integrations/email/test", json={"to": "someone@company.test"}).json()
         assert e["status"] == "sent" and e["recipients"] == ["qa@allowed.test"] and e["redirected"] == 1
         dt = c.post("/api/v1/integrations/directory/test", json={"user_id": "u1"}).json()
@@ -313,3 +315,48 @@ def test_tickets_go_under_the_epic(services, monkeypatch):
     get_settings.cache_clear()
     with pytest.raises(RuntimeError, match="not in project"):
         get_settings().safety_check()
+
+
+def test_jira_400_shows_jiras_reason_and_field_check(monkeypatch):
+    """A rejected create names the field; Test Jira connection finds it before any ticket is attempted."""
+    from genie_ai.connectors.jira import JiraClient
+    from genie_ai.integrations.jira import check_create_fields
+
+    def fake(req: httpx.Request) -> httpx.Response:
+        p = req.url.path
+        if p == "/rest/api/2/issue":
+            return httpx.Response(400, json={"errorMessages": [], "errors": {
+                "customfield_10008": "Field 'customfield_10008' cannot be set. It is not on the appropriate screen."}})
+        if p == "/rest/api/2/issue/createmeta/GEN/issuetypes":
+            return httpx.Response(200, json={"values": [{"id": "1", "name": "Bug"}, {"id": "3", "name": "Task"}]})
+        if p == "/rest/api/2/issue/createmeta/GEN/issuetypes/1":
+            return httpx.Response(200, json={"values": [
+                {"fieldId": "summary", "name": "Summary", "required": True},
+                {"fieldId": "customfield_10100", "name": "Epic Link", "required": False},
+                {"fieldId": "customfield_20000", "name": "Team", "required": True, "hasDefaultValue": False},
+                {"fieldId": "priority", "name": "Priority", "required": True, "hasDefaultValue": True}]})
+        return httpx.Response(404)
+
+    for k, v in {"JIRA_BASE_URL": "https://jira.test", "JIRA_PROJECT_KEY": "GEN", "JIRA_PAT": "x",
+                 "JIRA_EPIC_KEY": "GEN-42", "JIRA_EPIC_LINK_FIELD": "customfield_10008"}.items():
+        monkeypatch.setenv(f"GENIE_{k}", v)
+    get_settings.cache_clear()
+    set_test_transport(httpx.MockTransport(fake))
+    try:
+        with pytest.raises(IntegrationError, match="customfield_10008: Field 'customfield_10008' cannot be set"):
+            JiraClient().create({"summary": "x"})
+        chk = check_create_fields(JiraClient())
+        text = " ".join(chk["problems"])
+        assert "customfield_10008 is not on the 'Bug' create screen" in text and "customfield_10100 (Epic Link)" in text
+        assert chk["required_missing"] == ["customfield_20000 (Team)"]  # priority has a default
+        monkeypatch.setenv("GENIE_JIRA_EPIC_LINK_FIELD", "customfield_10100")
+        monkeypatch.setenv("GENIE_JIRA_EXTRA_FIELDS", '{"customfield_20000": {"value": "Prod Support"}}')
+        get_settings.cache_clear()
+        assert check_create_fields(JiraClient())["problems"] == []
+        monkeypatch.setenv("GENIE_JIRA_ISSUE_TYPE", "Story")
+        get_settings.cache_clear()
+        with pytest.raises(IntegrationError, match="issue type 'Story' is not available"):
+            check_create_fields(JiraClient())
+    finally:
+        set_test_transport(None)
+        get_settings.cache_clear()

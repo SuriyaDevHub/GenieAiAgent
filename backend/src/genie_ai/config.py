@@ -167,6 +167,9 @@ class Settings(BaseSettings):
     jira_issue_type: str = "Bug"
     jira_labels: list[str] = ["genie-ai"]
     jira_components: list[str] = []
+    # Extra fields your project requires on create, as Jira REST JSON, e.g. {"priority":{"name":"Medium"},
+    # "customfield_12345":{"value":"Prod Support"}}. Merged into every new ticket (never overrides our own fields).
+    jira_extra_fields: dict = {}
     # Create every ticket under this epic, e.g. GENAI-123 (must be in jira_project_key). Blank = no epic.
     jira_epic_key: str = ""
     # Jira Server / Data Center: the "Epic Link" custom field id, e.g. customfield_10008 (see /rest/api/2/field).
