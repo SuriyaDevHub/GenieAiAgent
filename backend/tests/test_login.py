@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from genie_ai import auth
 from genie_ai.config import get_settings
 from genie_ai.connectors.http import set_test_transport
-from genie_ai.db import AuditLog, session_scope
+from genie_ai.db import AuditLog, UserSession, session_scope
 
 PASSWORD = "S3cret-Pass!"
 USERS = {  # username -> authorities (AD groups)
@@ -44,6 +44,8 @@ def client(monkeypatch):
     get_settings.cache_clear()
     set_test_transport(httpx.MockTransport(sso_server))
     auth._failures.clear()
+    with session_scope() as s:  # each test starts with nobody signed in
+        s.query(UserSession).delete()
     from genie_ai.api.main import create_app
 
     with TestClient(create_app()) as c:
@@ -137,3 +139,26 @@ def test_every_route_has_a_deliberate_permission():
     for m, path in [("POST", "/kb/index/build"), ("PUT", "/pilot/controls/ai_enabled"), ("POST", "/triage/reload"),
                     ("GET", "/reports/incidents.csv"), ("POST", "/something/new")]:
         assert auth.required_role(m, path) == "manager", path
+
+
+def test_users_page_shows_sessions_and_manager_can_end_one(client):
+    from fastapi.testclient import TestClient
+
+    from genie_ai.api.main import create_app
+
+    c = client
+    with TestClient(create_app()) as other:  # a second browser: the L2 user
+        other.headers["X-Requested-With"] = "genie"
+        assert login(other, "l2one").status_code == 200
+        assert other.get("/api/v1/users/sessions").status_code == 403  # admin cannot see the users page
+        login(c, "mgr1")
+        page = c.get("/api/v1/users/sessions").json()
+        by_user = {a["user_id"]: a for a in page["active"]}
+        assert set(by_user) == {"l2one", "mgr1"} and page["by_role"] == {"viewer": 0, "admin": 1, "manager": 1}
+        assert by_user["mgr1"]["this_session"] and not by_user["l2one"]["this_session"]
+        assert "token_hash" not in str(page)
+        assert c.post(f"/api/v1/users/sessions/{by_user['mgr1']['id']}/end").status_code == 400  # own: use Log out
+        assert c.post(f"/api/v1/users/sessions/{by_user['l2one']['id']}/end").status_code == 200
+        assert other.get("/api/v1/incidents").status_code == 401  # signed out straight away
+        events = [e["event"] for e in c.get("/api/v1/users/sessions").json()["events"]]
+        assert "signed out by a manager" in events and "signed in" in events

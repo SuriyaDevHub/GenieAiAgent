@@ -308,7 +308,7 @@ highest matching role is used:
 |---|---|---|
 | viewer | `GENIE_ROLE_GROUPS.viewer` | Dashboard, Incidents (read only), Systems & outages |
 | admin | `GENIE_ROLE_GROUPS.admin` | L2 production support and the Genie bot team: everything a viewer can, plus Review queue, tickets, outages, notifications, Log Lab, Search test, Integrations, Audit log |
-| manager | `GENIE_ROLE_GROUPS.manager` | Everything, including Jira imports, KB documents, Embeddings & index, rules, Pilot control and the report export |
+| manager | `GENIE_ROLE_GROUPS.manager` | Everything, including Jira imports, KB documents, Embeddings & index, rules, Pilot control, the report export and the **Users** page (who is signed in now, recent sign-ins and refusals, and a button to sign a user out) |
 
 - Passwords and tokens are never stored or logged.
 - The session is a secure, HttpOnly cookie. It lasts 8 hours and ends after 30 minutes without activity.

@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from genie_ai import contract_check
 from genie_ai.api.deps import authorize
 from genie_ai.api.routers import auth as auth_router
-from genie_ai.api.routers import dashboard, integrations, kb, lab, ops, pilot, system
+from genie_ai.api.routers import dashboard, integrations, kb, lab, ops, pilot, system, users
 from genie_ai.config import get_settings
 from genie_ai.db import init_db
 from genie_ai.intake.poller import poller
@@ -54,7 +54,8 @@ def create_app() -> FastAPI:
     app.include_router(system.health_router, prefix="/api/v1")
     app.include_router(auth_router.router, prefix="/api/v1")  # login page; /auth/me and logout check the session
     signed_in = [Depends(authorize)]  # every console endpoint: signed-in user (+ role check in login mode)
-    for r in (system.router, lab.router, kb.router, ops.router, integrations.router, dashboard.router, pilot.router):
+    for r in (system.router, lab.router, kb.router, ops.router, integrations.router, dashboard.router, pilot.router,
+              users.router):
         app.include_router(r, prefix="/api/v1", dependencies=signed_in)
 
     static = settings.static_dir

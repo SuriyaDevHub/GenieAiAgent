@@ -20,6 +20,7 @@ import Notifications from "./pages/Notifications";
 import Integrations from "./pages/Integrations";
 import Dashboard from "./pages/Dashboard";
 import PilotControl from "./pages/PilotControl";
+import Users from "./pages/Users";
 
 // [path, label, minimum role] – the server enforces the same rules (genie_ai/auth.py)
 const NAV: (string | [string, string, Role])[] = [
@@ -32,7 +33,7 @@ const NAV: (string | [string, string, Role])[] = [
   ["/lab", "Log Lab", "admin"], ["/kb/imports", "Jira imports", "manager"], ["/kb/documents", "KB documents", "manager"],
   ["/kb/index", "Embeddings & index", "manager"], ["/kb/search", "Search test", "admin"],
   "Admin",
-  ["/integrations", "Integrations", "admin"], ["/audit", "Audit log", "admin"],
+  ["/users", "Users", "manager"], ["/integrations", "Integrations", "admin"], ["/audit", "Audit log", "admin"],
 ];
 const MIN_ROLE: Record<string, Role> = Object.fromEntries(
   NAV.filter((n): n is [string, string, Role] => typeof n !== "string").map(([p, , r]) => [p, r]));
@@ -96,6 +97,7 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
           <Route path="/kb/index" element={page("/kb/index", <KbIndex />)} />
           <Route path="/kb/search" element={page("/kb/search", <KbSearch />)} />
           <Route path="/audit" element={page("/audit", <AuditPage />)} />
+          <Route path="/users" element={page("/users", <Users />)} />
           <Route path="*" element={<Placeholder title="Not found" />} />
         </Routes>
       </main>
