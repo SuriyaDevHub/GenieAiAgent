@@ -8,6 +8,7 @@ Scanning reads only file names (no log content, no AI). Processing runs as one b
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
@@ -18,7 +19,7 @@ from genie_ai import bot_tasks, secrets
 from genie_ai.config import get_settings
 from genie_ai.connectors.storage import get_log_store
 from genie_ai.db import Incident, IntakeObject, session_scope
-from genie_ai.intake.log_keys import LogKeyPattern
+from genie_ai.intake.log_keys import LogKeyPattern, default_bot
 from genie_ai.intake.poller import _folders, log_run_id, poller, process_log
 
 log = logging.getLogger("genie_ai.intake")
@@ -63,26 +64,40 @@ def _same(a: str, b: str | None) -> bool:
     return not b or a.strip().lower() == b.strip().lower()
 
 
-def candidates(d_from: date, d_to: date, bot: str | None = None, task: str | None = None):
-    """Log files in the range: ([(obj, LogKey)], unmatched_count, folders_listed). File names only."""
+def candidates(d_from: date, d_to: date, bot: str | None = None, task: str | None = None, diag: dict | None = None):
+    """Log files in the range: ([(obj, LogKey)], unmatched_count, folders_listed). File names only.
+
+    `diag` (optional) collects what was looked at, so an empty result can be explained on the page."""
     s = get_settings()
     store = get_log_store(s)
     base = s.intake_log_prefix
     pattern = LogKeyPattern(s.log_key_pattern)
+    fallback_bot = default_bot(base, s.log_key_pattern)
     _folders.ttl_s = s.intake_folder_cache_s
     prefixes = pattern.scan_prefixes(store, base, datetime.now(UTC), _folders, months=_months(d_from, d_to))
-    found, unmatched = [], 0
+    found, unmatched, listed, outside = [], 0, 0, 0
+    examples: list[str] = []
     for prefix in prefixes:
         for obj in store.list(prefix):
             if not obj.key.lower().endswith((".log", ".txt")):
                 continue
+            listed += 1
             lk = pattern.parse(obj.key[len(base):])
             if lk is None:
                 unmatched += 1
+                if len(examples) < 3:
+                    examples.append(re.sub(r"\d", "#", obj.key[len(base):]))  # shape only – no employee ids
                 continue
+            lk.bot = lk.bot or fallback_bot
             when = date.fromisoformat(lk.started_at[:10]) if lk.started_at else obj.modified.date()
-            if d_from <= when <= d_to and _same(lk.bot, bot) and _same(lk.task, task):
+            if not (d_from <= when <= d_to):
+                outside += 1
+            elif _same(lk.bot, bot) and _same(lk.task, task):
                 found.append((obj, lk))
+    if diag is not None:
+        top = store.list_folders(base) if hasattr(store, "list_folders") else []
+        diag.update(prefix=base, folders_checked=prefixes[:12], folders_total=len(prefixes), files_listed=listed,
+                    outside_dates=outside, unmatched_examples=examples, top_level_folders=top[:20])
     return store, found, unmatched, len(prefixes)
 
 
@@ -107,7 +122,8 @@ def _is_new(o: IntakeObject | None, etag: str, max_attempts: int) -> bool:
 def scan(d_from: date, d_to: date, bot: str | None = None, task: str | None = None) -> dict:
     secrets.refresh()
     s = get_settings()
-    _, found, unmatched, folders = candidates(d_from, d_to, bot, task)
+    diag: dict = {}
+    _, found, unmatched, folders = candidates(d_from, d_to, bot, task, diag)
     states = _states([o.key for o, _ in found])
     rows: dict[tuple[str, str], dict] = {}
     for obj, lk in found:
@@ -129,7 +145,7 @@ def scan(d_from: date, d_to: date, bot: str | None = None, task: str | None = No
     tokens = new * s.llm_est_tokens_per_call
     cost = tokens * 0.8 / 1e6 * s.llm_price_in_per_1m + tokens * 0.2 / 1e6 * s.llm_price_out_per_1m
     return {"date_from": d_from.isoformat(), "date_to": d_to.isoformat(), "mode": s.scan_mode,
-            "folders": folders, "unmatched": unmatched, "tasks": tasks,
+            "folders": folders, "unmatched": unmatched, "tasks": tasks, "diagnostics": diag,
             "totals": {k: sum(r[k] for r in tasks) for k in ("found", "new", "processed", "no_error", "failed")},
             "estimate": {"new_logs": new, "max_ai_calls": new, "max_tokens": tokens, "max_cost_usd": round(cost, 4),
                          "note": "upper bound – logs matched by rules, outages or past answers use no tokens"},

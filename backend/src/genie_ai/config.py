@@ -9,7 +9,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -259,6 +259,13 @@ class Settings(BaseSettings):
     openam_passkey: str = ""  # shorthand for GENIE_PASSKEYS={"openam_password": "<passkey>"}
     # setting name → passkey, e.g. {"openam_password":"OPENAM_PWD","s3_secret_access_key":"S3_SECRET"}
     passkeys: dict[str, str] = {}
+
+    @field_validator("intake_log_prefix")
+    @classmethod
+    def _folder_prefix(cls, v: str) -> str:
+        """'BOT_LOG/IM' and 'BOT_LOG/IM/' mean the same folder; S3 listings need the trailing slash."""
+        v = v.strip().strip("/")
+        return v + "/" if v else ""
 
     @property
     def scan_mode(self) -> str:

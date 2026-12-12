@@ -10,6 +10,8 @@ interface TaskScan { bot: string; task: string; found: number; new: number; proc
 interface Scan {
   date_from: string; date_to: string; mode: "range" | "recent"; folders: number; unmatched: number; tasks: TaskScan[];
   totals: { found: number; new: number; processed: number; no_error: number; failed: number };
+  diagnostics?: { prefix: string; folders_checked: string[]; folders_total: number; files_listed: number; outside_dates: number;
+                 unmatched_examples: string[]; top_level_folders: string[] };
   estimate: { new_logs: number; max_ai_calls: number; max_tokens: number; max_cost_usd: number; note: string }; limit: number;
 }
 interface JobTask { bot: string; task: string; queued: number; processed: number; no_error: number; failed: number;
@@ -102,7 +104,7 @@ export default function FetchLogs() {
               Cost before you process: at most <b>{s.estimate.max_ai_calls}</b> AI call(s), about <b>{s.estimate.max_tokens.toLocaleString()}</b> tokens
               ≈ <b>${s.estimate.max_cost_usd.toFixed(3)}</b> – {s.estimate.note}. One click processes up to {s.limit} logs; the daily token cap still applies.
             </MessageBarBody></MessageBar>)}
-          {s.tasks.length === 0 ? <p className="muted">No logs in these dates. Check the date range and that the folders follow <span className="mono">{c?.pattern}</span>.</p> : (
+          {s.tasks.length === 0 ? <NoLogs s={s} pattern={c?.pattern ?? ""} /> : (
             <table className="t" style={{ marginTop: 12 }}>
               <thead><tr><th>Bot</th><th>Task</th><th className="n">Found</th><th className="n">New</th><th className="n">Processed</th>
                 <th className="n">No error</th><th className="n">Failed</th><th></th></tr></thead>
@@ -191,5 +193,23 @@ function Mailbox() {
       )}
       <ErrorBar error={intake.error || poll.error} />
     </div>
+  );
+}
+
+/** Explains an empty scan: which folders were read, and why their files were not counted. */
+function NoLogs({ s, pattern }: { s: Scan; pattern: string }) {
+  const d = s.diagnostics;
+  return (
+    <MessageBar intent="warning" style={{ marginTop: 12 }}><MessageBarBody>
+      <b>No logs counted for these dates.</b>
+      {d && <ul style={{ margin: "6px 0 0 16px" }}>
+        <li>Folder read: <span className="mono">{d.prefix}</span> – sub-folders there: {d.top_level_folders.length
+          ? <span className="mono">{d.top_level_folders.join(", ")}</span> : "none (check GENIE_INTAKE_LOG_PREFIX and the bucket)"}</li>
+        <li>Month folders checked ({d.folders_total}): {d.folders_checked.length
+          ? <span className="mono">{d.folders_checked.join(" · ")}</span> : "none matched the pattern"}</li>
+        <li>Log files in them: {d.files_listed}{d.outside_dates ? ` – ${d.outside_dates} dated outside ${s.date_from} → ${s.date_to}, widen the dates` : ""}</li>
+        {s.unmatched > 0 && <li>{s.unmatched} file name(s) do not follow <span className="mono">{pattern}</span>, e.g. <span className="mono">{d.unmatched_examples.join(" · ")}</span></li>}
+      </ul>}
+    </MessageBarBody></MessageBar>
   );
 }

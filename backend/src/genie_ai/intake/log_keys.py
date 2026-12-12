@@ -100,6 +100,14 @@ class LogKeyPattern:
         return sorted({p for p, _ in current})
 
 
+def default_bot(prefix: str, pattern: str) -> str:
+    """When the pattern has no {bot} (e.g. GENIE_INTAKE_LOG_PREFIX=BOT_LOG/IM/), the bot is the prefix's last folder."""
+    if "{bot}" in pattern:
+        return ""
+    parts = [p for p in prefix.split("/") if p]
+    return parts[-1] if len(parts) > 1 else ""
+
+
 class FolderCache:
     """Discovered folders (bots, tasks) are re-listed every GENIE_INTAKE_FOLDER_CACHE_S seconds, not every poll."""
 

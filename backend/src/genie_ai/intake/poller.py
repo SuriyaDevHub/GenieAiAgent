@@ -20,7 +20,7 @@ from genie_ai.connectors.storage import get_log_store, get_store
 from genie_ai.contracts import ObjectStore
 from genie_ai.db import IntakeObject, session_scope
 from genie_ai.intake.followup import poll_outcomes, poll_submissions
-from genie_ai.intake.log_keys import FolderCache, LogKeyPattern
+from genie_ai.intake.log_keys import FolderCache, LogKeyPattern, default_bot
 from genie_ai.intake.processor import IntakeError, process_run, validate_run_id
 
 log = logging.getLogger("genie_ai.intake")
@@ -101,6 +101,8 @@ def poll_logs(store: ObjectStore) -> dict:
             if _seen(obj.key, obj.etag, settings.intake_max_attempts):
                 continue
             lk = pattern.parse(obj.key[len(base):])
+            if lk is not None and not lk.bot:
+                lk.bot = default_bot(base, settings.log_key_pattern)
             if lk is None:
                 _mark(obj.key, "log", "skipped", obj.etag, "", "file name does not match GENIE_LOG_KEY_PATTERN")
                 unmatched += 1

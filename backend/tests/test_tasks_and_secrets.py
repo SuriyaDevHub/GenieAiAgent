@@ -246,3 +246,29 @@ def test_fetch_logs_scans_a_date_range_per_task_and_processes_on_click():
         again = [t for t in c.post("/api/v1/intake/fetch/scan", json=body).json()["tasks"] if t["bot"] == "FS"]
         assert [(t["new"], t["processed"], t["no_error"]) for t in again] == [(0, 1, 1), (0, 1, 0)]
     assert log_scan.job["state"] == "finished"
+
+
+def test_fetch_logs_with_bot_folder_in_the_prefix(monkeypatch):
+    """GENIE_INTAKE_LOG_PREFIX=BOT_LOG/IM (no slash) + pattern without {bot}: tasks are found, bot = IM."""
+    from genie_ai.connectors.storage import get_store, reset_store
+    from genie_ai.intake import log_scan, poller
+
+    monkeypatch.setenv("GENIE_INTAKE_LOG_PREFIX", "BOT_LOG/ZQ")
+    monkeypatch.setenv("GENIE_LOG_KEY_PATTERN", "{task}/{year}/{month}/{user_id}_Log_{started:%d%b%Y %I.%M.%S_%p}.txt")
+    get_settings.cache_clear()
+    reset_store()
+    init_db()
+    assert get_settings().intake_log_prefix == "BOT_LOG/ZQ/"
+    store = get_store(get_settings())
+    store.put("BOT_LOG/ZQ/Bond Set-up/2024/September/90000011_Log_16Sep2024 11.29.13_AM.txt", ERROR_LOG, "text/plain")
+    store.put("BOT_LOG/ZQ/Bond Set-up/2024/September/oops.txt", b"x", "text/plain")
+    poller._folders.clear()
+    from datetime import date
+    sc = log_scan.scan(date(2024, 9, 1), date(2024, 9, 30))
+    assert [(t["bot"], t["task"], t["found"]) for t in sc["tasks"]] == [("ZQ", "Bond Set-up", 1)]
+    assert sc["diagnostics"]["unmatched_examples"] == ["Bond Set-up/####/September/oops.txt"]
+    empty = log_scan.scan(date(2024, 10, 1), date(2024, 10, 31))
+    assert empty["tasks"] == [] and empty["diagnostics"]["top_level_folders"] == ["Bond Set-up"]
+    monkeypatch.undo()
+    get_settings.cache_clear()
+    reset_store()
