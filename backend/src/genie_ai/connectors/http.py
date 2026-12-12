@@ -5,6 +5,7 @@ from __future__ import annotations
 import httpx
 
 from genie_ai.config import get_settings
+from genie_ai.contracts import IntegrationError
 
 _test_transport: httpx.BaseTransport | None = None
 
@@ -19,10 +20,6 @@ def make_client(timeout: float) -> httpx.Client:
     if _test_transport is not None:
         return httpx.Client(timeout=timeout, transport=_test_transport)
     return httpx.Client(timeout=timeout, verify=s.ca_bundle or s.verify_tls)
-
-
-class IntegrationError(Exception):
-    """Safe message for the console: never contains secrets or response bodies with personal data."""
 
 
 def safe_error(service: str, r: httpx.Response) -> IntegrationError:

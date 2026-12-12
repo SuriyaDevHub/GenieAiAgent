@@ -14,6 +14,7 @@ from sqlalchemy import func, select
 from genie_ai import pilot
 from genie_ai.api.deps import User, current_user
 from genie_ai.config import get_settings
+from genie_ai.contracts import IntegrationError
 from genie_ai.db import (
     Incident,
     IntakeObject,
@@ -25,7 +26,6 @@ from genie_ai.db import (
     session_scope,
     utcnow,
 )
-from genie_ai.http import IntegrationError
 
 router = APIRouter(tags=["pilot"])
 
@@ -81,7 +81,7 @@ def readiness(live: bool = False) -> list[dict]:
     out.append(_c("Service", "Database", "ok" if "sqlite" not in s.database_url else ("warn" if s.env == "dev" else "fail"),
                   "SQL Server" if "sqlite" not in s.database_url else "SQLite – development only"))
     try:
-        from genie_ai.storage import get_store
+        from genie_ai.connectors.storage import get_store
 
         store = get_store(s)
         store.list("status/")
@@ -145,7 +145,7 @@ def readiness(live: bool = False) -> list[dict]:
 
     if live:
         if s.jira_enabled:
-            from genie_ai.integrations.jira import JiraClient
+            from genie_ai.connectors.jira import JiraClient
 
             try:
                 c = JiraClient()
@@ -160,13 +160,10 @@ def readiness(live: bool = False) -> list[dict]:
             out.append(_c("Diagnosis", "AI platform connection", "ok" if r.get("ok") else "fail",
                           r.get("error") or f"{r.get('latency_ms', '?')} ms"))
         if s.notify_provider == "graph":
-            from genie_ai.http import make_client
-            from genie_ai.notify import graph
+            from genie_ai.connectors import graph
 
             try:
-                graph.reset_token()
-                with make_client(s.graph_timeout_s) as c:
-                    graph._get_token(c)
+                graph.check_signin()
                 out.append(_c("Email", "Microsoft Entra sign-in", "ok", "token issued"))
             except IntegrationError as e:
                 out.append(_c("Email", "Microsoft Entra sign-in", "fail", str(e)))

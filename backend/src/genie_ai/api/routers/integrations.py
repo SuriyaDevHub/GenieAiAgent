@@ -8,8 +8,9 @@ from sqlalchemy import func, select
 
 from genie_ai.api.deps import User, current_user
 from genie_ai.config import get_settings
+from genie_ai.connectors.jira import JiraClient
+from genie_ai.contracts import IntegrationError
 from genie_ai.db import Incident, JiraTicket, Notification, Run, TicketRequest, audit, session_scope, utcnow
-from genie_ai.http import IntegrationError
 from genie_ai.integrations import jira
 from genie_ai.integrations.worker import worker
 from genie_ai.notify import directory, outbox
@@ -55,7 +56,7 @@ def run_now(user: User = Depends(current_user)) -> dict:
 @router.post("/integrations/jira/test")
 def jira_test(user: User = Depends(current_user)) -> dict:
     try:
-        c = jira.JiraClient()
+        c = JiraClient()
         me, proj = c.myself(), c.project()
     except IntegrationError as e:
         return {"ok": False, "error": str(e)}

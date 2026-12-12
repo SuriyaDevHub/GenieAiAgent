@@ -5,10 +5,10 @@ import json
 from fastapi.testclient import TestClient
 
 from genie_ai.config import get_settings
+from genie_ai.connectors.storage import get_store
 from genie_ai.db import Incident, TicketRequest, session_scope
 from genie_ai.intake.poller import poller
 from genie_ai.intake.processor import process_run
-from genie_ai.storage import get_store
 from tests.test_triage import NULL_REF, SAMPLE, rid
 
 

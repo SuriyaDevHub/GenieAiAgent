@@ -11,19 +11,22 @@ Guardrails (GUARDRAILS.md):
 from __future__ import annotations
 
 import json
-import time
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import TYPE_CHECKING
 
-import httpx
 from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlalchemy import func, select
 
-from genie_ai.ai_auth import AiAuthError, get_ai_auth
 from genie_ai.config import Settings
+from genie_ai.connectors.llm import ChatClient
+from genie_ai.contracts import AiAuthError, ChatError
 from genie_ai.db import TokenUsage, session_scope, utcnow
 from genie_ai.masking.masker import LeakGate, get_masker
 from genie_ai.triage.knowledge import CATEGORIES
+
+if TYPE_CHECKING:
+    import httpx
 
 SYSTEM_PROMPT = """You are an L1 production-support analyst for Genie Bot, a Windows desktop RPA bot (C#/.NET WinForms)
 that automates business applications (for example ICON) for business-operations users.
@@ -116,11 +119,12 @@ def build_prompt(context: dict, max_input_tokens: int) -> str:
 
 
 class LlmClient:
-    def __init__(self, settings: Settings, client: httpx.Client | None = None):
+    """Core side of the GPT call: prompt, budget, leak gate and answer checks. Transport: connectors/llm.py."""
+
+    def __init__(self, settings: Settings, client: httpx.Client | None = None):  # client: tests only
         self.s = settings
         self.model = settings.llm_model
-        self.client = client or httpx.Client(timeout=settings.llm_timeout_s, verify=settings.ca_bundle or settings.verify_tls)
-        self.auth = get_ai_auth(settings)
+        self.chat = ChatClient(settings, client)
         self.gate = LeakGate(get_masker())
 
     @property
@@ -129,58 +133,24 @@ class LlmClient:
 
         return self.s.llm_provider != "none" and bool(pilot.get("ai_enabled"))
 
-    def _url(self) -> str:
-        base = (self.s.llm_base_url or self.s.embedding_base_url).rstrip("/")
-        return f"{base}/chat/completions"
-
     def diagnose(self, context: dict) -> LlmResult:
         s = self.s
         if not self.enabled:
             return LlmResult(None, 0, 0, 0.0, "LLM disabled")
         user = build_prompt(context, s.llm_max_input_tokens)
-        self.gate.check(user)  # fail closed
+        self.gate.check(user)  # fail closed – before the connector is called
         est = estimate_tokens(SYSTEM_PROMPT + user) + s.llm_max_output_tokens
         if tokens_used_today(self.model) + est > s.llm_daily_token_cap:
             raise BudgetExceeded(f"daily token cap {s.llm_daily_token_cap} reached")
+        try:
+            reply = self.chat.complete(SYSTEM_PROMPT, user, max_tokens=s.llm_max_output_tokens,
+                                       temperature=s.llm_temperature, json_mode=s.llm_json_mode)
+        except (ChatError, AiAuthError) as e:
+            return LlmResult(None, 0, 0, 0.0, str(e)[:300])
 
-        body: dict = {
-            "model": self.model,
-            "temperature": s.llm_temperature,
-            "max_tokens": s.llm_max_output_tokens,
-            "messages": [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}],
-        }
-        if s.llm_json_mode:
-            body["response_format"] = {"type": "json_object"}
-
-        resp = None
-        for attempt in range(3):
-            try:
-                resp = self.client.post(self._url(), json=body, headers=self.auth.headers(self.model))
-            except httpx.TransportError as e:
-                if attempt == 2:
-                    return LlmResult(None, 0, 0, 0.0, f"AI platform unreachable: {type(e).__name__}")
-                time.sleep(2 ** attempt)
-                continue
-            except AiAuthError as e:
-                return LlmResult(None, 0, 0, 0.0, str(e))
-            if resp.status_code == 401 and attempt == 0:
-                self.auth.invalidate(self.model)
-                continue
-            if resp.status_code in (429, 500, 502, 503, 504) and attempt < 2:
-                time.sleep(2 ** attempt)
-                continue
-            break
-        assert resp is not None
-        if resp.status_code >= 400:
-            return LlmResult(None, 0, 0, 0.0, f"AI platform error: HTTP {resp.status_code}")
-
-        payload = resp.json()
-        usage = payload.get("usage") or {}
-        t_in = int(usage.get("prompt_tokens") or estimate_tokens(SYSTEM_PROMPT + user))
-        t_out = int(usage.get("completion_tokens") or 0)
-        content = ((payload.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-        if not t_out:
-            t_out = estimate_tokens(content)
+        content = reply.content or ""
+        t_in = reply.tokens_in or estimate_tokens(SYSTEM_PROMPT + user)
+        t_out = reply.tokens_out or estimate_tokens(content)
         cost = round(t_in / 1e6 * s.llm_price_in_per_1m + t_out / 1e6 * s.llm_price_out_per_1m, 6)
         try:
             answer = LlmAnswer.model_validate(json.loads(_strip_fences(content)))

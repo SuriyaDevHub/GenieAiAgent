@@ -9,10 +9,10 @@ from fastapi.testclient import TestClient
 
 from genie_ai import pilot
 from genie_ai.config import get_settings
+from genie_ai.connectors.storage import get_store
 from genie_ai.db import Notification, session_scope
 from genie_ai.intake.processor import process_run
 from genie_ai.notify import outbox
-from genie_ai.storage import get_store
 from tests.test_triage import GOOD, NULL_REF, SAMPLE, _llm_engine, rid
 
 

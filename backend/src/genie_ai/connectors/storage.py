@@ -7,29 +7,13 @@ credentials from the default AWS chain (IAM role / profile) – never from confi
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Protocol
 
 from genie_ai.config import Settings
+from genie_ai.contracts import ObjectInfo, ObjectStore
 
 KEY_RE = re.compile(r"^[A-Za-z0-9!_.*'()/ -]+$")
-
-
-@dataclass
-class ObjectInfo:
-    key: str
-    size: int
-    modified: datetime
-    etag: str = ""
-
-
-class ObjectStore(Protocol):
-    def list(self, prefix: str) -> list[ObjectInfo]: ...
-    def get(self, key: str, max_bytes: int | None = None) -> bytes: ...
-    def put(self, key: str, data: bytes, content_type: str = "application/json") -> None: ...
-    def exists(self, key: str) -> bool: ...
 
 
 def _check_key(key: str) -> str:

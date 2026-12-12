@@ -3,7 +3,7 @@ import pytest
 from moto import mock_aws
 
 from genie_ai.config import Settings
-from genie_ai.storage import LocalStore, S3Store
+from genie_ai.connectors.storage import LocalStore, S3Store
 
 
 @mock_aws

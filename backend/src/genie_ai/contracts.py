@@ -1,0 +1,71 @@
+"""Fixed interfaces between the core service and the connector files in genie_ai/connectors/.
+
+Connector files may be replaced by your own versions (see docs/CONNECTORS.md). They must keep the names and
+signatures documented there and use only the types and errors defined here. This file belongs to the core and is
+updated with every release; a change to it is always announced in the release notes.
+
+Guardrails are applied by the core BEFORE a connector is called (masking, leak gate, token budget, allow-list),
+so a replaced connector cannot bypass them.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Protocol
+
+import numpy as np
+
+
+# ── errors (messages must be safe to show: no secrets, no response bodies) ─────────────
+class IntegrationError(Exception):
+    """Jira, Microsoft Graph, S3 and other integrations: a safe, short message for the console."""
+
+
+class AiAuthError(RuntimeError):
+    """AI platform authentication (OpenAM / DSP / API key) failed. Safe message only."""
+
+
+class ChatError(Exception):
+    """The chat/completions call failed (unreachable, HTTP error, empty answer). Safe message only."""
+
+
+# ── object storage (S3 mailbox, FAISS snapshots) ──────────────────────────────────────
+@dataclass
+class ObjectInfo:
+    key: str
+    size: int
+    modified: datetime
+    etag: str = ""
+
+
+class ObjectStore(Protocol):
+    def list(self, prefix: str) -> list[ObjectInfo]: ...
+    def get(self, key: str, max_bytes: int | None = None) -> bytes: ...  # max_bytes: return the LAST bytes only
+    def put(self, key: str, data: bytes, content_type: str = "application/json") -> None: ...
+    def exists(self, key: str) -> bool: ...
+
+
+# ── embeddings ───────────────────────────────────────────────────────────────────────
+class EmbeddingProvider(Protocol):
+    name: str  # provider name shown in the console, e.g. "openai"
+    model: str  # model name recorded with every index version
+    dimensions: int
+    last_usage_tokens: int  # tokens reported by the platform for the last embed() call (0 if unknown)
+
+    def embed(self, texts: list[str]) -> np.ndarray: ...  # shape (len(texts), dimensions), float32
+
+
+# ── chat / completions (GPT) ───────────────────────────────────────────────────────────
+@dataclass
+class ChatReply:
+    content: str  # the model's text answer
+    tokens_in: int = 0  # 0 = not reported (the core then estimates)
+    tokens_out: int = 0
+
+
+class ChatProvider(Protocol):
+    model: str
+
+    def complete(self, system: str, user: str, *, max_tokens: int, temperature: float,
+                 json_mode: bool) -> ChatReply: ...  # raises ChatError / AiAuthError

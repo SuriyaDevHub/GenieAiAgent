@@ -14,7 +14,7 @@ import logging
 from pathlib import Path
 
 from genie_ai.config import get_settings
-from genie_ai.storage import get_store
+from genie_ai.connectors.storage import get_store
 
 log = logging.getLogger(__name__)
 INDEX_FILE, MANIFEST_FILE = "index.faiss", "manifest.json"

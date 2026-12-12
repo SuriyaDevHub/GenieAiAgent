@@ -12,22 +12,14 @@ from __future__ import annotations
 import hashlib
 import re
 import time
-from typing import Protocol
 
 import httpx
 import numpy as np
 
-from genie_ai.ai_auth import get_ai_auth
 from genie_ai.config import Settings
+from genie_ai.connectors.ai_auth import get_ai_auth
+from genie_ai.contracts import EmbeddingProvider
 from genie_ai.masking.masker import LeakGate
-
-
-class EmbeddingProvider(Protocol):
-    name: str
-    model: str
-    dimensions: int
-
-    def embed(self, texts: list[str]) -> np.ndarray: ...
 
 
 def normalise(vectors: np.ndarray) -> np.ndarray:
@@ -40,6 +32,7 @@ class LocalHashEmbedder:
     """Hashing-trick bag of words + bigrams. Similar wording → similar vectors. Not for production."""
 
     name = "local_hash"
+    last_usage_tokens = 0
 
     def __init__(self, dimensions: int = 1536):
         self.dimensions = dimensions

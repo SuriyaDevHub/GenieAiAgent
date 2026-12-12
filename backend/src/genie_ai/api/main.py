@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from genie_ai import contract_check
 from genie_ai.api.deps import current_user
 from genie_ai.api.routers import dashboard, integrations, kb, lab, ops, pilot, system
 from genie_ai.config import get_settings
@@ -23,6 +24,9 @@ from genie_ai.triage.knowledge import get_knowledge
 async def lifespan(_: FastAPI):
     settings = get_settings()
     settings.safety_check()
+    problems = contract_check.check()  # own connector files must match what the core calls
+    if problems:
+        raise RuntimeError("Connector contract not met (python -m genie_ai.contract_check): " + "; ".join(problems))
     init_db()
     load_active_index()
     get_knowledge(settings)  # fail fast on a broken rules.yaml

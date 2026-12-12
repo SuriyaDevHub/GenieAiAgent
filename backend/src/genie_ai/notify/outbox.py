@@ -8,8 +8,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from genie_ai.config import get_settings
+from genie_ai.contracts import IntegrationError
 from genie_ai.db import Notification, audit, session_scope, utcnow
-from genie_ai.http import IntegrationError
 from genie_ai.notify import directory
 
 log = logging.getLogger(__name__)
@@ -100,7 +100,7 @@ def send_one(n: Notification) -> None:
     if s.notify_provider == "log":
         n.status, n.sent_at = "logged", utcnow()
         return
-    from genie_ai.notify.graph import send_mail
+    from genie_ai.connectors.graph import send_mail
 
     try:
         send_mail(addresses, subject, n.body_html)

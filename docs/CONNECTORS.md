@@ -1,0 +1,148 @@
+# Connectors: keeping your own connectivity code
+
+All the code that talks to external systems is in **one folder**:
+
+```
+backend/src/genie_ai/connectors/
+    storage.py      S3 (and the local folder used in development)
+    ai_auth.py      AI platform sign-in: OpenAM → DSP token, caching, refresh
+    embeddings.py   text-embedding calls
+    llm.py          GPT chat/completions call
+    jira.py         Jira (gojira) REST calls
+    graph.py        Microsoft Graph: send email, look up a user's email
+    http.py         shared HTTP client: proxy, CA certificate, timeouts
+```
+
+You can keep **your own version of this folder**. When a new release arrives, copy everything **except**
+`connectors/`. No other file talks to S3, the AI platform, Jira or Graph directly.
+
+---
+
+## How to take a new release
+
+1. Keep your master copy of the folder somewhere that releases never overwrite, for example
+   `D:\genie-ai\custom\connectors\`. Also keep it in your internal Git.
+2. Unzip or copy the new release.
+3. Replace `src/genie_ai/connectors/` with your master copy.
+4. Run the contract check from the `src` folder:
+   ```
+   python -m genie_ai.contract_check
+   ```
+   It must print `Connector contract: OK`. It makes no network calls. If it lists problems, see "When the
+   contract changes" below.
+5. Start the service. The service runs the same check when it starts and refuses to start, naming the problem,
+   if a connector doesn't match.
+
+On the UAT/PROD server, `DEPLOY_UAT_WINDOWS.md` §13 step 2 has the exact commands.
+
+---
+
+## What stays outside the folder, and why
+
+| File (core, always take the new version) | What it holds |
+|---|---|
+| `genie_ai/contracts.py` | the shared error types (`IntegrationError`, `AiAuthError`, `ChatError`) and data shapes (`ObjectInfo`, `ObjectStore`, `EmbeddingProvider`, `ChatReply`). Your connectors import these; don't copy them into the folder. |
+| `genie_ai/contract_check.py` | the list of functions the core calls (below) and the checker. |
+| `genie_ai/kb/embedder.py` | wraps whatever embedding connector is in place: **leak check before the call**, vector size check after. |
+| `genie_ai/triage/llm.py` | the prompt, the **leak check**, the **daily token cap**, checking the JSON answer, and the leak check on the answer. |
+| `genie_ai/integrations/jira.py` | ticket content (D-16 masking), duplicate linking, status sync. |
+| `genie_ai/notify/*` | email templates, the outbox, the **UAT allow-list**. |
+
+**The guardrails stay in the core.** Masking, the leak check, the token cap and the UAT email allow-list run
+before a connector is called, so your connector versions can't skip them, even by accident. You don't need to
+repeat them in your code.
+
+---
+
+## The contract: what each file must provide
+
+Names and parameters must match. You may add more functions, extra parameters **with defaults**, and your own
+settings. Errors must use the types from `genie_ai.contracts`, with **safe messages only**: no secrets, tokens
+or response bodies, because the messages are shown in the console.
+
+### `storage.py`
+| Function | Returns / does |
+|---|---|
+| `get_store(settings)` | An object with the methods below. May be cached. |
+| `reset_store()` | Clear the cache (tests, settings change). |
+| `store.list(prefix)` | `list[ObjectInfo]` (key **without** the environment prefix, size, modified time, etag). |
+| `store.get(key, max_bytes=None)` | `bytes`. With `max_bytes`, return only the **last** `max_bytes` bytes (long logs). |
+| `store.put(key, data, content_type="application/json")` | Write the object. Use server-side encryption. |
+| `store.exists(key)` | `bool` |
+
+Keys are relative, such as `incidents/status/<run_id>.json`. Your store adds the environment prefix
+(`settings.s3_prefix`, e.g. `uat/`).
+
+### `ai_auth.py`
+| Function | Returns / does |
+|---|---|
+| `get_ai_auth(settings)` | An object with `headers(model) -> dict` (auth headers for a call to that model), `invalidate(model)` (forget the token after a 401) and `describe() -> dict` (non-secret status shown on the Embeddings page, e.g. `{"mode": ..., "openam_cached": bool, "dsp_models_cached": [...]}`). Raise `AiAuthError` on failure. |
+
+Only the built-in `embeddings.py` and `llm.py` call this. If your versions of those handle sign-in themselves,
+keep `get_ai_auth` with a simple `describe()`.
+
+### `embeddings.py`
+| Function | Returns / does |
+|---|---|
+| `get_embedder(settings)` | An object with `name`, `model`, `dimensions`, `last_usage_tokens` and `embed(texts) -> numpy array (len(texts), dimensions)`. |
+
+The core checks the vector size and normalises the vectors, so your `embed` can return the raw vectors from the
+platform. Set `last_usage_tokens` to the token count the platform reports (0 if it doesn't), so cost is
+recorded correctly.
+
+### `llm.py`
+| Class / method | Returns / does |
+|---|---|
+| `ChatClient(settings, client=None)` | `client` is only used by the tests. Must have a `model` attribute. |
+| `.complete(system, user, *, max_tokens, temperature, json_mode)` | `ChatReply(content, tokens_in, tokens_out)`. Token counts are 0 if not reported (the core then estimates). Raise `ChatError` or `AiAuthError` on failure. Retrying is up to you; the built-in version retries twice on 429/5xx and once after a 401. |
+
+### `jira.py`
+| Class / method | Returns / does |
+|---|---|
+| `JiraClient()` | Reads settings itself. Raise `IntegrationError` if not configured. |
+| `.myself()` | dict with `name` or `displayName` |
+| `.project()` | dict with `name` and `issueTypes` |
+| `.search(jql, fields=..., limit=50)` | list of issue dicts (`key`, `fields.status`, `fields.resolution`, `fields.assignee`) |
+| `.create(fields)` | the new issue key, e.g. `GEN-123` |
+| `.comment(key, body)`, `.add_watcher(key, username)`, `.attach(key, filename, data)` | nothing |
+
+The core builds `fields` (project, issue type, summary, description, labels, priority) in Jira REST v2 format.
+If your Jira needs something different, adapt it here.
+
+### `graph.py`
+| Function | Returns / does |
+|---|---|
+| `send_mail(to, subject, html)` | Send one email. `to` is already filtered by the UAT allow-list. |
+| `find_user(odata_filter)` | `(email, display_name)` when **exactly one** user matches, otherwise `None`. |
+| `check_signin()` | Readiness check: sign in once. Raise `IntegrationError` on failure. |
+
+If your company sends email another way, such as an SMTP relay, implement these three with that.
+`find_user` receives an OData filter such as `onPremisesSamAccountName eq '12345678'`. If you look users up
+another way, read the employee number from it.
+
+### `http.py`
+| Function | Returns / does |
+|---|---|
+| `make_client(timeout)` | an `httpx.Client` with your proxy and CA settings |
+| `safe_error(service, response)` | an `IntegrationError` with a short message (HTTP code plus a hint, never the body) |
+
+---
+
+## When the contract changes
+
+I'll avoid it, but if a release needs a change:
+- The release notes say **"Connector contract changed"** and give the exact change, for example "jira.py:
+  `search()` gets a new optional parameter `start_at=0`".
+- `python -m genie_ai.contract_check` on the new release names any function in your copy that no longer matches.
+- Copy the change into your master copy, run the check again, then deploy.
+
+---
+
+## Testing your versions
+
+- `python -m genie_ai.contract_check`: names and signatures, with no network. This is the required one.
+- The repository's own test suite (`pytest`) tests the **built-in** connectors with fake servers. Some of those
+  tests (`test_ai_auth.py`, `test_storage.py` and parts of `test_integrations.py`) will fail against your own
+  connector files. That's expected; run them against the built-in folder only.
+- For your versions, use the console's connection tests: **Integrations** (Jira, email, user lookup) and
+  **Embeddings** (*Test AI platform connection*), plus **Pilot control** → readiness.

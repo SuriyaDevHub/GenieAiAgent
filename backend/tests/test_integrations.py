@@ -9,13 +9,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from genie_ai.config import Settings, get_settings
+from genie_ai.connectors import graph
+from genie_ai.connectors.http import set_test_transport
+from genie_ai.connectors.storage import get_store
 from genie_ai.db import Incident, Notification, TicketRequest, session_scope
-from genie_ai.http import set_test_transport
 from genie_ai.intake.followup import create_ticket_request
 from genie_ai.intake.processor import process_run
 from genie_ai.integrations.worker import worker
-from genie_ai.notify import graph
-from genie_ai.storage import get_store
 from tests.test_triage import log, rid
 
 

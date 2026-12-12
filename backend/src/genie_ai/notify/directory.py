@@ -8,8 +8,8 @@ from datetime import timedelta
 import yaml
 
 from genie_ai.config import get_settings
+from genie_ai.contracts import IntegrationError
 from genie_ai.db import DirectoryEntry, session_scope, utcnow
-from genie_ai.http import IntegrationError
 
 USER_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")  # also blocks OData injection in the Graph filter
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -44,7 +44,7 @@ def lookup(user_id: str, *, refresh: bool = False) -> tuple[str, str] | None:
     if s.directory_provider == "static":
         found = _static(user_id)
     else:
-        from genie_ai.notify.graph import find_user
+        from genie_ai.connectors.graph import find_user
 
         found = find_user(s.directory_graph_filter.format(user_id=user_id))
     if found and not EMAIL_RE.match(found[0] or ""):

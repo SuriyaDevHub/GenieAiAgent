@@ -11,10 +11,10 @@ import json
 from sqlalchemy import select
 
 from genie_ai.config import get_settings
+from genie_ai.contracts import ObjectStore
 from genie_ai.db import Incident, TicketRequest, VerifiedAnswer, audit, session_scope, utcnow
 from genie_ai.intake.processor import IntakeError, validate_run_id
 from genie_ai.masking.masker import get_masker
-from genie_ai.storage import ObjectStore
 
 MAX_DOC_BYTES = 64 * 1024
 OUTCOME_RESULTS = {"success", "failed", "not_rerun"}

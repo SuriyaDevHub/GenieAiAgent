@@ -37,3 +37,9 @@ The AI platform uses `openam_dsp` auth (OpenAM login → DSP token per model →
 `deploy/build-release.sh <version>` builds an offline zip (tests, built UI, code, Windows wheels). Installing it on the
 server – SQL Server, Windows service, IIS with Windows sign-in, secrets, smoke test, rollback – is described step by
 step in `docs/DEPLOY_UAT_WINDOWS.md`. Outside dev the console requires `GENIE_AUTH_MODE=trusted_header`.
+
+## Connectors (site-specific connectivity)
+
+All code that talks to S3, the AI platform, Jira and Microsoft Graph is in `backend/src/genie_ai/connectors/`.
+Sites can keep their own version of that folder and copy everything else from a new release; see
+`docs/CONNECTORS.md`. Check a copy with `python -m genie_ai.contract_check` (run from `backend/src`).

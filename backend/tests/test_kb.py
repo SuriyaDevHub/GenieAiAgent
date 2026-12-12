@@ -70,10 +70,10 @@ def test_index_snapshot_upload_and_restore():
 
     from genie_ai.api.main import create_app
     from genie_ai.config import get_settings
+    from genie_ai.connectors.storage import get_store
     from genie_ai.db import IndexVersion, session_scope
     from genie_ai.kb import service, snapshot
     from genie_ai.kb.vector_index import active_index
-    from genie_ai.storage import get_store
 
     with TestClient(create_app()) as c:
         c.post("/api/v1/kb/imports", files={"file": ("jira2.csv", CSV.encode(), "text/csv")})

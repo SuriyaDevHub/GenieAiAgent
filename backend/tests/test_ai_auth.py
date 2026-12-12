@@ -4,8 +4,9 @@ import httpx
 import numpy as np
 import pytest
 
-from genie_ai.ai_auth import AiAuth, AiAuthError
 from genie_ai.config import Settings
+from genie_ai.connectors.ai_auth import AiAuth
+from genie_ai.contracts import AiAuthError
 from genie_ai.masking.masker import LeakBlocked
 
 SECRET_KEY = "dsp-secret-key-value"
@@ -113,8 +114,8 @@ def test_unreachable_query_mode_hides_url():
 
 
 def test_embedder_full_chain_retries_once_on_401(monkeypatch):
-    from genie_ai import ai_auth
-    from genie_ai.kb.embeddings import HttpEmbedder
+    from genie_ai.connectors import ai_auth
+    from genie_ai.connectors.embeddings import HttpEmbedder
 
     p = Platform(fail_model_once=True)
     settings = _settings()
@@ -129,7 +130,7 @@ def test_embedder_full_chain_retries_once_on_401(monkeypatch):
 
 
 def test_embedder_refuses_unmasked_text():
-    from genie_ai.kb.embeddings import HttpEmbedder
+    from genie_ai.connectors.embeddings import HttpEmbedder
 
     with pytest.raises(LeakBlocked):
         HttpEmbedder(_settings()).embed(["mail jane.doe@example.com"])
@@ -141,3 +142,22 @@ def test_valid_token_is_reused_within_lifetime():
     auth.headers("m")
     auth.headers("m")
     assert p.dsp_count == 1
+
+
+def test_core_guard_checks_any_embedding_connector():
+    """The core wrapper applies the leak gate and shape check even if a connector does neither."""
+    from genie_ai.kb.embedder import GuardedEmbedder
+
+    class Careless:  # a replaced connector that forgot both
+        name, model, dimensions, last_usage_tokens = "custom", "m", 4, 0
+
+        def embed(self, texts):
+            return np.ones((len(texts), 4))
+
+    g = GuardedEmbedder(Careless())
+    with pytest.raises(LeakBlocked):
+        g.embed(["mail jane.doe@example.com"])
+    assert np.allclose(np.linalg.norm(g.embed(["masked <ISIN_1>"]), axis=1), 1)
+    Careless.dimensions = 8
+    with pytest.raises(ValueError, match="shape"):
+        GuardedEmbedder(Careless()).embed(["x"])

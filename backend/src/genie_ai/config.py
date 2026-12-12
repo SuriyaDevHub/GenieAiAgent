@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     verify_tls: bool = True
     ca_bundle: str | None = None
 
-    # ── AI platform authentication (see genie_ai/ai_auth.py) ──────────────────────
+    # ── AI platform authentication (see genie_ai/connectors/ai_auth.py) ──────────────────────
     # none | static | openam | openam_dsp  (openam_dsp = OpenAM login → DSP token per model → OpenAI call)
     ai_auth_mode: Literal["none", "static", "openam", "openam_dsp"] = "none"
     ai_api_key: SecretStr | None = None

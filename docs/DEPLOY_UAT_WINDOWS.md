@@ -363,12 +363,21 @@ On the test PCs (and later the pilot PCs), `GenieGuard.json` sits in the task fo
 
 **Upgrade** (about 15 minutes, done outside pilot hours):
 1. Build and check the new zip (§4), then unzip it to `releases\<new>` and create its venv (§6).
-2. Read the release notes. If they include SQL, the DBA runs it first (§5, note 2). If they mention `rules.yaml`
+2. **Put your own connector files back** (see `CONNECTORS.md`). The zip contains the built-in connectors; replace
+   that one folder with your master copy, then run the contract check:
+   ```powershell
+   $new = "D:\genie-ai\releases\<new>\src\genie_ai\connectors"
+   robocopy D:\genie-ai\custom\connectors $new /MIR /XD __pycache__
+   cd "D:\genie-ai\releases\<new>\src"; & ..\venv\Scripts\python.exe -m genie_ai.contract_check   # must say OK
+   ```
+   If the release notes say a connector contract changed, update your master copy first. (The service also runs
+   this check when it starts and refuses to start, naming the problem, if a connector does not match.)
+3. Read the release notes. If they include SQL, the DBA runs it first (§5, note 2). If they mention `rules.yaml`
    or `dependencies.yaml`, compare the release's copy with `D:\genie-ai\config\` and merge.
-3. `Stop-Service GenieAI-UAT` → `cmd /c rmdir D:\genie-ai\current` → `cmd /c mklink /J D:\genie-ai\current <new>` → `Start-Service GenieAI-UAT`
-4. Run the smoke test (§11 step 2).
+4. `Stop-Service GenieAI-UAT` → `cmd /c rmdir D:\genie-ai\current` → `cmd /c mklink /J D:\genie-ai\current <new>` → `Start-Service GenieAI-UAT`
+5. Run the smoke test (§11 step 2).
 
-**Rollback:** the same three commands in step 3, pointing at the previous release folder. Keep the last 3 releases.
+**Rollback:** the same three commands in step 4, pointing at the previous release folder. Keep the last 3 releases.
 If the new release changed the database, check with the DBA first: an added column is harmless to the old code,
 but a renamed or removed one is not.
 

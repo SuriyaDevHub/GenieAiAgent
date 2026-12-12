@@ -7,8 +7,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from genie_ai.config import Settings, get_settings
+from genie_ai.connectors.storage import get_store
 from genie_ai.intake.processor import process_run
-from genie_ai.storage import get_store
 from genie_ai.triage.engine import TriageEngine, TriageInput
 from genie_ai.triage.knowledge import get_knowledge
 from genie_ai.triage.llm import LlmClient

@@ -24,7 +24,7 @@ from genie_ai.db import (
     utcnow,
 )
 from genie_ai.kb import snapshot
-from genie_ai.kb.embeddings import get_embedder
+from genie_ai.kb.embedder import get_embedder
 from genie_ai.kb.jira_import import read_csv, row_to_fields, suggest_mapping, validate_mapping
 from genie_ai.kb.preprocess import PreparedDoc, prepare_document
 from genie_ai.kb.vector_index import active_index, build_index, save_index
@@ -411,7 +411,8 @@ def check_embedding_connection() -> dict:
     """Embed one fixed, already-masked sentence to prove the auth chain and model work. Costs ~20 tokens."""
     import time as _t
 
-    from genie_ai.ai_auth import AiAuthError, get_ai_auth
+    from genie_ai.connectors.ai_auth import get_ai_auth
+    from genie_ai.contracts import AiAuthError
 
     settings = get_settings()
     started = _t.perf_counter()

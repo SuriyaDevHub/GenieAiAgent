@@ -6,12 +6,12 @@ import logging
 import re
 from datetime import timedelta
 
-import httpx
 from sqlalchemy import select
 
 from genie_ai.config import get_settings
+from genie_ai.connectors.jira import JiraClient
+from genie_ai.contracts import IntegrationError
 from genie_ai.db import Incident, JiraTicket, Run, TicketRequest, audit, session_scope, utcnow
-from genie_ai.http import IntegrationError, make_client, safe_error
 from genie_ai.masking.masker import get_masker
 
 log = logging.getLogger(__name__)
@@ -19,59 +19,6 @@ KEY_RE = re.compile(r"^[A-Z][A-Z0-9]+-\d+$")
 TOKEN_RE = re.compile(r"<([A-Z][A-Z_]*)_\d+>")
 CATEGORY_LABEL = {"EXTERNAL_DEPENDENCY": "System / API down", "ENVIRONMENT": "User's PC", "ACCESS": "Access",
                   "DATA": "Input data", "BOT_DEFECT": "Bot defect", "UNKNOWN": "Unknown"}
-
-
-# ── REST client ──────────────────────────────────────────────────────────────────────
-class JiraClient:
-    def __init__(self) -> None:
-        s = self.s = get_settings()
-        if not (s.jira_base_url and s.jira_project_key):
-            raise IntegrationError("Jira is not configured (GENIE_JIRA_BASE_URL, GENIE_JIRA_PROJECT_KEY)")
-        self.base = s.jira_base_url.rstrip("/") + "/rest/api/2"
-        if s.jira_auth == "pat":
-            if not s.jira_pat:
-                raise IntegrationError("GENIE_JIRA_PAT is not set")
-            self.auth_headers = {"Authorization": f"Bearer {s.jira_pat.get_secret_value()}"}
-            self.auth = None
-        else:
-            if not (s.jira_username and s.jira_password):
-                raise IntegrationError("Jira username / password are not set")
-            self.auth_headers = {}
-            self.auth = httpx.BasicAuth(s.jira_username, s.jira_password.get_secret_value())
-
-    def _req(self, method: str, path: str, ok: tuple[int, ...] = (200,), **kw) -> httpx.Response:
-        headers = {"Accept": "application/json", **self.auth_headers, **kw.pop("headers", {})}
-        try:
-            with make_client(self.s.jira_timeout_s) as c:
-                r = c.request(method, self.base + path, headers=headers, auth=self.auth, **kw)
-        except httpx.HTTPError as e:
-            raise IntegrationError(f"Jira unreachable ({type(e).__name__})") from None
-        if r.status_code not in ok:
-            raise safe_error("Jira", r)
-        return r
-
-    def myself(self) -> dict:
-        return self._req("GET", "/myself").json()
-
-    def project(self) -> dict:
-        return self._req("GET", f"/project/{self.s.jira_project_key}").json()
-
-    def search(self, jql: str, fields: str = "status,resolution,assignee", limit: int = 50) -> list[dict]:
-        return self._req("GET", "/search", params={"jql": jql, "fields": fields, "maxResults": limit}).json().get(
-            "issues", [])
-
-    def create(self, fields: dict) -> str:
-        return self._req("POST", "/issue", ok=(200, 201), json={"fields": fields}).json()["key"]
-
-    def comment(self, key: str, body: str) -> None:
-        self._req("POST", f"/issue/{key}/comment", ok=(200, 201), json={"body": body})
-
-    def add_watcher(self, key: str, username: str) -> None:
-        self._req("POST", f"/issue/{key}/watchers", ok=(200, 204), json=username)
-
-    def attach(self, key: str, filename: str, data: bytes) -> None:
-        self._req("POST", f"/issue/{key}/attachments", headers={"X-Atlassian-Token": "no-check"},
-                  files={"file": (filename, data, "text/plain")})
 
 
 # ── ticket content (Jira wiki markup) ───────────────────────────────────────────────
@@ -108,7 +55,7 @@ def log_unmasker(run: Run | None):
     if not key or not get_settings().jira_unmask_types:
         return None
     try:
-        from genie_ai.storage import get_store
+        from genie_ai.connectors.storage import get_store
 
         s = get_settings()
         raw = get_store(s).get(key, s.intake_max_log_bytes).decode("utf-8", errors="replace")
@@ -232,7 +179,7 @@ def process_request(tr_id: int, actor: str = "system") -> dict:
             status = "raised"
             if s.jira_attach_raw_log and raw_log_key(run):
                 try:
-                    from genie_ai.storage import get_store
+                    from genie_ai.connectors.storage import get_store
 
                     client.attach(key, f"{inc.run_id}.log", get_store(s).get(raw_log_key(run), s.intake_max_log_bytes))
                 except Exception as e:  # noqa: BLE001 – ticket exists; the attachment is a bonus

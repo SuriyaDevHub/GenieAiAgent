@@ -25,12 +25,9 @@ from dataclasses import dataclass
 import httpx
 
 from genie_ai.config import Settings
+from genie_ai.contracts import AiAuthError
 
 EXPIRY_SKEW_S = 60  # refresh this many seconds before the token expires
-
-
-class AiAuthError(RuntimeError):
-    """Raised with a safe message (no secrets, no response bodies containing tokens)."""
 
 
 @dataclass

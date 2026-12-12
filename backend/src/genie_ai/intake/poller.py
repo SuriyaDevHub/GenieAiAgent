@@ -15,10 +15,11 @@ import threading
 from datetime import UTC, datetime, timedelta
 
 from genie_ai.config import get_settings
+from genie_ai.connectors.storage import get_store
+from genie_ai.contracts import ObjectStore
 from genie_ai.db import IntakeObject, session_scope
 from genie_ai.intake.followup import poll_outcomes, poll_submissions
 from genie_ai.intake.processor import IntakeError, process_run, validate_run_id
-from genie_ai.storage import ObjectStore, get_store
 
 log = logging.getLogger("genie_ai.intake")
 INCOMING = "incidents/incoming/"

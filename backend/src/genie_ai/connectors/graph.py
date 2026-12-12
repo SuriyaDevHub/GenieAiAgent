@@ -12,7 +12,8 @@ import time
 import httpx
 
 from genie_ai.config import get_settings
-from genie_ai.http import IntegrationError, make_client, safe_error
+from genie_ai.connectors.http import make_client, safe_error
+from genie_ai.contracts import IntegrationError
 
 _lock = threading.Lock()
 _token: tuple[str, float] | None = None  # (token, refresh_at)
@@ -59,6 +60,13 @@ def _call(method: str, path: str, **kw) -> httpx.Response:
                 continue
             return r
     return r
+
+
+def check_signin() -> None:
+    """Get a fresh Entra token (readiness check). Raises IntegrationError on failure."""
+    reset_token()
+    with make_client(get_settings().graph_timeout_s) as c:
+        _get_token(c)
 
 
 def send_mail(to: list[str], subject: str, html: str) -> None:
