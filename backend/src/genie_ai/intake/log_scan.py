@@ -19,7 +19,7 @@ from genie_ai import bot_tasks, secrets
 from genie_ai.config import get_settings
 from genie_ai.connectors.storage import get_log_store
 from genie_ai.db import Incident, IntakeObject, session_scope
-from genie_ai.intake.log_keys import LogKeyPattern, default_bot
+from genie_ai.intake.log_keys import LogKeyPattern, default_bot, relative_key
 from genie_ai.intake.poller import _folders, log_run_id, poller, process_log
 
 log = logging.getLogger("genie_ai.intake")
@@ -80,16 +80,19 @@ def candidates(d_from: date, d_to: date, bot: str | None = None, task: str | Non
         prefixes, flat = [base], True
     found, unmatched, listed, outside = [], 0, 0, 0
     examples: list[str] = []
+    raw: list[str] = []  # keys exactly as the connector returned them (digits masked)
     for prefix in prefixes:
         for obj in store.list(prefix):
             if not obj.key.lower().endswith((".log", ".txt")):
                 continue
             listed += 1
-            lk = pattern.parse(obj.key[len(base):])
+            if len(raw) < 2:
+                raw.append(re.sub(r"\d", "#", obj.key))
+            lk = pattern.parse(relative_key(obj.key, base))
             if lk is None:
                 unmatched += 1
                 if len(examples) < 3:
-                    examples.append(re.sub(r"\d", "#", obj.key[len(base):]))  # shape only – no employee ids
+                    examples.append(re.sub(r"\d", "#", relative_key(obj.key, base)))  # shape only – no employee ids
                 continue
             lk.bot = lk.bot or fallback_bot
             when = date.fromisoformat(lk.started_at[:10]) if lk.started_at else obj.modified.date()
@@ -101,7 +104,7 @@ def candidates(d_from: date, d_to: date, bot: str | None = None, task: str | Non
         top = store.list_folders(base) if hasattr(store, "list_folders") else []
         diag.update(prefix=base, folders_checked=[] if flat else prefixes[:12], folders_total=0 if flat else len(prefixes),
                     files_listed=listed, outside_dates=outside, unmatched_examples=examples, top_level_folders=top[:20],
-                    flat_listing=flat, store=_describe(store, s))
+                    flat_listing=flat, store=_describe(store, s), raw_key_examples=raw)
     return store, found, unmatched, len(prefixes)
 
 

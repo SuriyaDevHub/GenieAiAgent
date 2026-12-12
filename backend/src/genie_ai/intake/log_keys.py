@@ -100,6 +100,15 @@ class LogKeyPattern:
         return sorted({p for p, _ in current})
 
 
+def relative_key(key: str, base: str) -> str:
+    """Key below the log prefix. Accepts full keys ('BOT_LOG/IM/Task/…'), keys a connector already returned relative
+    to the listed folder ('Task/…') and stray leading slashes ('/BOT_LOG/IM/Task/…')."""
+    k = key.lstrip("/")
+    if base and k.startswith(base):
+        k = k[len(base):]
+    return k.lstrip("/")
+
+
 def default_bot(prefix: str, pattern: str) -> str:
     """When the pattern has no {bot} (e.g. GENIE_INTAKE_LOG_PREFIX=BOT_LOG/IM/), the bot is the prefix's last folder."""
     if "{bot}" in pattern:

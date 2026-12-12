@@ -306,3 +306,37 @@ def test_object_info_accepts_boto3_style_names():
     assert a.modified.tzinfo is not None and a.etag == "e" and a.size == 5
     assert ObjectInfo("k", 1, datetime(2026, 9, 16, tzinfo=UTC)).modified.year == 2026
     assert ObjectInfo(key="k", LastModified="2026-09-16T10:00:00Z").modified.hour == 10
+
+
+def test_fetch_logs_when_the_connector_lists_relative_keys(monkeypatch, tmp_path):
+    """A site storage.py that returns keys without the listed prefix (or with a leading '/') still scans and reads."""
+    from datetime import date
+
+    from genie_ai.contracts import ObjectInfo
+    from genie_ai.intake import log_scan, poller
+    from genie_ai.intake.log_keys import relative_key
+
+    assert relative_key("/BOT_LOG/IM/T/x.txt", "BOT_LOG/IM/") == "T/x.txt"
+    assert relative_key("T/x.txt", "BOT_LOG/IM/") == "T/x.txt"
+
+    class Relative(LocalStore):
+        def list(self, prefix):
+            return [ObjectInfo(key="/" + o.key[len(prefix):], last_modified=o.modified, size=o.size)
+                    for o in super().list(prefix)]
+
+        def list_folders(self, prefix):
+            return []
+
+    store = Relative(tmp_path)
+    store.put("BOT_LOG/IM/Bond Set-up/2024/November/90000013_Log_05Nov2024 02.10.11_PM.txt", ERROR_LOG, "text/plain")
+    monkeypatch.setenv("GENIE_INTAKE_LOG_PREFIX", "BOT_LOG/IM")
+    monkeypatch.setenv("GENIE_LOG_KEY_PATTERN", "{task}/{year}/{month}/{user_id}_Log_{started:%d%b%Y %I.%M.%S_%p}.txt")
+    get_settings.cache_clear()
+    monkeypatch.setattr(log_scan, "get_log_store", lambda s: store)
+    poller._folders.clear()
+    sc = log_scan.scan(date(2024, 11, 1), date(2024, 11, 30))
+    assert [(t["bot"], t["task"], t["found"]) for t in sc["tasks"]] == [("IM", "Bond Set-up", 1)]
+    obj, lk = log_scan.candidates(date(2024, 11, 1), date(2024, 11, 30))[1][0]
+    assert poller._read(store, obj.key, get_settings()) == ERROR_LOG
+    monkeypatch.undo()
+    get_settings.cache_clear()

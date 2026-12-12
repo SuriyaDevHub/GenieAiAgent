@@ -11,7 +11,7 @@ interface Scan {
   date_from: string; date_to: string; mode: "range" | "recent"; folders: number; unmatched: number; tasks: TaskScan[];
   totals: { found: number; new: number; processed: number; no_error: number; failed: number };
   diagnostics?: { prefix: string; folders_checked: string[]; folders_total: number; files_listed: number; outside_dates: number;
-                 unmatched_examples: string[]; top_level_folders: string[]; flat_listing?: boolean;
+                 unmatched_examples: string[]; top_level_folders: string[]; flat_listing?: boolean; raw_key_examples?: string[];
                  store?: { type: string; bucket: string; key_prefix: string; endpoint: string } };
   estimate: { new_logs: number; max_ai_calls: number; max_tokens: number; max_cost_usd: number; note: string }; limit: number;
 }
@@ -212,6 +212,7 @@ function NoLogs({ s, pattern }: { s: Scan; pattern: string }) {
         {d.flat_listing && <li>This S3 endpoint returned no folder list, so every file under the folder was listed instead.</li>}
         <li>Month folders checked ({d.folders_total}): {d.folders_checked.length
           ? <span className="mono">{d.folders_checked.join(" · ")}</span> : "none matched the pattern"}</li>
+        {!!d.raw_key_examples?.length && <li>Keys as S3 returned them: <span className="mono">{d.raw_key_examples.join(" · ")}</span></li>}
         <li>Log files in them: {d.files_listed}{d.outside_dates ? ` – ${d.outside_dates} dated outside ${s.date_from} → ${s.date_to}, widen the dates` : ""}</li>
         {s.unmatched > 0 && <li>{s.unmatched} file name(s) do not follow <span className="mono">{pattern}</span>, e.g. <span className="mono">{d.unmatched_examples.join(" · ")}</span></li>}
       </ul>}

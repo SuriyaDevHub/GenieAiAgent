@@ -20,7 +20,7 @@ from genie_ai.connectors.storage import get_log_store, get_store
 from genie_ai.contracts import ObjectStore
 from genie_ai.db import IntakeObject, session_scope
 from genie_ai.intake.followup import poll_outcomes, poll_submissions
-from genie_ai.intake.log_keys import FolderCache, LogKeyPattern, default_bot
+from genie_ai.intake.log_keys import FolderCache, LogKeyPattern, default_bot, relative_key
 from genie_ai.intake.processor import IntakeError, process_run, validate_run_id
 
 log = logging.getLogger("genie_ai.intake")
@@ -102,7 +102,7 @@ def poll_logs(store: ObjectStore) -> dict:
                 continue
             if _seen(obj.key, obj.etag, settings.intake_max_attempts):
                 continue
-            lk = pattern.parse(obj.key[len(base):])
+            lk = pattern.parse(relative_key(obj.key, base))
             if lk is not None and not lk.bot:
                 lk.bot = default_bot(base, settings.log_key_pattern)
             if lk is None:
@@ -124,12 +124,23 @@ def log_run_id(key: str) -> str:
     return "log-" + hashlib.sha1(key.encode()).hexdigest()[:24]
 
 
+def _read(store: ObjectStore, key: str, settings) -> bytes:
+    """Read a listed log. If the connector listed keys relative to the folder, read them by their full key."""
+    full = settings.intake_log_prefix + relative_key(key, settings.intake_log_prefix)
+    try:
+        return store.get(key, settings.intake_max_log_bytes)
+    except Exception:
+        if full == key:
+            raise
+        return store.get(full, settings.intake_max_log_bytes)
+
+
 def process_log(store: ObjectStore, obj, lk) -> str:
     """Triage one bot-folder log. Returns done | skipped (no error in it) | failed. Marks it, never raises."""
     settings = get_settings()
     run_id = log_run_id(obj.key)
     try:
-        data = store.get(obj.key, settings.intake_max_log_bytes)
+        data = _read(store, obj.key, settings)
         if not any(h in data for h in ERROR_HINTS):
             bot_tasks.touch(lk.bot, lk.task)  # a successful run still shows the task is alive
             _mark(obj.key, "log", "skipped", obj.etag, run_id)
