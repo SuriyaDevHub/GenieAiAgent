@@ -138,6 +138,7 @@ export interface IncidentSummary {
   state: string; title: string; exception_type: string; signature: string;
   rerun: { allowed?: boolean; mode?: string; reason?: string }; ticket: { recommended?: boolean; auto_submit?: boolean };
   tokens: number; cost_usd: number; duration_ms: number;
+  known_issue_id?: number | null; known_issue?: { id: number; jira_key: string } | null;
 }
 
 export interface TicketRequest {
@@ -190,4 +191,21 @@ export interface BotTask {
 }
 export interface BotList {
   items: BotTask[]; days: number; default_write_step_markers: string[]; log_prefix: string; log_key_pattern: string;
+}
+
+export type KnownIssueStatus = "proposed" | "confirmed" | "resolved" | "dismissed";
+export interface KnownIssue {
+  id: number; bot: string; title: string; category: Category; status: KnownIssueStatus; match_kind: "rule" | "error" | "similar";
+  exception_type: string; error_message: string; jira_key: string; workaround: string; l2_note: string; regression: boolean;
+  first_seen: string; last_seen: string; confirmed_by: string; confirmed_at: string | null; resolved_at: string | null;
+  runs: number; users: number; tasks: string[];
+}
+export interface KnownIssueDetail extends KnownIssue {
+  incidents: { id: number; created_at: string; task: string; state: string; source: string; title: string; user: string }[];
+  jira: { status: string; assignee: boolean; resolution: string } | null;
+}
+export interface KnownIssueList {
+  enabled: boolean; jira_enabled: boolean;
+  rules: { defect_min_runs: number; user_side_min_users: number; user_side_min_runs: number; window_days: number; digest_hours: number };
+  items: KnownIssue[];
 }

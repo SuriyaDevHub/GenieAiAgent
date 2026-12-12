@@ -1,0 +1,250 @@
+import { useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Badge, Button, Dropdown, Field, Input, MessageBar, MessageBarBody, Option, Switch, Textarea } from "@fluentui/react-components";
+import { useCan } from "../api/auth";
+import { api, KnownIssue, KnownIssueDetail, KnownIssueList, KnownIssueStatus } from "../api/client";
+import { CATEGORY, STATE } from "./catalog";
+import { ErrorBar, Kpi, Masked } from "./common";
+
+export const KI_STATUS: Record<KnownIssueStatus, { label: string; color: "warning" | "danger" | "success" | "subtle" }> = {
+  proposed: { label: "Proposed – L2 to confirm", color: "warning" },
+  confirmed: { label: "Confirmed – L2 working", color: "danger" },
+  resolved: { label: "Resolved", color: "success" },
+  dismissed: { label: "Dismissed", color: "subtle" },
+};
+const MATCH: Record<string, string> = { rule: "same known-error rule", error: "same error", similar: "similar error" };
+const ago = (t: string) => new Date(t).toLocaleString();
+
+/** List of known issues: one row (and one Jira ticket) per root cause. */
+export default function KnownIssues() {
+  const { id } = useParams();
+  return id ? <KnownIssuePage id={Number(id)} /> : <KnownIssueListPage />;
+}
+
+function KnownIssueListPage() {
+  const qc = useQueryClient();
+  const canAct = useCan("admin");
+  const [status, setStatus] = useState("open");
+  const list = useQuery({
+    queryKey: ["known-issues", status],
+    queryFn: () => api.get<KnownIssueList>(`/known-issues?status=${status === "all" ? "" : status}`),
+    refetchInterval: 15000,
+  });
+  const rebuild = useMutation({
+    mutationFn: () => api.post<{ incidents_checked: number; grouped: number; open_known_issues: number }>("/known-issues/rebuild"),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["known-issues"] }),
+  });
+  const items = list.data?.items ?? [];
+  const r = list.data?.rules;
+  return (
+    <div className="card">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <h2 style={{ margin: 0 }}>Known issues</h2>
+        {canAct && (
+          <Button onClick={() => rebuild.mutate()} disabled={rebuild.isPending}>
+            {rebuild.isPending ? "Grouping…" : "Group existing incidents"}
+          </Button>
+        )}
+      </div>
+      <p className="muted">
+        Incidents with the same root cause are grouped into one known issue, across users and across the tasks of one bot.
+        Each known issue gets <b>one</b> Jira ticket. Once L2 confirms it, every user who hits it is told the ticket key and
+        that L2 is working on it, instead of raising a new ticket. Jira gets one summary comment every{" "}
+        {r?.digest_hours ?? 24} h with counts only.
+      </p>
+      {r && (
+        <p className="muted">
+          Proposed automatically when a bot defect or unknown error repeats ({r.defect_min_runs}+ runs), or a user-side
+          problem (machine, access, input data) reaches {r.user_side_min_users}+ users or {r.user_side_min_runs}+ runs
+          in {r.window_days} days.
+        </p>
+      )}
+      {list.data && !list.data.enabled && (
+        <MessageBar intent="warning"><MessageBarBody>Known issues are switched off (GENIE_KNOWN_ISSUES_ENABLED=false).</MessageBarBody></MessageBar>
+      )}
+      {rebuild.data && (
+        <MessageBar intent="success"><MessageBarBody>
+          {rebuild.data.incidents_checked} incidents checked · {rebuild.data.grouped} grouped · {rebuild.data.open_known_issues} open known issues.
+        </MessageBarBody></MessageBar>
+      )}
+      <ErrorBar error={list.error ?? rebuild.error} />
+      <div className="row" style={{ margin: "12px 0" }}>
+        <Kpi label="To confirm" value={items.filter((k) => k.status === "proposed").length} />
+        <Kpi label="L2 working" value={items.filter((k) => k.status === "confirmed").length} />
+        <Kpi label="Regressions" value={items.filter((k) => k.regression).length} />
+        <Kpi label="Runs covered" value={items.reduce((a, k) => a + k.runs, 0)} />
+        <Field label="Show">
+          <Dropdown value={{ open: "Open", proposed: "To confirm", confirmed: "Confirmed", resolved: "Resolved", dismissed: "Dismissed", all: "All but dismissed" }[status]}
+                    selectedOptions={[status]} onOptionSelect={(_, d) => setStatus(d.optionValue ?? "open")}>
+            <Option value="open">Open</Option><Option value="proposed">To confirm</Option><Option value="confirmed">Confirmed</Option>
+            <Option value="resolved">Resolved</Option><Option value="dismissed">Dismissed</Option><Option value="all">All but dismissed</Option>
+          </Dropdown>
+        </Field>
+      </div>
+      <table className="t">
+        <thead><tr><th>#</th><th>Status</th><th>Bot / tasks</th><th>Problem</th><th>Category</th><th>Runs</th><th>Users</th><th>Jira</th><th>Last seen</th></tr></thead>
+        <tbody>
+          {items.map((k) => (
+            <tr key={k.id}>
+              <td><Link to={`/incidents/known/${k.id}`}>KI-{k.id}</Link></td>
+              <td>
+                <Badge color={KI_STATUS[k.status].color}>{KI_STATUS[k.status].label}</Badge>
+                {k.regression && <div><Badge color="danger" appearance="outline">regression</Badge></div>}
+              </td>
+              <td>{k.bot}<div className="muted">{k.tasks.join(", ") || "–"}</div></td>
+              <td><Link to={`/incidents/known/${k.id}`}>{k.title}</Link><div className="muted mono">{k.exception_type}</div></td>
+              <td><Badge color={CATEGORY[k.category]?.color}>{CATEGORY[k.category]?.label ?? k.category}</Badge></td>
+              <td>{k.runs}</td><td>{k.users}</td>
+              <td className="mono">{k.jira_key || "–"}</td>
+              <td>{ago(k.last_seen)}</td>
+            </tr>
+          ))}
+          {!items.length && list.data && (
+            <tr><td colSpan={9} className="muted">No known issues here yet. {canAct && "Click “Group existing incidents” to group what is already recorded."}</td></tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function KnownIssuePage({ id }: { id: number }) {
+  const qc = useQueryClient();
+  const nav = useNavigate();
+  const canAct = useCan("admin");
+  const q = useQuery({ queryKey: ["known-issue", id], queryFn: () => api.get<KnownIssueDetail>(`/known-issues/${id}`) });
+  const cfg = useQuery({ queryKey: ["known-issues", "open"], queryFn: () => api.get<KnownIssueList>("/known-issues?status=open") });
+  const done = () => { qc.invalidateQueries({ queryKey: ["known-issue", id] }); qc.invalidateQueries({ queryKey: ["known-issues"] }); };
+  const k = q.data;
+  if (q.error) return <ErrorBar error={q.error} />;
+  if (!k) return null;
+  return (
+    <>
+      <div className="row" style={{ marginBottom: 8 }}><Link to="/incidents/known">← Known issues</Link></div>
+      <div className="card">
+        <div className="row">
+          <h2 style={{ margin: 0 }}>KI-{k.id} · {k.bot}</h2>
+          <Badge color={KI_STATUS[k.status].color}>{KI_STATUS[k.status].label}</Badge>
+          <Badge color={CATEGORY[k.category]?.color}>{CATEGORY[k.category]?.label ?? k.category}</Badge>
+          <Badge appearance="outline">{MATCH[k.match_kind] ?? k.match_kind}</Badge>
+          {k.regression && <Badge color="danger">regression – came back after the fix</Badge>}
+        </div>
+        <h3>{k.title}</h3>
+        <p className="mono"><Masked text={`${k.exception_type}${k.error_message ? `: ${k.error_message}` : ""}`} /></p>
+        <div className="row">
+          <Kpi label="Runs" value={k.runs} /><Kpi label="Users" value={k.users} /><Kpi label="Tasks" value={k.tasks.length} />
+          <Kpi label="Jira" value={k.jira_key || "–"} />
+          {k.jira && <Kpi label="Jira status" value={k.jira.status || "–"} />}
+        </div>
+        <p className="muted">
+          First seen {ago(k.first_seen)} · last seen {ago(k.last_seen)}
+          {k.confirmed_by && ` · confirmed by ${k.confirmed_by}`}{k.resolved_at && ` · resolved ${ago(k.resolved_at)}`}
+          {k.tasks.length > 0 && ` · tasks: ${k.tasks.join(", ")}`}
+        </p>
+        {k.status === "confirmed" && k.jira_key && (
+          <MessageBar intent="info"><MessageBarBody>
+            Users who hit this issue are told: “This is a known issue ({k.jira_key}). Genie L2 support is already working on it –
+            you do not need to raise a ticket.”{k.workaround && " The workaround below is shown as their first step."}
+          </MessageBarBody></MessageBar>
+        )}
+      </div>
+      {canAct ? <Actions k={k} jiraEnabled={!!cfg.data?.jira_enabled} others={(cfg.data?.items ?? []).filter((o) => o.id !== k.id && o.bot === k.bot)}
+                         onDone={done} onMerged={(into) => { done(); nav(`/incidents/known/${into}`); }} />
+              : <div className="card muted">View only – confirming known issues and raising tickets is done by L2 (admin role).</div>}
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>Incidents in this known issue ({k.incidents.length})</h3>
+        <p className="muted">Users are shown as “User 1, User 2…” – employee numbers stay in the database.</p>
+        <table className="t">
+          <thead><tr><th>#</th><th>When</th><th>Task</th><th>User</th><th>State</th><th>Title</th>{canAct && <th />}</tr></thead>
+          <tbody>
+            {k.incidents.map((i) => (
+              <tr key={i.id}>
+                <td><Link to={`/incidents/${i.id}`}>{i.id}</Link></td>
+                <td>{ago(i.created_at)}</td><td>{i.task || "–"}</td><td>{i.user}</td>
+                <td>{STATE[i.state]?.label ?? i.state}</td><td>{i.title}</td>
+                {canAct && <td><MoveOut incidentId={i.id} onDone={done} /></td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+function Actions({ k, jiraEnabled, others, onDone, onMerged }:
+  { k: KnownIssueDetail; jiraEnabled: boolean; others: KnownIssue[]; onDone: () => void; onMerged: (into: number) => void }) {
+  const [raise, setRaise] = useState(jiraEnabled);
+  const [key, setKey] = useState("");
+  const [workaround, setWorkaround] = useState(k.workaround);
+  const [note, setNote] = useState(k.l2_note);
+  const [title, setTitle] = useState(k.title);
+  const [into, setInto] = useState("");
+  const confirm = useMutation({
+    mutationFn: () => api.post(`/known-issues/${k.id}/confirm`, { raise_jira: raise && !key, jira_key: key.trim(), workaround }),
+    onSuccess: onDone,
+  });
+  const save = useMutation({ mutationFn: () => api.post(`/known-issues/${k.id}/update`, { title, workaround, l2_note: note }), onSuccess: onDone });
+  const status = useMutation({ mutationFn: (s: string) => api.post(`/known-issues/${k.id}/status`, { status: s }), onSuccess: onDone });
+  const merge = useMutation({ mutationFn: () => api.post(`/known-issues/${k.id}/merge`, { into_id: Number(into) }), onSuccess: () => onMerged(Number(into)) });
+  const err = confirm.error ?? save.error ?? status.error ?? merge.error;
+  return (
+    <div className="card">
+      <h3 style={{ marginTop: 0 }}>L2 actions</h3>
+      <ErrorBar error={err} />
+      {(k.status === "proposed" || (k.status === "confirmed" && !k.jira_key)) && (
+        <div className="card" style={{ background: "#fafafa" }}>
+          <b>Confirm this known issue</b>
+          <p className="muted">
+            Confirming links all {k.runs} runs to one ticket, marks their open ticket requests as linked and emails the
+            affected users the ticket key. New runs with the same error are told about it straight away.
+          </p>
+          <div className="row">
+            <Switch checked={raise && !key} disabled={!jiraEnabled || !!key} onChange={(_, d) => setRaise(d.checked)}
+                    label={jiraEnabled ? "Raise one Jira ticket now" : "Raise in Jira (Jira not enabled)"} />
+            <Field label="…or link an existing ticket"><Input placeholder="GEN-123" value={key} onChange={(_, d) => setKey(d.value)} /></Field>
+          </div>
+          <Field label="Workaround shown to users (optional, masked before saving)">
+            <Textarea value={workaround} onChange={(_, d) => setWorkaround(d.value)} resize="vertical" />
+          </Field>
+          <div className="row" style={{ marginTop: 8 }}>
+            <Button appearance="primary" disabled={confirm.isPending || (!raise && !key.trim())} onClick={() => confirm.mutate()}>
+              {confirm.isPending ? "Confirming…" : key.trim() ? `Confirm and link ${key.trim()}` : "Confirm and raise ticket"}
+            </Button>
+            {k.status === "proposed" && <Button onClick={() => status.mutate("dismissed")}>Dismiss (not one problem)</Button>}
+          </div>
+        </div>
+      )}
+      <div className="grid2" style={{ marginTop: 12 }}>
+        <div>
+          <Field label="Title"><Input value={title} onChange={(_, d) => setTitle(d.value)} /></Field>
+          <Field label="Workaround for users"><Textarea value={workaround} onChange={(_, d) => setWorkaround(d.value)} resize="vertical" /></Field>
+          <Field label="L2 note (internal)"><Textarea value={note} onChange={(_, d) => setNote(d.value)} resize="vertical" /></Field>
+          <Button style={{ marginTop: 8 }} disabled={save.isPending} onClick={() => save.mutate()}>Save</Button>
+        </div>
+        <div>
+          <p><b>Status</b></p>
+          <div className="row">
+            {k.status === "confirmed" && <Button onClick={() => status.mutate("resolved")}>Mark resolved (emails users to rerun)</Button>}
+            {(k.status === "resolved" || k.status === "dismissed") && <Button onClick={() => status.mutate("proposed")}>Reopen</Button>}
+          </div>
+          <p className="muted">When the Jira ticket is resolved this happens automatically. If the error comes back later it is flagged as a regression.</p>
+          <p><b>Merge into another known issue of {k.bot}</b></p>
+          <div className="row">
+            <Dropdown placeholder={others.length ? "Choose…" : "no other open issue"} disabled={!others.length}
+                      value={into ? `KI-${into}` : ""} selectedOptions={[into]} onOptionSelect={(_, d) => setInto(d.optionValue ?? "")}>
+              {others.map((o) => <Option key={o.id} value={String(o.id)} text={`KI-${o.id}`}>KI-{o.id} · {o.title}</Option>)}
+            </Dropdown>
+            <Button disabled={!into || merge.isPending} onClick={() => merge.mutate()}>Merge</Button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function MoveOut({ incidentId, onDone }: { incidentId: number; onDone: () => void }) {
+  const m = useMutation({ mutationFn: () => api.post(`/incidents/${incidentId}/known-issue`, { known_issue_id: null }), onSuccess: onDone });
+  return <Button size="small" disabled={m.isPending} onClick={() => m.mutate()} title="This run has a different cause">Remove</Button>;
+}

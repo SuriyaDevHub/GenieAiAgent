@@ -76,7 +76,28 @@ def create_ticket_request(run_id: str, *, source: str, user_id: str = "", commen
             inc.state = "TICKET_REQUESTED"
         s.flush()
         audit(s, actor, "ticket.requested", "incident", inc.id, source=source, urgency=tr.urgency)
-        return tr.id
+        tr_id, inc_id = tr.id, inc.id
+    # Known issues: a request for a confirmed issue adds the user to its ticket; otherwise it proposes the issue to L2.
+    from genie_ai import known_issues
+    from genie_ai.db import KnownIssue
+
+    try:
+        known_issues.after_incident(inc_id, force=True, actor=actor)
+        with session_scope() as s:
+            inc = s.get(Incident, inc_id)
+            ki = s.get(KnownIssue, inc.known_issue_id) if inc.known_issue_id else None
+            tr = s.get(TicketRequest, tr_id)
+            linked = bool(ki and ki.status == "confirmed" and ki.jira_key)
+            if linked and tr.status == "pending":
+                tr.status, tr.jira_key, tr.handled_by = "linked", ki.jira_key, "known-issue"
+                inc.state = "TICKET_RAISED"
+        if linked:
+            from genie_ai.notify import events
+
+            events.ticket_raised(tr_id, linked=True)
+    except Exception:  # noqa: BLE001 – the request itself is stored; L2 handles it from the Review queue
+        pass
+    return tr_id
 
 
 def poll_outcomes(store: ObjectStore, seen, mark) -> dict:

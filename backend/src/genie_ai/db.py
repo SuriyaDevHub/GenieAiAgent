@@ -183,6 +183,7 @@ class Incident(Base):
     decision: Mapped[dict] = mapped_column(JSON, default=dict)  # the status document sent to GenieGuard
     evidence: Mapped[dict] = mapped_column(JSON, default=dict)  # masked: groups, breadcrumbs, similar tickets
     dependency_incident_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    known_issue_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     tokens_in: Mapped[int] = mapped_column(Integer, default=0)
     tokens_out: Mapped[int] = mapped_column(Integer, default=0)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
@@ -203,6 +204,36 @@ class Incident(Base):
 
 INCIDENT_STATES = ("DIAGNOSED", "RESOLVED", "FIX_FAILED", "TICKET_REQUESTED", "TICKET_RAISED", "TICKET_RESOLVED",
                    "CLOSED")
+
+
+class KnownIssue(Base):
+    """One root cause seen in several runs (any user, any task of a bot) – one record and one Jira ticket for all."""
+
+    __tablename__ = "known_issues"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    bot: Mapped[str] = mapped_column(String(100), default="", index=True)
+    match_kind: Mapped[str] = mapped_column(String(20))  # rule | error | similar
+    match_key: Mapped[str] = mapped_column(String(100), default="", index=True)  # rule id or error key
+    title: Mapped[str] = mapped_column(String(255), default="")
+    category: Mapped[str] = mapped_column(String(30), default="")
+    exception_type: Mapped[str] = mapped_column(String(255), default="")
+    error_message: Mapped[str] = mapped_column(Text, default="")  # masked sample
+    vector: Mapped[list | None] = mapped_column(JSON, nullable=True)  # embedding of the masked error (similar match)
+    # proposed (waiting for L2) | confirmed (L2 owns it; users are told) | resolved | dismissed (not one issue)
+    status: Mapped[str] = mapped_column(String(20), default="proposed", index=True)
+    jira_key: Mapped[str] = mapped_column(String(50), default="", index=True)
+    workaround: Mapped[str] = mapped_column(Text, default="")  # masked; shown to every affected user
+    l2_note: Mapped[str] = mapped_column(Text, default="")
+    regression: Mapped[bool] = mapped_column(Boolean, default=False)
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    created_by: Mapped[str] = mapped_column(String(100), default="system")
+    confirmed_by: Mapped[str] = mapped_column(String(100), default="")
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_digest_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    jira_attempts: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class TicketRequest(Base):

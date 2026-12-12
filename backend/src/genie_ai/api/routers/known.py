@@ -1,0 +1,94 @@
+"""Known issues: one record and one Jira ticket per root cause (Incidents → Known issues). L2 confirms during the POC."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from genie_ai import known_issues as ki
+from genie_ai.api.deps import User, current_user
+from genie_ai.config import get_settings
+from genie_ai.contracts import IntegrationError
+
+router = APIRouter(tags=["known-issues"])
+
+
+class ConfirmIn(BaseModel):
+    raise_jira: bool = False
+    jira_key: str = Field("", max_length=50)
+    workaround: str | None = Field(None, max_length=2000)
+
+
+class UpdateIn(BaseModel):
+    title: str | None = Field(None, max_length=255)
+    workaround: str | None = Field(None, max_length=2000)
+    l2_note: str | None = Field(None, max_length=2000)
+
+
+class StatusIn(BaseModel):
+    status: str = Field(..., pattern="^(dismissed|resolved|proposed)$")
+
+
+class MergeIn(BaseModel):
+    into_id: int
+
+
+class MoveIn(BaseModel):
+    known_issue_id: int | None = None
+
+
+def _wrap(fn, *a, **kw):
+    try:
+        return fn(*a, **kw)
+    except ki.KnownIssueError as e:
+        raise HTTPException(400, str(e)) from e
+    except IntegrationError as e:
+        raise HTTPException(502, str(e)) from e
+
+
+@router.get("/known-issues")
+def listing(status: str = "", bot: str = "") -> dict:
+    s = get_settings()
+    return {"enabled": s.known_issues_enabled, "jira_enabled": s.jira_enabled,
+            "rules": {"defect_min_runs": s.known_issue_defect_min_runs,
+                      "user_side_min_users": s.known_issue_user_side_min_users,
+                      "user_side_min_runs": s.known_issue_user_side_min_runs, "window_days": s.known_issue_window_days,
+                      "digest_hours": s.known_issue_digest_hours},
+            "items": ki.listing(status, bot)}
+
+
+@router.get("/known-issues/{ki_id}")
+def get_one(ki_id: int) -> dict:
+    return _wrap(ki.get, ki_id)
+
+
+@router.post("/known-issues/rebuild")
+def rebuild(user: User = Depends(current_user)) -> dict:
+    return ki.rebuild(user.id)
+
+
+@router.post("/known-issues/{ki_id}/confirm")
+def confirm(ki_id: int, body: ConfirmIn, user: User = Depends(current_user)) -> dict:
+    return _wrap(ki.confirm, ki_id, user.id, raise_jira=body.raise_jira, jira_key=body.jira_key,
+                 workaround=body.workaround)
+
+
+@router.post("/known-issues/{ki_id}/update")
+def update(ki_id: int, body: UpdateIn, user: User = Depends(current_user)) -> dict:
+    return _wrap(ki.update, ki_id, user.id, title=body.title, workaround=body.workaround, l2_note=body.l2_note)
+
+
+@router.post("/known-issues/{ki_id}/status")
+def set_status(ki_id: int, body: StatusIn, user: User = Depends(current_user)) -> dict:
+    return _wrap(ki.set_status, ki_id, body.status, user.id)
+
+
+@router.post("/known-issues/{ki_id}/merge")
+def merge(ki_id: int, body: MergeIn, user: User = Depends(current_user)) -> dict:
+    return _wrap(ki.merge, ki_id, body.into_id, user.id)
+
+
+@router.post("/incidents/{inc_id}/known-issue")
+def move(inc_id: int, body: MoveIn, user: User = Depends(current_user)) -> dict:
+    _wrap(ki.move_incident, inc_id, body.known_issue_id, user.id)
+    return {"incident_id": inc_id, "known_issue_id": body.known_issue_id}

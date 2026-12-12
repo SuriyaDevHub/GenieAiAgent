@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import time
 from dataclasses import asdict
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 from sqlalchemy import select
 
-from genie_ai import bot_tasks, pilot
+from genie_ai import bot_tasks, known_issues, pilot
 from genie_ai.config import Settings, get_settings
 from genie_ai.connectors.storage import get_store
 from genie_ai.contracts import ObjectStore
@@ -21,6 +23,8 @@ from genie_ai.masking.masker import get_masker
 from genie_ai.parsing.log_parser import parse_log
 from genie_ai.triage.engine import Decision, TriageEngine, TriageInput, record_usage
 from genie_ai.triage.knowledge import get_knowledge
+
+log = logging.getLogger(__name__)
 
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$")
 META_FIELDS = {"parent_run_id", "bot", "task", "bot_version", "user_id", "machine", "mode", "exit_code", "failure_type",
@@ -136,7 +140,16 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
     del raw, raw_error  # nothing unmasked survives past triage
     inp.raw_error_text = ""
 
-    status_doc = build_status(run_id, decision)
+    ki_match = None
+    if origin != "replay":  # a confirmed known issue changes what the user is told (known, L2 on it, no new ticket)
+        try:
+            ki_match = known_issues.find_for(SimpleNamespace(
+                bot=inp.bot, rule_id=decision.rule_id, exception_type=inp.exception_type, error_message=inp.message[:4000],
+                source=decision.source, dependency_incident_id=decision.dependency_incident_id,
+                decision={"title": decision.title}))
+        except Exception as e:  # noqa: BLE001 – never break triage
+            log.warning("known-issue match failed: %s", type(e).__name__)
+    status_doc = known_issues.apply_to_status(build_status(run_id, decision), known_issues.status_info(ki_match))
     evidence = {
         "masking_counts": masked.counts,
         "groups": [asdict(g) for g in groups],
@@ -177,9 +190,13 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
     if origin != "replay":
         from genie_ai.intake.followup import create_ticket_request, mark_parent_failed
 
+        try:
+            known_issues.after_incident(inc_id, matched_id=ki_match.id if ki_match else None)
+        except Exception as e:  # noqa: BLE001 – grouping is best effort; triage result stands
+            log.warning("known-issue grouping failed: %s", type(e).__name__)
         if inp.parent_run_id:
             mark_parent_failed(inp.parent_run_id)
-        if decision.ticket.get("auto_submit"):  # unattended: nobody can review it – raise it for L2 directly
+        if status_doc["ticket"].get("auto_submit"):  # unattended: nobody can review it – raise it for L2 directly
             create_ticket_request(run_id, source="auto", user_id=inp.user_id, actor="system")
         if inp.mode == "unattended":  # nobody watched the run – tell the user and Prod Support (D-15)
             from genie_ai.notify import events

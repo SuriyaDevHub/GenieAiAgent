@@ -213,6 +213,15 @@ class Settings(BaseSettings):
     jira_unmask_types: list[str] = ["ISIN", "SEDOL", "CUSIP", "TRADE_ID", "ACCOUNT"]
     jira_attach_raw_log: bool = False  # attach the unmasked log from S3 (InfoSec decision; never stored by us)
     jira_sync_interval_s: int = 300
+    # Known issues (Incidents → Known issues): one record and ONE Jira ticket per root cause, across users and tasks
+    known_issues_enabled: bool = True
+    known_issue_defect_min_runs: int = 2  # bot defect / unknown: proposed to L2 at this many runs (or a ticket request)
+    known_issue_user_side_min_users: int = 3  # user's PC / access / data: proposed at this many users …
+    known_issue_user_side_min_runs: int = 5  # … or this many runs, within the window
+    known_issue_window_days: int = 7
+    known_issue_similarity: float = 0.92  # AI-diagnosed errors: same issue at this similarity of the masked error
+    known_issue_regression_days: int = 30  # a resolved issue seen again within this period is flagged as a regression
+    known_issue_digest_hours: int = 24  # new occurrences go to the Jira ticket as one summary comment per period
     jira_max_attempts: int = 5
     jira_timeout_s: float = 20.0
 

@@ -33,6 +33,7 @@ POLICY: list[tuple[set[str], re.Pattern[str], str]] = [
     ({"GET"}, re.compile(r"^/dashboard$"), "viewer"),
     ({"GET"}, re.compile(r"^/incidents(/\d+)?$"), "viewer"),
     ({"GET"}, re.compile(r"^/(dependencies|usage/summary|bots)$"), "viewer"),
+    ({"GET"}, re.compile(r"^/known-issues(/\d+)?$"), "viewer"),
     # L2 / bot team
     ({"POST"}, re.compile(r"^/kb/search$"), "admin"),
     ({"GET"}, re.compile(r"^/kb/review$"), "admin"),  # L2 reviews fixes too (Tier B is visible to L2 only)
@@ -41,6 +42,8 @@ POLICY: list[tuple[set[str], re.Pattern[str], str]] = [
     ({"GET"}, re.compile(r"^/incidents/\d+/ticket-preview$"), "admin"),
     ({"POST"}, re.compile(r"^/incidents/(replay|\d+/(verify|review|close))$"), "admin"),
     ({"GET"}, re.compile(r"^/review/queue$"), "admin"),
+    ({"POST"}, re.compile(r"^/known-issues/(rebuild|\d+/(confirm|update|status|merge))$"), "admin"),
+    ({"POST"}, re.compile(r"^/incidents/\d+/known-issue$"), "admin"),
     ({"POST"}, re.compile(r"^/ticket-requests/\d+(/jira)?$"), "admin"),
     ({"POST"}, re.compile(r"^/intake/(poll|simulate-submission/\d+)$"), "admin"),
     ({"GET"}, re.compile(r"^/intake/status$"), "admin"),

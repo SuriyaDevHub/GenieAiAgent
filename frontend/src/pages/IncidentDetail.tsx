@@ -7,6 +7,8 @@ import { api, Category, IncidentDetail as Detail, Meta } from "../api/client";
 import { CATEGORY, RERUN, SOURCE, STATE } from "./catalog";
 import { CountChips, ErrorBar, Masked } from "./common";
 import Notifications from "./Notifications";
+import { KI_STATUS, MoveOut } from "./KnownIssues";
+import { KnownIssue } from "../api/client";
 
 export default function IncidentDetail() {
   const { id } = useParams();
@@ -28,6 +30,7 @@ export default function IncidentDetail() {
           {i.verified_answer && <Badge color="informative">signature has a verified answer</Badge>}
           <Badge appearance="tint" color={STATE[i.state]?.color ?? "subtle"}>{STATE[i.state]?.label ?? i.state}</Badge>
         </div>
+        {i.known_issue_id ? <KnownIssueBox kiId={i.known_issue_id} incidentId={i.id} canAct={canAct} /> : null}
         <p className="muted">
           run {i.run_id} · {i.origin} · {i.mode} · {new Date(i.created_at).toLocaleString()} · {i.duration_ms} ms ·
           {" "}{i.tokens} tokens (${i.cost_usd.toFixed(4)}){i.status_written ? " · status sent to GenieGuard" : ""}
@@ -315,4 +318,20 @@ function TicketPreview({ detail }: { detail: Detail }) {
 
 function ReadOnlyNote() {
   return <div className="card muted">View only – reviewing, tickets and follow-up are done by the L2 / bot team (admin role).</div>;
+}
+
+function KnownIssueBox({ kiId, incidentId, canAct }: { kiId: number; incidentId: number; canAct: boolean }) {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["known-issue", kiId], queryFn: () => api.get<KnownIssue>(`/known-issues/${kiId}`) });
+  const k = q.data;
+  if (!k) return null;
+  return (
+    <MessageBar intent={k.status === "confirmed" ? "warning" : "info"} style={{ marginTop: 8 }}>
+      <MessageBarBody>
+        Part of <Link to={`/incidents/known/${k.id}`}>known issue KI-{k.id}</Link> ({KI_STATUS[k.status].label}
+        {k.jira_key ? ` · ${k.jira_key}` : ""}) – {k.runs} runs, {k.users} users. <Link to={`/incidents?known_issue=${k.id}`}>See all</Link>
+        {canAct && <> · <MoveOut incidentId={incidentId} onDone={() => { qc.invalidateQueries({ queryKey: ["incident"] }); qc.invalidateQueries({ queryKey: ["known-issue", kiId] }); }} /></>}
+      </MessageBarBody>
+    </MessageBar>
+  );
 }

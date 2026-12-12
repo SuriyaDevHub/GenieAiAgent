@@ -139,6 +139,12 @@ def test_every_route_has_a_deliberate_permission():
     for m, path in [("POST", "/kb/index/build"), ("PUT", "/pilot/controls/ai_enabled"), ("POST", "/triage/reload"),
                     ("GET", "/reports/incidents.csv"), ("POST", "/something/new")]:
         assert auth.required_role(m, path) == "manager", path
+    # known issues: everyone can look, L2 (admin) confirms, links, merges and moves incidents
+    for path in ["/known-issues", "/known-issues/3"]:
+        assert auth.required_role("GET", path) == "viewer", path
+    for path in ["/known-issues/rebuild", "/known-issues/3/confirm", "/known-issues/3/update", "/known-issues/3/status",
+                 "/known-issues/3/merge", "/incidents/7/known-issue"]:
+        assert auth.required_role("POST", path) == "admin", path
 
 
 def test_users_page_shows_sessions_and_manager_can_end_one(client):

@@ -159,7 +159,12 @@ def test_ticket_created_linked_synced_and_users_told(services):
     worker.run_once()
     assert ticket(second).status == "linked" and ticket(second).jira_key == "GEN-1"
     assert sum(1 for m, p, _ in services.calls if p == "/rest/api/2/issue") == 1
-    assert any(p == "/rest/api/2/issue/GEN-1/comment" for _, p, _ in services.calls)
+    # same root cause → one known issue with one ticket; new runs reach Jira as a daily summary, not one comment per run
+    assert not any(p == "/rest/api/2/issue/GEN-1/comment" for _, p, _ in services.calls)
+    from genie_ai import known_issues
+
+    kis = [k for k in known_issues.listing() if k["jira_key"] == "GEN-1"]
+    assert kis and kis[0]["status"] == "confirmed" and kis[0]["runs"] == 2 and kis[0]["users"] == 2
     linked = notes(dedupe_key=f"ticket_raised:{ticket(second).id}")[0]
     assert linked.recipients == ["qa@allowed.test"] and linked.redirected == 1  # u2 is not allow-listed
 

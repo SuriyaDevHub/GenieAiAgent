@@ -1,0 +1,131 @@
+"""Known issues: same root cause across users and tasks → one record, one Jira ticket, users told it is known."""
+
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from genie_ai import known_issues
+from genie_ai.db import Incident, KnownIssue, Notification, TicketRequest, session_scope
+from genie_ai.intake.followup import create_ticket_request
+from genie_ai.intake.processor import process_run
+from tests.test_triage import log, rid
+
+LOCKED = log("[INFO] : Opening input workbook;",
+             "[ERROR] : System.IO.IOException: The process cannot access the file 'C:\\in\\book.xlsx' because it is "
+             "being used by another process.;")
+DEFECT = log("[INFO] : Running Allocation step;",
+             "[ERROR] : System.ArgumentOutOfRangeException: Index was out of range. Must be non-negative;",
+             "   at Bot.Alloc.Split(Int32 n) in C:\\src\\Alloc.cs:line 88;")
+
+
+def _run(bot, task, user, data, origin="log_fallback"):
+    return process_run(rid(), {"bot": bot, "task": task, "user_id": user}, data, origin=origin)
+
+
+def test_user_side_errors_become_a_known_issue_only_as_a_pattern():
+    bot = "KI_LOCK"
+    a = _run(bot, "Fidessa GBM", "e1", LOCKED)
+    b = _run(bot, "Fidessa GBM", "e2", LOCKED)
+    assert a.category == "ENVIRONMENT" and a.rule_id == "FILE_LOCKED"
+    with session_scope() as s:
+        assert s.get(Incident, b.id).known_issue_id is None  # 2 users: still each user's own PC
+    c = _run(bot, "Treats Korea", "e3", LOCKED)  # 3rd user (another task) → pattern → proposed to L2
+    with session_scope() as s:
+        ids = {s.get(Incident, i.id).known_issue_id for i in (a, b, c)}
+    assert len(ids) == 1 and None not in ids
+    ki = known_issues.get(ids.pop())
+    assert ki["status"] == "proposed" and ki["runs"] == 3 and ki["users"] == 3 and ki["match_kind"] == "rule"
+    assert ki["tasks"] == ["Fidessa GBM", "Treats Korea"]
+    assert "known_issue" not in (process_run(rid(), {"bot": bot, "user_id": "e4"}, LOCKED).decision)  # not confirmed yet
+
+
+def test_defect_across_tasks_one_ticket_and_new_users_are_told(monkeypatch):
+    from genie_ai.api.main import create_app
+
+    bot = "KI_DEFECT"
+    first = _run(bot, "DMDS Bond Set-up", "u1", DEFECT)
+    with session_scope() as s:
+        assert s.get(Incident, first.id).known_issue_id is None  # one run: nothing to group yet
+    second = _run(bot, "MF Task", "u2", DEFECT)  # same error, other task, other user → proposed
+    with session_scope() as s:
+        ki_id = s.get(Incident, second.id).known_issue_id
+        assert ki_id and s.get(Incident, first.id).known_issue_id == ki_id
+        assert s.get(KnownIssue, ki_id).match_kind == "error"
+
+    with TestClient(create_app()) as c:
+        lst = c.get("/api/v1/known-issues?status=open").json()
+        assert any(k["id"] == ki_id and k["status"] == "proposed" for k in lst["items"])
+        # L2 confirms by linking a ticket they already have, and writes a workaround for users
+        bad = c.post(f"/api/v1/known-issues/{ki_id}/confirm", json={})
+        assert bad.status_code == 400
+        ok = c.post(f"/api/v1/known-issues/{ki_id}/confirm",
+                    json={"jira_key": "giat-42", "workaround": "Split the input file for jane.doe@example.com"})
+        assert ok.status_code == 200, ok.text
+        d = ok.json()
+        assert d["status"] == "confirmed" and d["jira_key"] == "GIAT-42" and "jane.doe" not in d["workaround"]
+        assert [i["user"] for i in d["incidents"]] == ["User 1", "User 2"]  # no employee numbers in the console
+
+        # a new user hits the same issue: told it is known, no new ticket, "add me" instead of "raise"
+        third = _run(bot, "MF Task", "u3", DEFECT)
+        doc = third.decision
+        assert doc["known_issue"]["jira_key"] == "GIAT-42" and "known issue (GIAT-42)" in doc["message"]
+        assert doc["ticket"]["action"] == "add_me" and doc["ticket"]["recommended"] is False
+        assert doc["user_steps"][0].startswith("Split the input file")
+        tr_id = create_ticket_request(third.run_id, source="user", user_id="u3")
+        with session_scope() as s:
+            tr = s.get(TicketRequest, tr_id)
+            assert tr.status == "linked" and tr.jira_key == "GIAT-42"
+            sent = [n.dedupe_key for n in s.scalars(select(Notification).where(Notification.kind == "known_issue_user"))]
+        assert {f"known_issue:{ki_id}:user:{u}" for u in ("u1", "u2", "u3")} <= set(sent)  # once per user
+
+        inc_list = c.get(f"/api/v1/incidents?known_issue={ki_id}").json()
+        assert inc_list["total"] == 3 and all(i["known_issue_id"] == ki_id for i in inc_list["items"])
+
+        # daily summary to Jira instead of one comment per run
+        class FakeJira:
+            comments: list = []
+
+            def comment(self, key, body):
+                FakeJira.comments.append((key, body))
+
+        monkeypatch.setenv("GENIE_JIRA_ENABLED", "true")
+        from genie_ai.config import get_settings
+        get_settings.cache_clear()
+        with session_scope() as s:
+            s.get(KnownIssue, ki_id).last_digest_at = None
+        assert known_issues.digest(FakeJira())["comments"] >= 1
+        key, body = FakeJira.comments[-1]
+        assert key == "GIAT-42" and "3 more failed run(s)" in body and "u1" not in body
+        assert known_issues.digest(FakeJira())["comments"] == 0  # not again within the period
+
+        # Jira resolved → everyone told; the same error again → regression on the same record
+        known_issues.on_jira_done("GIAT-42", "Fixed")
+        assert known_issues.get(ki_id)["status"] == "resolved"
+        again = _run(bot, "DMDS Bond Set-up", "u4", DEFECT)
+        with session_scope() as s:
+            assert s.get(Incident, again.id).known_issue_id == ki_id
+            k = s.get(KnownIssue, ki_id)
+            assert k.status == "confirmed" and k.regression is True
+            kinds = {n.kind for n in s.scalars(select(Notification))}
+        assert {"known_issue_resolved", "known_issue_regression"} <= kinds
+
+        # L2 can move an incident out and merge / dismiss issues
+        assert c.post(f"/api/v1/incidents/{again.id}/known-issue", json={"known_issue_id": None}).status_code == 200
+        assert c.post(f"/api/v1/known-issues/{ki_id}/merge", json={"into_id": ki_id}).status_code == 400
+
+
+def test_rebuild_groups_existing_incidents():
+    bot = "KI_REBUILD"
+    known_issues_enabled = known_issues.get_settings().known_issues_enabled
+    assert known_issues_enabled
+    a = _run(bot, "T1", "r1", DEFECT)
+    with session_scope() as s:
+        s.get(Incident, a.id).known_issue_id = None
+    b = _run(bot, "T2", "r2", DEFECT)
+    with session_scope() as s:
+        for i in (a, b):
+            s.get(Incident, i.id).known_issue_id = None
+        s.query(KnownIssue).filter(KnownIssue.bot == bot).delete()
+    out = known_issues.rebuild("tester")
+    assert out["grouped"] >= 1
+    with session_scope() as s:
+        assert s.get(Incident, a.id).known_issue_id and s.get(Incident, a.id).known_issue_id == s.get(Incident, b.id).known_issue_id

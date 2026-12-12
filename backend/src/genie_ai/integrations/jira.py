@@ -11,7 +11,7 @@ from sqlalchemy import or_, select
 from genie_ai.config import get_settings
 from genie_ai.connectors.jira import JiraClient
 from genie_ai.contracts import IntegrationError
-from genie_ai.db import Incident, JiraTicket, Run, TicketRequest, audit, session_scope, utcnow
+from genie_ai.db import Incident, JiraTicket, KnownIssue, Run, TicketRequest, audit, session_scope, utcnow
 from genie_ai.intake.log_text import decode_log
 from genie_ai.masking.masker import get_masker
 
@@ -211,10 +211,17 @@ def process_request(tr_id: int, actor: str = "system") -> dict:
             if o is not None:
                 db.expunge(o)
     assert inc is not None
+    ki_key = ""
+    if inc.known_issue_id:  # one ticket per known issue: a confirmed issue's ticket is reused, no comment per run
+        with session_scope() as db:
+            ki = db.get(KnownIssue, inc.known_issue_id)
+            ki_key = ki.jira_key if ki and ki.status in ("confirmed", "resolved") else ""
     try:
         client = JiraClient()
-        dup = _open_duplicate(inc.bot, inc.signature, inc.task or "")
-        if dup:
+        dup = None if ki_key else _open_duplicate(inc.bot, inc.signature, inc.task or "")
+        if ki_key:
+            key, status = ki_key, "linked"
+        elif dup:
             client.comment(dup, f"Another occurrence reported by the Genie AI Support Service: run "
                                 f"{_inline(inc.run_id)}, user {_inline(tr.user_id)}, "
                                 f"{'unattended' if tr.source == 'auto' else 'attended'}"
@@ -261,6 +268,10 @@ def process_request(tr_id: int, actor: str = "system") -> dict:
         else:
             jt.occurrences += 1
         audit(db, actor, f"jira.{status}", "ticket_request", tr_id, jira_key=key)
+    if status == "raised" and inc.known_issue_id:
+        from genie_ai import known_issues
+
+        known_issues.on_ticket_created(inc.id, key, actor)
     events.ticket_raised(tr_id, linked=status == "linked")
     return {"status": status, "jira_key": key}
 
@@ -342,5 +353,75 @@ def sync(actor: str = "system") -> dict:
                 assigned += 1
             if newly_done:
                 events.ticket_resolved(issue["key"], resolution)
+                from genie_ai import known_issues
+
+                known_issues.on_jira_done(issue["key"], resolution)
                 resolved += 1
     return {"checked": checked, "assigned": assigned, "resolved": resolved}
+
+
+# ── known issues: one ticket per root cause ───────────────────────────────────────────
+def track_ticket(db, key: str, ki: KnownIssue) -> None:
+    """Make sure the status sync follows the known issue's ticket."""
+    if db.get(JiraTicket, key) is None:
+        db.add(JiraTicket(key=key, bot=ki.bot, task="", signature=f"ki-{ki.id}", summary=ki.title[:255],
+                          status="Open", created_by_service=False))
+
+
+def build_known_issue_fields(ki_id: int) -> dict:
+    """The ticket for a known issue: the pattern (runs, users, tasks) + one example run (same format as single tickets)."""
+    from types import SimpleNamespace
+
+    from genie_ai import known_issues
+
+    info = known_issues.get(ki_id)
+    with session_scope() as db:
+        ex = db.scalar(select(Incident).where(Incident.known_issue_id == ki_id).order_by(Incident.id.desc()))
+        if ex is None:
+            raise IntegrationError("The known issue has no incidents")
+        run = db.get(Run, ex.run_id)
+        db.expunge(ex)
+        if run is not None:
+            db.expunge(run)
+    example_tr = SimpleNamespace(comments_masked="", comments_raw="", source="user", user_id="", urgency="normal")
+    example = build_fields(ex, run, example_tr)
+    head = [
+        "h3. Known issue (grouped by the Genie AI Support Service)",
+        f"*Bot:* {_inline(info['bot'])} | *Diagnosis:* {CATEGORY_LABEL.get(info['category'], info['category'])} | "
+        f"*Matched by:* {_inline(info['match_kind'])}",
+        f"*Failed runs:* {info['runs']} | *Users affected:* {info['users']} | "
+        f"*Tasks:* {_inline(', '.join(info['tasks']) or '–')}",
+        f"*First seen:* {info['first_seen']:%Y-%m-%d %H:%M} | *Last seen:* {info['last_seen']:%Y-%m-%d %H:%M}",
+        f"*Error:* {_inline(info['exception_type'])} – {_inline(info['error_message'], 800)}",
+    ]
+    if info["workaround"]:
+        head += ["*Workaround given to users:* " + _inline(info["workaround"], 800)]
+    head += ["Users who hit this issue are told it is known and that L2 is working on it; new runs are added to this "
+             "ticket as one summary comment per day.", "h3. Example run"]
+    labels = [x for x in example["labels"] if not x.startswith(("genie-run-", "genie-task-"))] + [f"genie-ki-{ki_id}"]
+    example.update(
+        summary=" ".join(f"[Genie] {info['bot']}: {info['title']} (known issue – {info['runs']} runs, "
+                         f"{info['users']} users)".split())[:250],
+        description="\n".join(head) + "\n" + example["description"].split("\n", 1)[1],
+        labels=labels)
+    return example
+
+
+def create_known_issue_ticket(ki_id: int, actor: str) -> str:
+    s = get_settings()
+    if not s.jira_enabled:
+        raise IntegrationError("Jira integration is switched off (GENIE_JIRA_ENABLED) – enter the key of a ticket "
+                               "raised by hand instead")
+    client = JiraClient()
+    with session_scope() as db:
+        ki = db.get(KnownIssue, ki_id)
+        attempts = ki.jira_attempts
+        ki.jira_attempts += 1
+    if attempts:  # an earlier attempt may have created it before failing – never create twice
+        found = client.search(f'project = "{s.jira_project_key}" AND labels = "genie-ki-{ki_id}"', fields="status", limit=1)
+        if found:
+            return found[0]["key"]
+    key = client.create(build_known_issue_fields(ki_id))
+    with session_scope() as db:
+        audit(db, actor, "jira.raised", "known_issue", ki_id, jira_key=key)
+    return key

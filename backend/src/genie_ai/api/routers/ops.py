@@ -44,13 +44,15 @@ def _summary(i: Incident, r: Run | None) -> dict:
         "title": i.decision.get("title", ""), "exception_type": i.exception_type, "signature": i.signature,
         "rerun": i.decision.get("rerun", {}), "ticket": i.decision.get("ticket", {}),
         "tokens": i.tokens_in + i.tokens_out, "cost_usd": i.cost_usd, "duration_ms": i.duration_ms,
+        "known_issue_id": i.known_issue_id, "known_issue": i.decision.get("known_issue"),
     }
 
 
 # ── incidents ────────────────────────────────────────────────────────────────────────
 @router.get("/incidents")
 def list_incidents(category: str | None = None, source: str | None = None, bot: str | None = None,
-                   task: str | None = None, origin: str | None = None, q: str = "", offset: int = Query(0, ge=0),
+                   task: str | None = None, origin: str | None = None, known_issue: int | None = None, q: str = "",
+                   offset: int = Query(0, ge=0),
                    limit: int = Query(50, ge=1, le=200)) -> dict:
     with session_scope() as s:
         stmt = select(Incident, Run).join(Run, Run.run_id == Incident.run_id)
@@ -64,6 +66,8 @@ def list_incidents(category: str | None = None, source: str | None = None, bot: 
             stmt = stmt.where(Incident.task == task)
         if origin:
             stmt = stmt.where(Run.origin == origin)
+        if known_issue is not None:
+            stmt = stmt.where(Incident.known_issue_id == known_issue)
         if q:
             like = f"%{q}%"
             stmt = stmt.where(or_(Incident.run_id.ilike(like), Incident.exception_type.ilike(like),

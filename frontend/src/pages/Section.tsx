@@ -14,7 +14,8 @@ export function SectionHeader({ title, purpose, tabs, actions }: {
   const nav = useNavigate();
   const loc = useLocation();
   const visible = (tabs ?? []).filter((t) => atLeast(role, t.min));
-  const current = visible.find((t) => loc.pathname === t.path || loc.pathname.startsWith(t.path + "/"))?.path
+  const current = visible.filter((t) => loc.pathname === t.path || loc.pathname.startsWith(t.path + "/"))
+    .sort((a, b) => b.path.length - a.path.length)[0]?.path
     ?? visible[0]?.path;
   return (
     <header className="page-head">

@@ -31,6 +31,9 @@ class IntegrationWorker:
             if s.jira_enabled and (force_sync or time.time() - self._last_sync >= s.jira_sync_interval_s):
                 self._last_sync = time.time()
                 result["sync"] = jira.sync()
+                from genie_ai import known_issues
+
+                result["known_issue_digest"] = known_issues.digest()
                 self.status.update(last_sync=datetime.now(UTC).isoformat(), last_sync_result=result["sync"])
             from genie_ai.api.routers.pilot import maybe_send_daily_report
 

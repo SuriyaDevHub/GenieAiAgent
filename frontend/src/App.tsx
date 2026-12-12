@@ -15,6 +15,7 @@ import Incidents from "./pages/Incidents";
 import IncidentDetail from "./pages/IncidentDetail";
 import Outages from "./pages/Outages";
 import ReviewQueue from "./pages/ReviewQueue";
+import KnownIssues from "./pages/KnownIssues";
 import Notifications from "./pages/Notifications";
 import Integrations from "./pages/Integrations";
 import Dashboard from "./pages/Dashboard";
@@ -33,7 +34,8 @@ const SECTIONS: Section[] = [
   { path: "/home", label: "Home", icon: <Home24Regular />, purpose: "How the AI support service is doing – answers, tickets avoided, outages.",
     tabs: [{ path: "/home", label: "Overview", min: "viewer" }] },
   { path: "/incidents", label: "Incidents", icon: <Warning24Regular />, purpose: "Every failed bot run, its diagnosis and what happened next.",
-    tabs: [{ path: "/incidents", label: "All incidents", min: "viewer" }, { path: "/incidents/review", label: "Needs review", min: "admin" },
+    tabs: [{ path: "/incidents", label: "All incidents", min: "viewer" }, { path: "/incidents/known", label: "Known issues", min: "viewer" },
+           { path: "/incidents/review", label: "Needs review", min: "admin" },
            { path: "/incidents/outages", label: "Systems & outages", min: "viewer" }, { path: "/incidents/notifications", label: "Notifications", min: "admin" }] },
   { path: "/intake", label: "Log intake", icon: <ArrowDownload24Regular />, purpose: "Fetch bot logs from S3, try a single log, and manage bots and tasks.",
     tabs: [{ path: "/intake/fetch", label: "Fetch logs", min: "admin" }, { path: "/intake/lab", label: "Try a log", min: "admin" },
@@ -114,11 +116,13 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
           </Route>
           <Route element={<SectionPage section={sec("/incidents")} />}>
             <Route path="/incidents" element={page("/incidents", <Incidents />)} />
+            <Route path="/incidents/known" element={page("/incidents/known", <KnownIssues />)} />
             <Route path="/incidents/review" element={page("/incidents/review", <ReviewQueue />)} />
             <Route path="/incidents/outages" element={page("/incidents/outages", <Outages />)} />
             <Route path="/incidents/notifications" element={page("/incidents/notifications", <Notifications />)} />
           </Route>
           <Route path="/incidents/:id" element={page("/incidents", <IncidentDetail />)} />
+          <Route path="/incidents/known/:id" element={page("/incidents/known", <KnownIssues />)} />
           <Route element={<SectionPage section={sec("/intake")} />}>
             <Route path="/intake/fetch" element={page("/intake/fetch", <FetchLogs />)} />
             <Route path="/intake/lab" element={page("/intake/lab", <LogLab />)} />

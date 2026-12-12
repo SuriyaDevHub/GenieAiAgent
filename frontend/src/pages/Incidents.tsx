@@ -14,6 +14,7 @@ export default function Incidents() {
   const [origin, setOrigin] = useState(sp.get("origin") ?? "");
   const [bot, setBot] = useState(sp.get("bot") ?? "");
   const [task, setTask] = useState(sp.get("task") ?? "");
+  const knownIssue = sp.get("known_issue") ?? "";
   const [q, setQ] = useState("");
   const [offset, setOffset] = useState(0);
   const params = new URLSearchParams({ q, offset: String(offset), limit: String(PAGE) });
@@ -21,8 +22,9 @@ export default function Incidents() {
   if (origin) params.set("origin", origin);
   if (bot) params.set("bot", bot);
   if (task) params.set("task", task);
+  if (knownIssue) params.set("known_issue", knownIssue);
   const list = useQuery({
-    queryKey: ["incidents", category, origin, bot, task, q, offset],
+    queryKey: ["incidents", category, origin, bot, task, knownIssue, q, offset],
     queryFn: () => api.get<{ total: number; items: IncidentSummary[] }>(`/incidents?${params}`),
     placeholderData: keepPreviousData,
     refetchInterval: 15000,
@@ -46,20 +48,23 @@ export default function Incidents() {
             <Option value="log_fallback">Log folder</Option><Option value="replay">Replay</Option>
           </Dropdown>
           <BotTaskPicker bot={bot} task={task} onChange={(b, t) => { setBot(b); setTask(t); setOffset(0); }} />
+          {knownIssue && <Badge appearance="outline">only KI-{knownIssue} · <Link to="/incidents">clear</Link></Badge>}
           <span className="muted">{total} incidents</span>
         </div>
         <ErrorBar error={list.error} />
         <table className="t" style={{ marginTop: 12 }}>
-          <thead><tr><th>#</th><th>When</th><th>Bot / task</th><th>Category</th><th>Answer</th><th>Title</th><th>Rerun</th><th>Ticket</th><th>Tokens</th></tr></thead>
+          <thead><tr><th>#</th><th>When</th><th>Bot / task</th><th>Category</th><th>Answer</th><th>Title</th><th>Known issue</th><th>Rerun</th><th>Ticket</th><th>Tokens</th></tr></thead>
           <tbody>
             {list.data?.items.map((i) => (
               <tr key={i.id}>
                 <td><Link to={`/incidents/${i.id}`}>{i.id}</Link></td>
                 <td>{new Date(i.created_at).toLocaleString()}<div className="muted">{i.origin}{i.mode ? ` · ${i.mode}` : ""}</div></td>
                 <td>{i.bot || "–"}{i.task && <div className="muted">{i.task}</div>}</td>
-                <td><Badge color={CATEGORY[i.category].color}>{CATEGORY[i.category].label}</Badge></td>
+                <td style={{ whiteSpace: "nowrap" }}><Badge color={CATEGORY[i.category].color}>{CATEGORY[i.category].label}</Badge></td>
                 <td>{SOURCE[i.source] ?? i.source}{i.rule_id && <div className="muted mono">{i.rule_id}</div>}</td>
                 <td><Link to={`/incidents/${i.id}`}>{i.title}</Link><div className="muted mono">{i.exception_type}</div></td>
+                <td>{i.known_issue_id ? <Link to={`/incidents/known/${i.known_issue_id}`}>KI-{i.known_issue_id}</Link> : "–"}
+                  {i.known_issue?.jira_key && <div className="muted mono">{i.known_issue.jira_key}</div>}</td>
                 <td>{RERUN[i.rerun.mode ?? "none"] ?? i.rerun.mode}</td>
                 <td>{i.ticket.recommended ? <Badge color="danger" appearance="outline">L2</Badge> : "–"}</td>
                 <td>{i.tokens || "0"}{i.cost_usd ? <div className="muted">${i.cost_usd.toFixed(4)}</div> : null}</td>
