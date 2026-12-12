@@ -340,3 +340,11 @@ def test_fetch_logs_when_the_connector_lists_relative_keys(monkeypatch, tmp_path
     assert poller._read(store, obj.key, get_settings()) == ERROR_LOG
     monkeypatch.undo()
     get_settings.cache_clear()
+
+
+def test_log_key_with_an_empty_task_folder_still_parses():
+    from genie_ai.intake.log_keys import relative_key
+
+    p = LogKeyPattern("{task}/{year}/{month}/{user_id}_Log_{started:%d%b%Y %I.%M.%S_%p}.txt")
+    lk = p.parse(relative_key("BOT_LOG/IM//2026/November/90000001_Log_05Nov2026 02.10.11_PM.txt", "BOT_LOG/IM/"))
+    assert (lk.task, lk.user_id, lk.started_at) == ("", "90000001", "2026-11-05T14:10:11")

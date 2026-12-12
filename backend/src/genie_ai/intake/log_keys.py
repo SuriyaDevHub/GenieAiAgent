@@ -41,7 +41,9 @@ def _segment_regex(seg: str) -> re.Pattern:
         out.append(re.escape(seg[pos:m.start()]))
         name = m.group(1)
         group = "any" if name == "any" else name
-        out.append(f"(?P<{group}>[^/]+?)" if group != "any" else "[^/]+?")
+        # bot / task may be empty ('BOT_LOG/IM//2026/…' from a connector that drops the task folder): the log still
+        # loads – year, month, user and run time come from the rest of the key.
+        out.append(f"(?P<{group}>[^/]*?)" if group in ("bot", "task") else f"(?P<{group}>[^/]+?)" if group != "any" else "[^/]+?")
         pos = m.end()
     out.append(re.escape(seg[pos:]))
     return re.compile("^" + "".join(out) + "$", re.IGNORECASE)
@@ -105,8 +107,8 @@ def relative_key(key: str, base: str) -> str:
     to the listed folder ('Task/…') and stray leading slashes ('/BOT_LOG/IM/Task/…')."""
     k = key.lstrip("/")
     if base and k.startswith(base):
-        k = k[len(base):]
-    return k.lstrip("/")
+        return k[len(base):]  # keep an empty first folder ('BOT_LOG/IM//2026/…' → '/2026/…')
+    return k
 
 
 def default_bot(prefix: str, pattern: str) -> str:

@@ -74,6 +74,21 @@ or response bodies, because the messages are shown in the console.
 | `store.put(key, data, content_type="application/json")` | Write the object. Use server-side encryption. |
 | `store.exists(key)` | `bool` |
 
+**`list()` must return each object's full S3 key** (minus only your environment prefix), exactly as S3 has it. For
+the log bucket that is e.g. `BOT_LOG/IM/DMDS Bond Set-up/2026/September/<emp>_Log_16Sep2026 11.29.13_AM.txt`.
+Do not rebuild the key from the folder you were asked for plus the file name – that drops the task folder
+(`BOT_LOG/IM//2026/…`), and the log can then neither be read nor counted per task. The built-in version:
+
+```python
+def list(self, prefix):
+    out = []
+    for page in self.s3.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=self.prefix + prefix):
+        for o in page.get("Contents", []):
+            out.append(ObjectInfo(key=o["Key"][len(self.prefix):], size=o["Size"],
+                                  last_modified=o["LastModified"], etag=o.get("ETag", "")))
+    return out
+```
+
 Keys are relative, such as `incidents/status/<run_id>.json`. Your store adds the environment prefix
 (`settings.s3_prefix`, e.g. `uat/`). Use `settings.s3_access_key_id` / `settings.s3_secret_access_key` when they are
 set (they may be filled from Genie Auth passkeys), otherwise the normal AWS credential chain.
