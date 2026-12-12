@@ -37,6 +37,7 @@ class JiraQueryIn(BaseModel):
     summary_text: str = Field("", max_length=200)
     extra_jql: str = Field("", max_length=1000)
     max_comments: int = Field(0, ge=0, le=500)
+    project_key: str = Field("", max_length=50)
 
 
 class ReviewIn(BaseModel):

@@ -81,7 +81,8 @@ def process(import_id: int, user: User = Depends(current_user)) -> dict:
 @router.get("/jira/config")
 def jira_config() -> dict:
     st = get_settings()
-    return {"epic_names": st.kb_jira_epic_names, "summary_text": st.kb_jira_summary_text,
+    return {"project_key": st.kb_jira_project_key, "ticket_project_key": st.jira_project_key,
+            "epic_names": st.kb_jira_epic_names, "summary_text": st.kb_jira_summary_text,
             "extra_jql": st.kb_jira_extra_jql, "max_comments": st.kb_jira_max_comments,
             "page_size": st.kb_jira_page_size, "max_issues": st.kb_jira_max_issues,
             "epic_link_jql": st.kb_jira_epic_link_jql, "jira_configured": bool(st.jira_base_url),

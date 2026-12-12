@@ -47,6 +47,8 @@ class FakeJira:
 
     def search_page(self, jql, fields="", start_at=0, max_results=50, expand=""):
         FakeJira.calls.append((jql, start_at, max_results))
+        assert jql.startswith("project = GIAT AND ") or jql.startswith("key = "), jql  # epics' own project
+        jql = jql.removeprefix("project = GIAT AND ")
         if jql.startswith('issuetype = Epic AND "Epic Name" = "GIAT 2026 Q1 - Prod Issues"'):
             return {"issues": [{"key": "GIAT-1", "fields": {"summary": "Q1 epic"}}], "total": 1}
         if jql.startswith('issuetype = Epic AND "Epic Name"'):
@@ -55,8 +57,6 @@ class FakeJira:
             name = jql.split("~", 1)[1].strip().strip('"')
             return {"issues": [{"key": "GIAT-2", "fields": {"summary": name}}], "total": 1}
         assert jql.startswith('"Epic Link" in (GIAT-1, GIAT-2)'), jql
-        if max_results == 0:
-            return {"issues": [], "total": len(TICKETS)}
         return {"issues": TICKETS[start_at:start_at + max_results], "total": len(TICKETS), "startAt": start_at}
 
     def issue_comments(self, key, start_at=0, max_results=100):
@@ -110,13 +110,15 @@ def test_jira_epic_import_review_and_ai(jira, monkeypatch):
     from genie_ai.kb import fix_extract
 
     body = {"epic_names": ["GIAT 2026 Q1 - Prod Issues", "GIAT 2026 Q2 - Prod Issues"], "summary_text": "IM",
-            "extra_jql": "", "max_comments": 0}
+            "extra_jql": "", "max_comments": 0, "project_key": "giat"}
     with TestClient(create_app()) as c:
         chk = c.post("/api/v1/kb/jira/check", json=body).json()
         assert [e["key"] for e in chk["epics"]] == ["GIAT-1", "GIAT-2"]
         assert [e["found_by"] for e in chk["epics"]] == ["epic_name", "summary"]
         assert chk["tickets_in_epics"] == 4
 
+        assert chk["jql"].startswith('project = GIAT AND "Epic Link" in (GIAT-1, GIAT-2)')
+        assert c.post("/api/v1/kb/jira/check", json={**body, "project_key": "GIAT OR 1=1"}).status_code == 400
         bad = c.post("/api/v1/kb/jira/check", json={**body, "extra_jql": "status = Done ORDER BY key"})
         assert bad.status_code == 400 and "ORDER BY" in bad.json()["detail"]
 
@@ -126,7 +128,7 @@ def test_jira_epic_import_review_and_ai(jira, monkeypatch):
         assert r["documents"] == 3  # GIAT-13 (no "IM" in the summary) is not imported
         assert r["tiers"] == {"B": 1, "A": 1, "C": 1}
         assert r["included"] == 2  # Tier C (no fix found) is excluded
-        starts = [s for (q, s, n) in FakeJira.calls if q.startswith('"Epic Link"') and n == 2]
+        starts = [s for (q, s, n) in FakeJira.calls if q.startswith('project = GIAT AND "Epic Link"') and n == 2]
         assert starts == [0, 2]  # read in batches of 2
 
         rv = c.get("/api/v1/kb/review").json()

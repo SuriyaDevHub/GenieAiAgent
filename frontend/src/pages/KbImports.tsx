@@ -6,7 +6,7 @@ import { useJob } from "../api/useJob";
 import { CountChips, ErrorBar, JobStatus, Kpi, Masked } from "./common";
 
 interface Fields { fields: string[]; required: string[]; multi: string[] }
-interface JiraConfig { epic_names: string[]; summary_text: string; extra_jql: string; max_comments: number; page_size: number;
+interface JiraConfig { project_key: string; ticket_project_key: string; epic_names: string[]; summary_text: string; extra_jql: string; max_comments: number; page_size: number;
   max_issues: number; epic_link_jql: string; jira_configured: boolean; root_cause_field: string; resolution_field: string }
 interface JiraCheck { epics: { name: string; key: string; summary: string; found_by: string }[]; jql: string;
   tickets_in_epics: number; summary_filter: string }
@@ -105,7 +105,7 @@ function ImportDetail({ imp, onDeleted }: { imp: KbImport; onDeleted: () => void
         <div className="card">
           <h3 style={{ marginTop: 0 }}>{imp.filename}</h3>
           <p className="muted">
-            Summary contains “{imp.jira?.summary_text || "anything"}” · comments: {imp.jira?.max_comments ? `last ${imp.jira.max_comments}` : "all"}
+            Project {imp.jira?.project_key || "any"} · summary contains “{imp.jira?.summary_text || "anything"}” · comments: {imp.jira?.max_comments ? `last ${imp.jira.max_comments}` : "all"}
             {imp.jira?.extra_jql ? ` · extra JQL: ${imp.jira.extra_jql}` : ""}
           </p>
           {s.jira && (
@@ -208,6 +208,7 @@ function ImportDetail({ imp, onDeleted }: { imp: KbImport; onDeleted: () => void
 
 function JiraImport({ onImported }: { onImported: (importId: number) => void }) {
   const cfg = useQuery({ queryKey: ["kb-jira-config"], queryFn: () => api.get<JiraConfig>("/kb/jira/config") });
+  const [project, setProject] = useState("");
   const [epics, setEpics] = useState("");
   const [summary, setSummary] = useState("");
   const [jql, setJql] = useState("");
@@ -216,14 +217,14 @@ function JiraImport({ onImported }: { onImported: (importId: number) => void }) 
   const job = useJob(jobId);
   useEffect(() => {
     if (cfg.data) {
-      setEpics(cfg.data.epic_names.join("\n")); setSummary(cfg.data.summary_text);
+      setProject(cfg.data.project_key); setEpics(cfg.data.epic_names.join("\n")); setSummary(cfg.data.summary_text);
       setJql(cfg.data.extra_jql); setMaxComments(cfg.data.max_comments);
     }
   }, [cfg.data]);
   useEffect(() => {
     const id = Number((job.data?.result as Record<string, unknown> | undefined)?.import_id); if (job.data?.status === "succeeded" && id) onImported(id);
   }, [job.data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
-  const body = () => ({ epic_names: epics.split("\n").map((e) => e.trim()).filter(Boolean), summary_text: summary,
+  const body = () => ({ project_key: project.trim(), epic_names: epics.split("\n").map((e) => e.trim()).filter(Boolean), summary_text: summary,
                         extra_jql: jql, max_comments: maxComments });
   const check = useMutation({ mutationFn: () => api.post<JiraCheck>("/kb/jira/check", body()) });
   const run = useMutation({ mutationFn: () => api.post<{ job_id: number }>("/kb/jira/import", body()), onSuccess: (r) => setJobId(r.job_id) });
@@ -243,7 +244,10 @@ function JiraImport({ onImported }: { onImported: (importId: number) => void }) 
           <Textarea rows={4} value={epics} onChange={(_, d) => setEpics(d.value)} resize="vertical" />
         </Field>
         <div>
-          <Field label="Summary contains (word, any case; comma = any of)" hint="e.g. IM – leave empty for every ticket">
+          <Field label="Jira project of the epics" hint={`e.g. GIAT – tickets the service raises go to ${cfg.data?.ticket_project_key || "GENIE_JIRA_PROJECT_KEY"}; this can be another project. Empty = any project`}>
+            <Input value={project} onChange={(_, d) => setProject(d.value.toUpperCase())} />
+          </Field>
+          <Field style={{ marginTop: 8 }} label="Summary contains (word, any case; comma = any of)" hint="e.g. IM – leave empty for every ticket">
             <Input value={summary} onChange={(_, d) => setSummary(d.value)} />
           </Field>
           <Field label="Extra JQL (optional)" hint="e.g. status in (Resolved, Closed)" style={{ marginTop: 8 }}>

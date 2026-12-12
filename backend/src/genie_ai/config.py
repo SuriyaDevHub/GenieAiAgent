@@ -95,6 +95,7 @@ class Settings(BaseSettings):
     kb_include_statuses: list[str] = ["Resolved", "Closed", "Done"]
     kb_require_resolution_text: bool = True
     # Knowledge base from Jira epics (Knowledge base → Import → From Jira). Volume: ~50 tickets per quarter.
+    kb_jira_project_key: str = ""  # project of the prod-issue epics, e.g. GIAT – may differ from GENIE_JIRA_PROJECT_KEY
     kb_jira_epic_names: list[str] = []  # Epic Name values ("GIAT 2026 Q1 - Prod Issues") or epic keys ("GIAT-123")
     kb_jira_summary_text: str = ""  # keep tickets whose summary contains this word, e.g. "IM"; comma = any of; empty = all
     kb_jira_extra_jql: str = ""  # optional JQL ANDed to the epic query, e.g. status in (Resolved, Closed)

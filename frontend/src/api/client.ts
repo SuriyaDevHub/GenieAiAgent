@@ -68,7 +68,7 @@ export interface KbImport {
   raw_available: boolean;
   error: string | null;
   source: "csv" | "jira";
-  jira: { epic_names: string[]; summary_text: string; extra_jql: string; max_comments: number } | null;
+  jira: { epic_names: string[]; summary_text: string; extra_jql: string; max_comments: number; project_key?: string } | null;
 }
 
 export interface KbDoc {

@@ -9,6 +9,7 @@ not as a fact.
 
 | Field | Meaning |
 |---|---|
+| Jira project | The project holding the prod-issue epics, e.g. `GIAT` (`GENIE_KB_JIRA_PROJECT_KEY`). It can differ from `GENIE_JIRA_PROJECT_KEY`, where the service raises new tickets. Empty = search every project. |
 | Epics | One per line: the **Epic Name** (e.g. `GIAT 2026 Q1 - Prod Issues`) or the epic key. **Check epics** shows each epic's key and how it was found (Epic Name field, or exact epic summary). |
 | Summary contains | Keep tickets whose summary has this word, any case, whole word (`IM` matches "IM - DMDS…", not "time"). Comma = any of. Empty = every ticket. |
 | Extra JQL | Optional, ANDed to `"Epic Link" in (…)`, e.g. `status in (Resolved, Closed)`. `ORDER BY` is not allowed. |

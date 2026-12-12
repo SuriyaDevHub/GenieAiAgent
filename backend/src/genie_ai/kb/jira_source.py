@@ -29,6 +29,7 @@ class JiraQuery:
     summary_text: str = ""
     extra_jql: str = ""
     max_comments: int = 0
+    project_key: str = ""  # the project holding the prod-issue epics (may differ from GENIE_JIRA_PROJECT_KEY); "" = any
 
     @classmethod
     def from_settings(cls, s: Settings, body: dict | None = None) -> JiraQuery:
@@ -41,11 +42,13 @@ class JiraQuery:
             summary_text=(b.get("summary_text") if b.get("summary_text") is not None else s.kb_jira_summary_text) or "",
             extra_jql=(b.get("extra_jql") if b.get("extra_jql") is not None else s.kb_jira_extra_jql) or "",
             max_comments=int(b.get("max_comments") if b.get("max_comments") is not None else s.kb_jira_max_comments),
+            project_key=((b.get("project_key") if b.get("project_key") is not None else s.kb_jira_project_key)
+                         or "").strip().upper(),
         )
 
     def as_dict(self) -> dict:
         return {"epic_names": self.epic_names, "summary_text": self.summary_text, "extra_jql": self.extra_jql,
-                "max_comments": self.max_comments}
+                "max_comments": self.max_comments, "project_key": self.project_key}
 
 
 @dataclass
@@ -69,6 +72,17 @@ class FetchResult:
 
 def _quote(v: str) -> str:
     return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+PROJECT_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,49}$")
+
+
+def _project_clause(project: str) -> str:
+    if not project:
+        return ""
+    if not PROJECT_RE.match(project):
+        raise IntegrationError(f"'{project}' is not a valid Jira project key")
+    return f"project = {project} AND "
 
 
 def _check_jql(extra: str) -> str:
@@ -105,8 +119,9 @@ def _page_all(client, jql: str, fields: str, page: int, cap: int, progress=None)
             return
 
 
-def resolve_epics(client, names: list[str], s: Settings) -> list[EpicMatch]:
+def resolve_epics(client, names: list[str], s: Settings, project: str = "") -> list[EpicMatch]:
     out: list[EpicMatch] = []
+    in_project = _project_clause(project)
     name_field = _quote(s.kb_jira_epic_name_field)
     for name in names:
         m = EpicMatch(name=name)
@@ -120,8 +135,8 @@ def resolve_epics(client, names: list[str], s: Settings) -> list[EpicMatch]:
                 pass
             out.append(m)
             continue
-        for jql, how in ((f"issuetype = Epic AND {name_field} = {_quote(name)}", "epic_name"),
-                         (f"issuetype = Epic AND summary ~ {_quote(name)}", "summary")):
+        for jql, how in ((f"{in_project}issuetype = Epic AND {name_field} = {_quote(name)}", "epic_name"),
+                         (f"{in_project}issuetype = Epic AND summary ~ {_quote(name)}", "summary")):
             try:
                 issues = client.search_page(jql, fields="summary", max_results=20).get("issues", []) or []
             except IntegrationError:
@@ -135,10 +150,10 @@ def resolve_epics(client, names: list[str], s: Settings) -> list[EpicMatch]:
     return out
 
 
-def children_jql(epic_keys: list[str], s: Settings, extra: str) -> str:
+def children_jql(epic_keys: list[str], s: Settings, extra: str, project: str = "") -> str:
     link = s.kb_jira_epic_link_jql.strip() or "Epic Link"
     link_ref = link if link.lower() == "parent" else _quote(link)
-    jql = f"{link_ref} in ({', '.join(epic_keys)})"
+    jql = f"{_project_clause(project)}{link_ref} in ({', '.join(epic_keys)})"
     extra = _check_jql(extra)
     if extra:
         jql += f" AND ({extra})"
@@ -218,13 +233,13 @@ def check(q: JiraQuery, s: Settings) -> dict:
     if not q.epic_names:
         raise IntegrationError("Enter at least one epic name or epic key")
     client = _client()
-    epics = resolve_epics(client, q.epic_names, s)
+    epics = resolve_epics(client, q.epic_names, s, q.project_key)
     keys = [e.key for e in epics if e.key]
     total = 0
     jql = ""
     if keys:
-        jql = children_jql(keys, s, q.extra_jql)
-        total = int(client.search_page(jql, fields="summary", max_results=0).get("total", 0))
+        jql = children_jql(keys, s, q.extra_jql, q.project_key)
+        total = int(client.search_page(jql, fields="summary", max_results=1).get("total", 0))
     return {"epics": [e.__dict__ for e in epics], "jql": jql, "tickets_in_epics": total,
             "summary_filter": q.summary_text or "(none)"}
 
@@ -233,11 +248,11 @@ def fetch(q: JiraQuery, s: Settings, progress: Callable[[str], None] | None = No
     if not q.epic_names:
         raise IntegrationError("Enter at least one epic name or epic key")
     client = _client()
-    epics = resolve_epics(client, q.epic_names, s)
+    epics = resolve_epics(client, q.epic_names, s, q.project_key)
     keys = [e.key for e in epics if e.key]
     if not keys:
         raise IntegrationError("None of the epics was found in Jira – check the names (Epic Name field) or use keys")
-    jql = children_jql(keys, s, q.extra_jql)
+    jql = children_jql(keys, s, q.extra_jql, q.project_key)
     fields = ",".join(BASE_FIELDS + [f for f in (s.kb_jira_root_cause_field, s.kb_jira_resolution_field) if f])
     keep = summary_matcher(q.summary_text)
     res = FetchResult(epics=epics, jql=jql)
