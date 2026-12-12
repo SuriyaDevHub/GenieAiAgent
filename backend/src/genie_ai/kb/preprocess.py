@@ -1,7 +1,8 @@
 """Turning a historical Jira ticket into one short, clean, masked knowledge-base document.
 
-Steps: clean Jira markup → filter (status / resolution) → extract exception + own frames →
-build a compact document (≈300 tokens) → mask PII → leak-gate check → signature + hash.
+Steps: clean Jira markup → find the fix (resolution field, else the best-evidenced comment – kb/fix_evidence.py)
+→ extract exception + own frames → build a compact document (≈300 tokens) → mask PII → leak-gate check →
+signature, group key + hash.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 
+from genie_ai.kb.fix_evidence import NO_FIX_REASON, Comment, find_fix, group_key
 from genie_ai.masking.masker import LeakGate, Masker
 from genie_ai.parsing.dotnet_trace import extract_exception
 from genie_ai.parsing.signature import compute_signature
@@ -66,6 +68,44 @@ class PreparedDoc:
     included: bool
     exclude_reason: str
     masking_counts: dict[str, int] = field(default_factory=dict)
+    tier: str = "C"
+    fix_source: str = ""
+    symptom_text: str = ""
+    root_cause: str = ""
+    resolution: str = ""
+    evidence: list[dict] = field(default_factory=list)
+    comments: list[dict] = field(default_factory=list)
+    group_key: str = ""
+    review_status: str | None = None
+
+
+def render_text(symptom: str, root_cause: str, resolution: str, max_chars: int) -> str:
+    """The indexed document: symptom first, then the cause and the fix (all already masked)."""
+    parts = [symptom.strip()]
+    room = max(150, (max_chars - len(parts[0])) // (2 if root_cause and resolution else 1))
+    if root_cause:
+        parts.append(f"Root cause: {_first_sentences(root_cause, room)}")
+    if resolution:
+        parts.append(f"Resolution: {_first_sentences(resolution, max(150, max_chars - sum(len(p) for p in parts)))}")
+    return "\n".join(p for p in parts if p)[:max_chars]
+
+
+def _comment_list(fields: dict) -> list[Comment]:
+    raw = fields.get("comment_list")
+    out: list[Comment] = []
+    if isinstance(raw, list):
+        for item in raw:
+            body = clean_jira_markup(str(item.get("body", "")))
+            if body:
+                out.append(Comment(n=len(out) + 1, text=body, at=str(item.get("created", "")),
+                                   role=str(item.get("role", "other"))))
+        return out
+    for chunk in re.split(r"\n\s*\n|\n(?=\d{1,2}/\w{3}/\d{2,4}\s)", fields.get("comments", "") or ""):
+        meta = re.match(r"^\s*(\d{1,2}/\w{3}/\d{2,4}\s+\d{1,2}:\d{2}\s*(?:[AP]M)?);[^;]*;", chunk)
+        body = clean_jira_markup(chunk)
+        if body:
+            out.append(Comment(n=len(out) + 1, text=body, at=meta.group(1) if meta else ""))
+    return out
 
 
 def estimate_tokens(text: str) -> int:
@@ -81,20 +121,22 @@ def prepare_document(
     include_statuses: list[str],
     require_resolution_text: bool,
     max_chars: int,
+    min_fix_score: float = 3.0,
 ) -> PreparedDoc:
     key = fields.get("key", "").strip()
     status = fields.get("status", "").strip()
     summary = clean_jira_markup(fields.get("summary", ""))
     description = clean_jira_markup(fields.get("description", ""))
-    root_cause = clean_jira_markup(fields.get("root_cause", ""))
-    resolution_text = clean_jira_markup(fields.get("resolution_text", ""))
-    comments = clean_jira_markup(fields.get("comments", ""))
+    root_cause_field = clean_jira_markup(fields.get("root_cause", ""))
+    resolution_field = clean_jira_markup(fields.get("resolution_text", ""))
+    comments = _comment_list(fields)
+    resolved_at = fields.get("resolved", "").strip()
 
-    # The fix usually lives in a resolution field; if there is none, the last comment is the best proxy.
-    if not resolution_text and comments:
-        resolution_text = comments.split("\n\n")[-1]
+    # Where is the fix? A written field (Tier A) → the best-scored comment (Tier B) → none (Tier C).
+    fix = find_fix(comments, root_cause_field=root_cause_field, resolution_field=resolution_field,
+                   resolved_at=resolved_at, min_score=min_fix_score)
 
-    exc = extract_exception("\n".join([description, comments]), library_namespaces)
+    exc = extract_exception("\n".join([description] + [c.text for c in comments]), library_namespaces)
     error_line = ""
     where = ""
     if exc:
@@ -102,34 +144,36 @@ def prepare_document(
         own = exc.own_frames[:3] or exc.frames[:2]
         where = "; ".join(f.method for f in own)
 
-    budget = max_chars
     parts = [f"Summary: {_first_sentences(summary, 200)}"]
     if error_line:
         parts.append(f"Error: {_first_sentences(error_line, 250)}")
     if where:
         parts.append(f"Where: {_first_sentences(where, 200)}")
-    used = sum(len(p) for p in parts)
-    rc_limit = max(150, (budget - used) // 2)
-    if root_cause:
-        parts.append(f"Root cause: {_first_sentences(root_cause, rc_limit)}")
-    used = sum(len(p) for p in parts)
-    if resolution_text:
-        parts.append(f"Resolution: {_first_sentences(resolution_text, max(150, budget - used))}")
-    elif not exc and description:
-        parts.append(f"Details: {_first_sentences(description, max(150, budget - used))}")
-    raw_doc = "\n".join(parts)[:max_chars]
+    if not exc and description:
+        parts.append(f"Details: {_first_sentences(description, 300)}")
+    symptom = masker.mask("\n".join(parts)).text
+    m_cause = masker.mask(fix.root_cause) if fix.root_cause else None
+    m_fix = masker.mask(fix.resolution) if fix.resolution else None
+    root_cause = _first_sentences(m_cause.text, 800) if m_cause else ""
+    resolution = _first_sentences(m_fix.text, 1200) if m_fix else ""
+    text = render_text(symptom, root_cause, resolution, max_chars)
+    counts: dict[str, int] = {}
+    for m in (masker.mask("\n".join(parts)), m_cause, m_fix):
+        for k, v in (m.counts if m else {}).items():
+            counts[k] = counts.get(k, 0) + v
 
-    masked = masker.mask(raw_doc)
+    masked_comments = [{"n": c.n, "at": c.at[:25], "role": c.role, "score": c.score, "labels": c.labels,
+                        "text": _first_sentences(masker.mask(c.text).text, 1000)} for c in comments]
     masked_summary = masker.mask(summary).text
 
     reasons: list[str] = []
     if include_statuses and status and status.lower() not in {s.lower() for s in include_statuses}:
         reasons.append(f"status '{status}' not included")
-    if require_resolution_text and not (resolution_text or root_cause):
-        reasons.append("no resolution / root cause text")
+    if require_resolution_text and fix.tier == "C":
+        reasons.append(NO_FIX_REASON)
     if not key:
         reasons.append("missing issue key")
-    leaks = leak_gate.scan(masked.text)
+    leaks = leak_gate.scan(text)
     if leaks:
         reasons.append("blocked by leak gate: " + ", ".join(sorted({f.type for f in leaks})))
 
@@ -142,10 +186,19 @@ def prepare_document(
         summary=masked_summary[:500],
         exception_type=exc.type if exc else "",
         signature=signature,
-        masked_text=masked.text,
-        text_hash=hashlib.sha256(masked.text.encode("utf-8")).hexdigest(),
-        est_tokens=estimate_tokens(masked.text),
+        masked_text=text,
+        text_hash=hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        est_tokens=estimate_tokens(text),
         included=not reasons,
-        exclude_reason="; ".join(reasons),
-        masking_counts=masked.counts,
+        exclude_reason="; ".join(reasons)[:200],
+        masking_counts=counts,
+        tier=fix.tier,
+        fix_source=fix.fix_source,
+        symptom_text=symptom,
+        root_cause=root_cause,
+        resolution=resolution,
+        evidence=fix.evidence,
+        comments=masked_comments,
+        group_key=group_key(signature, masked_summary),
+        review_status="pending" if fix.tier == "B" else None,
     )

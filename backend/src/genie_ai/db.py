@@ -50,6 +50,7 @@ class KbImport(Base):
     mapping: Mapped[dict] = mapped_column(JSON, default=dict)
     filters: Mapped[dict] = mapped_column(JSON, default=dict)
     status: Mapped[str] = mapped_column(String(20), default="uploaded")  # uploaded|processing|processed|failed
+    source: Mapped[str | None] = mapped_column(String(20), nullable=True, default="csv")  # csv | jira
     stats: Mapped[dict] = mapped_column(JSON, default=dict)
     raw_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -76,6 +77,20 @@ class KbDocument(Base):
     included: Mapped[bool] = mapped_column(Boolean, default=True)
     exclude_reason: Mapped[str] = mapped_column(String(200), default="")
     masking_counts: Mapped[dict] = mapped_column(JSON, default=dict)
+    # Fix evidence (all text masked). Tier: A = written fix field or reviewer-approved; B = derived from comments
+    # or AI (L2 only until approved); C = symptom only, no fix found.
+    tier: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    fix_source: Mapped[str | None] = mapped_column(String(20), nullable=True)  # field | comment | ai | reviewer
+    symptom_text: Mapped[str | None] = mapped_column(Text, nullable=True)  # masked text without cause / fix
+    root_cause: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolution: Mapped[str | None] = mapped_column(Text, nullable=True)
+    evidence: Mapped[list | None] = mapped_column(JSON, nullable=True)  # [{"n": comment no., "score", "labels"}]
+    comments: Mapped[list | None] = mapped_column(JSON, nullable=True)  # masked: [{"n","at","role","score","labels","text"}]
+    group_key: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    review_status: Mapped[str | None] = mapped_column(String(20), nullable=True)  # pending | approved | rejected
+    reviewed_by: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ai: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # last AI extraction result (masked)
 
 
 class EmbeddingCache(Base):

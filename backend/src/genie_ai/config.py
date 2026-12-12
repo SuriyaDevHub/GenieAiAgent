@@ -94,6 +94,20 @@ class Settings(BaseSettings):
     kb_doc_max_chars: int = 1200  # ≈ 300 tokens per ticket document
     kb_include_statuses: list[str] = ["Resolved", "Closed", "Done"]
     kb_require_resolution_text: bool = True
+    # Knowledge base from Jira epics (Knowledge base → Import → From Jira). Volume: ~50 tickets per quarter.
+    kb_jira_epic_names: list[str] = []  # Epic Name values ("GIAT 2026 Q1 - Prod Issues") or epic keys ("GIAT-123")
+    kb_jira_summary_text: str = ""  # keep tickets whose summary contains this word, e.g. "IM"; comma = any of; empty = all
+    kb_jira_extra_jql: str = ""  # optional JQL ANDed to the epic query, e.g. status in (Resolved, Closed)
+    kb_jira_max_comments: int = 0  # 0 = all comments; N = the last N comments of each ticket
+    kb_jira_page_size: int = 50  # tickets per Jira search request (batch)
+    kb_jira_max_issues: int = 2000  # safety cap per import
+    kb_jira_epic_name_field: str = "Epic Name"  # JQL name of the epic name field
+    kb_jira_epic_link_jql: str = "Epic Link"  # JQL used to find an epic's tickets: "Epic Link" (Server/DC) or "parent" (Cloud)
+    kb_jira_root_cause_field: str = ""  # optional, e.g. customfield_12345 – a root-cause field if the project has one
+    kb_jira_resolution_field: str = ""  # optional, e.g. customfield_12346 – a "Resolution details" field
+    kb_fix_min_score: float = 3.0  # a comment needs at least this evidence score to be used as the fix (Tier B)
+    kb_ai_extract_max_docs: int = 100  # AI fix extraction: tickets per click
+    kb_ai_extract_daily_token_cap: int = 300_000  # AI fix extraction: tokens per 24 h (separate from diagnosis)
 
     # ── Retrieval ──────────────────────────────────────────────────────────────
     retrieval_top_k: int = 5

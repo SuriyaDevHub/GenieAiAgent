@@ -81,10 +81,23 @@ def validate_mapping(mapping: dict[str, list[str]], columns: list[str]) -> list[
     return errors
 
 
-def row_to_fields(row: list[str], columns: list[str], mapping: dict[str, list[str]]) -> dict[str, str]:
+def row_to_fields(row: list[str], columns: list[str], mapping: dict[str, list[str]]) -> dict:
     idx = {c: i for i, c in enumerate(columns)}
     out: dict[str, str] = {}
     for field, cols in mapping.items():
         values = [row[idx[c]].strip() for c in cols if c in idx and row[idx[c]].strip()]
         out[field] = "\n".join(values) if field in MULTI_FIELDS else (values[0] if values else "")
+    # Each "Comment" column of a Jira export is one comment: "12/Jan/26 10:15 AM;user;text".
+    comment_cols = [c for c in mapping.get("comments", []) if c in idx]
+    if comment_cols:
+        out["comment_list"] = []
+        for c in comment_cols:
+            v = row[idx[c]].strip()
+            if not v:
+                continue
+            parts = v.split(";", 2)
+            if len(parts) == 3 and re.match(r"^\d{1,2}/\w{3}/\d{2,4}", parts[0].strip()):
+                out["comment_list"].append({"created": parts[0].strip(), "body": parts[2]})
+            else:
+                out["comment_list"].append({"body": v})
     return out

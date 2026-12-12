@@ -6,7 +6,7 @@ import { atLeast, resetSession, ROLE_LABEL, useMe } from "./api/auth";
 import Login from "./pages/Login";
 import LogLab from "./pages/LogLab";
 import KbImports from "./pages/KbImports";
-import KbDocuments from "./pages/KbDocuments";
+import KbReview from "./pages/KbReview";
 import KbIndex from "./pages/KbIndex";
 import KbSearch from "./pages/KbSearch";
 import Placeholder from "./pages/Placeholder";
@@ -39,7 +39,7 @@ const SECTIONS: Section[] = [
     tabs: [{ path: "/intake/fetch", label: "Fetch logs", min: "admin" }, { path: "/intake/lab", label: "Try a log", min: "admin" },
            { path: "/intake/bots", label: "Bots & tasks", min: "admin" }, { path: "/intake/rules", label: "Known-error rules", min: "admin" }] },
   { path: "/kb", label: "Knowledge base", icon: <BookDatabase24Regular />, purpose: "Past Jira tickets the AI learns from: import → review → build index → test.",
-    tabs: [{ path: "/kb/imports", label: "1 · Import Jira", min: "manager" }, { path: "/kb/documents", label: "2 · Review documents", min: "manager" },
+    tabs: [{ path: "/kb/imports", label: "1 · Import Jira", min: "manager" }, { path: "/kb/review", label: "2 · Review fixes", min: "admin" },
            { path: "/kb/index", label: "3 · Build index", min: "manager" }, { path: "/kb/search", label: "4 · Test search", min: "admin" }] },
   { path: "/admin", label: "Admin", icon: <Settings24Regular />, purpose: "Connections, pilot switches, cost, users and the audit trail.",
     tabs: [{ path: "/admin/integrations", label: "Integrations", min: "admin" }, { path: "/admin/pilot", label: "Pilot control", min: "manager" },
@@ -52,7 +52,7 @@ const firstTab = (s: Section, role: Role) => s.tabs.find((t) => atLeast(role, t.
 const MOVED: Record<string, string> = {
   "/dashboard": "/home", "/outages": "/incidents/outages", "/review": "/incidents/review", "/notifications": "/incidents/notifications",
   "/intake": "/intake/fetch", "/lab": "/intake/lab", "/bots": "/intake/bots", "/integrations": "/admin/integrations",
-  "/pilot": "/admin/pilot", "/users": "/admin/users", "/audit": "/admin/audit", "/kb": "/kb/imports", "/admin": "/admin/integrations",
+  "/pilot": "/admin/pilot", "/users": "/admin/users", "/audit": "/admin/audit", "/kb": "/kb/imports", "/kb/documents": "/kb/review", "/admin": "/admin/integrations",
 };
 
 export default function App() {
@@ -127,7 +127,7 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
           </Route>
           <Route element={<SectionPage section={sec("/kb")} />}>
             <Route path="/kb/imports" element={page("/kb/imports", <KbImports />)} />
-            <Route path="/kb/documents" element={page("/kb/documents", <KbDocuments />)} />
+            <Route path="/kb/review" element={page("/kb/review", <KbReview />)} />
             <Route path="/kb/index" element={page("/kb/index", <KbIndex />)} />
             <Route path="/kb/search" element={page("/kb/search", <KbSearch />)} />
           </Route>

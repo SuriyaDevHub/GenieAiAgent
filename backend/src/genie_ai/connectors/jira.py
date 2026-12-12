@@ -54,6 +54,21 @@ class JiraClient:
         return self._req("GET", "/search", params={"jql": jql, "fields": fields, "maxResults": limit}).json().get(
             "issues", [])
 
+    def search_page(self, jql: str, fields: str = "", start_at: int = 0, max_results: int = 50,
+                    expand: str = "") -> dict:
+        """One page of a JQL search: {"issues": [...], "total": n, "startAt": n}. Used for batched KB imports."""
+        params: dict = {"jql": jql, "startAt": start_at, "maxResults": max_results}
+        if fields:
+            params["fields"] = fields
+        if expand:
+            params["expand"] = expand
+        return self._req("GET", "/search", params=params).json()
+
+    def issue_comments(self, key: str, start_at: int = 0, max_results: int = 100) -> dict:
+        """One page of an issue's comments: {"comments": [...], "total": n}."""
+        return self._req("GET", f"/issue/{key}/comment",
+                         params={"startAt": start_at, "maxResults": max_results}).json()
+
     def create(self, fields: dict) -> str:
         return self._req("POST", "/issue", ok=(200, 201), json={"fields": fields}).json()["key"]
 

@@ -1,7 +1,9 @@
-"""Knowledge-base use cases: import Jira CSV, preprocess, embed, index, search."""
+"""Knowledge-base use cases: import Jira (CSV or straight from epics), preprocess, review fixes, embed, index, search."""
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from collections import Counter
 from collections.abc import Callable
@@ -13,6 +15,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from genie_ai.config import Settings, get_settings
+from genie_ai.contracts import IntegrationError
 from genie_ai.db import (
     EmbeddingCache,
     IndexVersion,
@@ -23,10 +26,11 @@ from genie_ai.db import (
     session_scope,
     utcnow,
 )
-from genie_ai.kb import snapshot
+from genie_ai.kb import jira_source, snapshot
 from genie_ai.kb.embedder import get_embedder
+from genie_ai.kb.fix_evidence import NO_FIX_REASON
 from genie_ai.kb.jira_import import read_csv, row_to_fields, suggest_mapping, validate_mapping
-from genie_ai.kb.preprocess import PreparedDoc, prepare_document
+from genie_ai.kb.preprocess import PreparedDoc, estimate_tokens, prepare_document, render_text
 from genie_ai.kb.vector_index import active_index, build_index, save_index
 from genie_ai.masking.masker import LeakGate, get_masker
 
@@ -78,6 +82,7 @@ def _prepare_kwargs(settings: Settings) -> dict:
         include_statuses=settings.kb_include_statuses,
         require_resolution_text=settings.kb_require_resolution_text,
         max_chars=settings.kb_doc_max_chars,
+        min_fix_score=settings.kb_fix_min_score,
     )
 
 
@@ -132,9 +137,13 @@ def _get_import(s: Session, import_id: int) -> KbImport:
     return imp
 
 
-def _load_rows(imp: KbImport) -> list[dict[str, str]]:
+def _load_rows(imp: KbImport) -> list[dict]:
     if not imp.raw_path or not Path(imp.raw_path).exists():
+        if imp.source == "jira":
+            raise KbError("The fetched tickets were removed after processing – use 'Refresh from Jira' to read them again")
         raise KbError("The raw file was removed after processing – upload the export again to re-process it")
+    if imp.source == "jira":
+        return json.loads(Path(imp.raw_path).read_text(encoding="utf-8"))
     table = read_csv(Path(imp.raw_path).read_bytes())
     errors = validate_mapping(imp.mapping, table.columns)
     if errors:
@@ -158,65 +167,209 @@ def preview_import(import_id: int, limit: int = 10) -> dict:
     return {"sample_size": len(docs), "documents": [d.__dict__ for d in docs]}
 
 
-def process_import(import_id: int, user: str) -> int:
-    settings = get_settings()
+def _carry_over(s: Session, import_id: int, d: PreparedDoc) -> dict:
+    """Keep earlier review decisions and AI extractions for the same ticket (re-import must not lose work)."""
+    prev = s.scalars(select(KbDocument).where(KbDocument.jira_key == d.jira_key, KbDocument.import_id != import_id,
+                                              KbDocument.symptom_text.is_not(None))
+                     .order_by(KbDocument.id.desc())).all()
+    reviewed = next((p for p in prev if p.review_status in ("approved", "rejected")), None)
+    if reviewed is not None and reviewed.symptom_text == d.symptom_text:
+        return {"review_status": reviewed.review_status, "reviewed_by": reviewed.reviewed_by,
+                "reviewed_at": reviewed.reviewed_at, "root_cause": reviewed.root_cause,
+                "resolution": reviewed.resolution, "fix_source": reviewed.fix_source, "tier": reviewed.tier,
+                "evidence": reviewed.evidence, "ai": reviewed.ai}
+    ai = next((p for p in prev if p.fix_source == "ai" and p.ai), None)
+    if ai is not None and d.tier != "A" and ai.symptom_text == d.symptom_text:
+        return {"root_cause": ai.root_cause, "resolution": ai.resolution, "fix_source": "ai", "tier": "B",
+                "evidence": ai.evidence, "ai": ai.ai, "review_status": "pending"}
+    return {}
 
-    def work(job_id: int) -> dict:
+
+def apply_fix(doc: KbDocument, settings: Settings, **changes) -> None:
+    """Change the cause / fix / tier / review of a document and re-render the indexed text."""
+    for k, v in changes.items():
+        setattr(doc, k, v)
+    if doc.symptom_text is None:
+        return
+    text = render_text(doc.symptom_text, doc.root_cause or "", doc.resolution or "", settings.kb_doc_max_chars)
+    doc.masked_text = text
+    doc.text_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    doc.est_tokens = estimate_tokens(text)
+    reasons = [r for r in (doc.exclude_reason or "").split("; ") if r]
+    if doc.review_status == "rejected":
+        doc.included = False
+        doc.exclude_reason = "rejected by reviewer"
+        return
+    if (doc.resolution or doc.root_cause) and NO_FIX_REASON in reasons:
+        reasons.remove(NO_FIX_REASON)
+    if doc.exclude_reason == "rejected by reviewer":
+        reasons = []
+    doc.exclude_reason = "; ".join(reasons)
+    doc.included = not reasons
+
+
+def _process(import_id: int, user: str, job_id: int, settings: Settings) -> dict:
+    with session_scope() as s:
+        imp = _get_import(s, import_id)
+        imp.status = "processing"
+        imp.error = None
+    try:
         with session_scope() as s:
             imp = _get_import(s, import_id)
-            imp.status = "processing"
-            imp.error = None
-        try:
-            with session_scope() as s:
-                imp = _get_import(s, import_id)
-                rows = _load_rows(imp)
-                docs: dict[str, PreparedDoc] = {}
-                no_key = 0
-                for i, r in enumerate(rows):
-                    d = _prepare([r], imp, settings)[0]
-                    if not d.jira_key:
-                        no_key += 1
-                        continue
-                    docs[d.jira_key] = d  # later rows win (duplicates in the export)
-                    if i % 200 == 0:
-                        _update_job(job_id, progress=0.9 * i / max(1, len(rows)), message=f"{i}/{len(rows)} rows")
-                s.execute(delete(KbDocument).where(KbDocument.import_id == import_id))
-                reasons: Counter[str] = Counter()
-                masking: Counter[str] = Counter()
-                for d in docs.values():
-                    s.add(KbDocument(import_id=import_id, **d.__dict__))
-                    masking.update(d.masking_counts)
-                    for reason in filter(None, d.exclude_reason.split("; ")):
-                        reasons[reason.split(":")[0].split("'")[0].strip()] += 1
-                included = [d for d in docs.values() if d.included]
-                stats = {
-                    "rows": len(rows),
-                    "documents": len(docs),
-                    "duplicates_in_file": len(rows) - len(docs) - no_key,
-                    "missing_key": no_key,
-                    "included": len(included),
-                    "excluded": len(docs) - len(included),
-                    "exclude_reasons": dict(reasons),
-                    "with_exception": sum(1 for d in included if d.exception_type),
-                    "est_tokens": sum(d.est_tokens for d in included),
-                    "masked_values": dict(masking),
-                }
-                imp.status = "processed"
-                imp.stats = stats
-                if not settings.keep_raw_uploads and imp.raw_path:
-                    Path(imp.raw_path).unlink(missing_ok=True)
-                    imp.raw_path = None
-                audit(s, user, "kb.import.processed", "kb_import", import_id,
-                      included=stats["included"], excluded=stats["excluded"])
-                return stats
-        except Exception as exc:
-            with session_scope() as s:
-                imp = _get_import(s, import_id)
-                imp.status = "failed"
-                imp.error = str(exc)[:2000]
-            raise
+            rows = _load_rows(imp)
+            docs: dict[str, PreparedDoc] = {}
+            no_key = 0
+            for i, r in enumerate(rows):
+                d = _prepare([r], imp, settings)[0]
+                if not d.jira_key:
+                    no_key += 1
+                    continue
+                docs[d.jira_key] = d  # later rows win (duplicates in the export)
+                if i % 50 == 0:
+                    _update_job(job_id, progress=0.5 + 0.4 * i / max(1, len(rows)), message=f"{i}/{len(rows)} tickets")
+            s.execute(delete(KbDocument).where(KbDocument.import_id == import_id))
+            reasons: Counter[str] = Counter()
+            masking: Counter[str] = Counter()
+            tiers: Counter[str] = Counter()
+            for d in docs.values():
+                row = KbDocument(import_id=import_id, **d.__dict__)
+                carried = _carry_over(s, import_id, d)
+                if carried:
+                    apply_fix(row, settings, **carried)
+                s.add(row)
+                masking.update(d.masking_counts)
+                tiers[row.tier or "C"] += 1
+                for reason in filter(None, (row.exclude_reason or "").split("; ")):
+                    reasons[reason.split(":")[0].split("'")[0].strip()] += 1
+            s.flush()
+            included = s.scalars(select(KbDocument).where(KbDocument.import_id == import_id,
+                                                          KbDocument.included.is_(True))).all()
+            stats = {
+                "rows": len(rows),
+                "documents": len(docs),
+                "duplicates_in_file": len(rows) - len(docs) - no_key,
+                "missing_key": no_key,
+                "included": len(included),
+                "excluded": len(docs) - len(included),
+                "exclude_reasons": dict(reasons),
+                "with_exception": sum(1 for d in included if d.exception_type),
+                "est_tokens": sum(d.est_tokens for d in included),
+                "masked_values": dict(masking),
+                "tiers": dict(tiers),
+                "comments": sum(len(d.comments) for d in docs.values()),
+            }
+            imp.status = "processed"
+            imp.stats = {**(imp.stats or {}), **stats}
+            if not settings.keep_raw_uploads and imp.raw_path:
+                Path(imp.raw_path).unlink(missing_ok=True)
+                imp.raw_path = None
+            audit(s, user, "kb.import.processed", "kb_import", import_id,
+                  included=stats["included"], excluded=stats["excluded"], tiers=stats["tiers"])
+            return stats
+    except Exception as exc:
+        with session_scope() as s:
+            imp = _get_import(s, import_id)
+            imp.status = "failed"
+            imp.error = str(exc)[:2000]
+        raise
 
-    return submit_job("kb.process_import", user, work)
+
+def process_import(import_id: int, user: str) -> int:
+    settings = get_settings()
+    return submit_job("kb.process_import", user, lambda job_id: _process(import_id, user, job_id, settings))
+
+
+# ── Import straight from Jira epics ──────────────────────────────────────────────────
+def jira_check(body: dict) -> dict:
+    settings = get_settings()
+    try:
+        return jira_source.check(jira_source.JiraQuery.from_settings(settings, body), settings)
+    except IntegrationError as e:
+        raise KbError(str(e)) from None
+
+
+def jira_import(body: dict, user: str) -> int:
+    """Read the epics' tickets from Jira in batches, store them like an upload, then preprocess them."""
+    settings = get_settings()
+    q = jira_source.JiraQuery.from_settings(settings, body)
+    if not q.epic_names:
+        raise KbError("Enter at least one epic name or epic key")
+
+    def work(job_id: int) -> dict:
+        try:
+            res = jira_source.fetch(q, settings, lambda m: _update_job(job_id, progress=0.1, message=m))
+        except IntegrationError as e:
+            raise KbError(str(e)) from None
+        found = [e.key for e in res.epics if e.key]
+        with session_scope() as s:
+            imp = KbImport(
+                filename=("Jira: " + ", ".join(e.name for e in res.epics))[:255], uploaded_by=user, source="jira",
+                row_count=len(res.rows), columns=[], mapping={},
+                filters={"include_statuses": settings.kb_include_statuses,
+                         "require_resolution_text": settings.kb_require_resolution_text, "jira": q.as_dict()},
+                stats={"jira": {"jql": res.jql, "epics": [e.__dict__ for e in res.epics], "scanned": res.scanned,
+                                "kept": res.kept, "comments": res.comments, "truncated": res.truncated}},
+            )
+            s.add(imp)
+            s.flush()
+            settings.uploads_dir.mkdir(parents=True, exist_ok=True)
+            path = settings.uploads_dir / f"import_{imp.id}.json"
+            path.write_text(json.dumps(res.rows, ensure_ascii=False), encoding="utf-8")
+            imp.raw_path = str(path)
+            import_id = imp.id
+            audit(s, user, "kb.import.jira", "kb_import", import_id, epics=found, tickets=res.kept,
+                  scanned=res.scanned)
+        _update_job(job_id, progress=0.5, message=f"{res.kept} tickets read – preprocessing")
+        stats = _process(import_id, user, job_id, settings)
+        return {"import_id": import_id, **stats}
+
+    return submit_job("kb.jira_import", user, work)
+
+
+def jira_refresh(import_id: int, user: str) -> int:
+    with session_scope() as s:
+        imp = _get_import(s, import_id)
+        if imp.source != "jira":
+            raise KbError("Only Jira imports can be refreshed – upload the CSV again")
+        query = dict((imp.filters or {}).get("jira") or {})
+    return jira_import(query, user)
+
+
+# ── Review of fixes (managers and L2) ───────────────────────────────────────────────
+def review_document(doc_id: int, action: str, user: str, root_cause: str | None = None,
+                    resolution: str | None = None) -> KbDocument:
+    settings = get_settings()
+    masker = get_masker()
+    gate = LeakGate(masker)
+    with session_scope() as s:
+        doc = s.get(KbDocument, doc_id)
+        if doc is None:
+            raise KbError("Document not found")
+        changes: dict = {"reviewed_by": user, "reviewed_at": utcnow()}
+        if action == "approve":
+            rc = doc.root_cause if root_cause is None else masker.mask(root_cause.strip()).text
+            fx = doc.resolution if resolution is None else masker.mask(resolution.strip()).text
+            if not (rc or fx):
+                raise KbError("Write the root cause or the fix before approving")
+            if gate.scan(f"{rc}\n{fx}"):
+                raise KbError("The text still contains personal data after masking – remove it and try again")
+            edited = (rc != doc.root_cause) or (fx != doc.resolution)
+            changes.update(review_status="approved", tier="A", root_cause=rc, resolution=fx,
+                           fix_source="reviewer" if edited else doc.fix_source)
+        elif action == "reject":
+            changes.update(review_status="rejected")
+        elif action == "reset":
+            changes.update(review_status="pending" if (doc.resolution or doc.root_cause) else None,
+                           tier="B" if (doc.resolution or doc.root_cause) else "C", reviewed_by=None, reviewed_at=None)
+            if doc.exclude_reason == "rejected by reviewer":
+                changes["exclude_reason"] = "" if (doc.resolution or doc.root_cause) else NO_FIX_REASON
+        else:
+            raise KbError(f"unknown action '{action}'")
+        apply_fix(doc, settings, **changes)
+        audit(s, user, f"kb.document.{action}", "kb_document", doc_id, jira_key=doc.jira_key, tier=doc.tier)
+        s.flush()
+        s.expunge(doc)
+        return doc
 
 
 def delete_import(import_id: int, user: str) -> None:
@@ -462,6 +615,8 @@ def search(text: str, top_k: int | None = None) -> dict:
             results.append({
                 "doc_id": d.id, "jira_key": d.jira_key, "score": round(h.score, 4), "band": band,
                 "summary": d.summary, "exception_type": d.exception_type, "text": d.masked_text,
+                "tier": d.tier or "B", "fix_source": d.fix_source or "", "review_status": d.review_status or "",
+                "verified_fix": (d.tier or "B") == "A",
             })
     return {"masked_query": query, "masking_counts": masked.counts, "index_version": active_index.version,
             "thresholds": {"similar": settings.similarity_threshold, "high": settings.high_confidence_threshold},

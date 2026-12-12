@@ -73,7 +73,10 @@ export default function IncidentDetail() {
         {i.evidence.similar.length > 0 && (
           <>
             <h4>Similar past tickets</h4>
-            <ul>{i.evidence.similar.map((s) => <li key={s.jira_key}>{s.jira_key} · {s.band} {s.score.toFixed(3)} · <Masked text={s.summary} /></li>)}</ul>
+            <ul>{i.evidence.similar.map((s) => (
+              <li key={s.jira_key}>{s.jira_key} · {s.band} {s.score.toFixed(3)} · <Masked text={s.summary} />
+                {s.fix && <div className="muted">{s.tier === "A" ? "Verified fix" : "Unverified fix (L2 only, not shown to the user)"}: <Masked text={s.fix} /></div>}
+              </li>))}</ul>
           </>
         )}
         <h4>Log excerpt</h4>

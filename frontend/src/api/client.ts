@@ -67,6 +67,8 @@ export interface KbImport {
   stats: Record<string, any>;
   raw_available: boolean;
   error: string | null;
+  source: "csv" | "jira";
+  jira: { epic_names: string[]; summary_text: string; extra_jql: string; max_comments: number } | null;
 }
 
 export interface KbDoc {
@@ -124,7 +126,8 @@ export interface SearchResult {
   masking_counts: Record<string, number>;
   index_version: number;
   results: { doc_id: number; jira_key: string; score: number; band: "high" | "similar" | "low";
-             summary: string; exception_type: string; text: string; match?: "task" | "bot" | "" }[];
+             summary: string; exception_type: string; text: string; match?: "task" | "bot" | "";
+             tier?: string; fix_source?: string; review_status?: string; verified_fix?: boolean }[];
 }
 
 export type Category = "EXTERNAL_DEPENDENCY" | "ENVIRONMENT" | "ACCESS" | "DATA" | "BOT_DEFECT" | "UNKNOWN";
@@ -170,7 +173,7 @@ export interface IncidentDetail extends IncidentSummary {
               dependency_incident: { id: number; dependency: string; status: string } | null };
   evidence: { masking_counts: Record<string, number>; groups: IncidentGroup[]; breadcrumbs: string[];
               error_text: string; log_excerpt: { line: number; ts: string; level: string; text: string }[];
-              similar: { jira_key: string; score: number; band: string; summary: string }[];
+              similar: { jira_key: string; score: number; band: string; summary: string; tier?: string; fix?: string }[];
               notes: string[]; technical_summary: string };
   run: { parent_run_id: string | null; bot_version: string; machine: string; exit_code: number | null;
          last_step: string; write_step_reached: boolean; started_at: string; ended_at: string; source_key: string } | null;

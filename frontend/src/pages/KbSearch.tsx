@@ -40,6 +40,8 @@ export default function KbSearch() {
                 <strong>{h.jira_key}</strong>
                 <Badge color={BAND[h.band]}>{h.band} · {h.score.toFixed(3)}</Badge>
                 {h.match && <Badge appearance="outline" color="brand">same {h.match}</Badge>}
+                {h.tier && <Badge appearance="outline" color={h.tier === "A" ? "success" : "warning"}>
+                  {h.tier === "A" ? "verified fix" : "unverified fix – L2 only"}</Badge>}
                 <span><Masked text={h.summary} /></span>
               </div>
               <div className="mono" style={{ marginTop: 4 }}><Masked text={h.text} /></div>

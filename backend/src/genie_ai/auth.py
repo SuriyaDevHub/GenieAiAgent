@@ -35,6 +35,8 @@ POLICY: list[tuple[set[str], re.Pattern[str], str]] = [
     ({"GET"}, re.compile(r"^/(dependencies|usage/summary|bots)$"), "viewer"),
     # L2 / bot team
     ({"POST"}, re.compile(r"^/kb/search$"), "admin"),
+    ({"GET"}, re.compile(r"^/kb/review$"), "admin"),  # L2 reviews fixes too (Tier B is visible to L2 only)
+    ({"POST"}, re.compile(r"^/kb/documents/\d+/review$"), "admin"),
     ({"GET", "POST"}, re.compile(r"^/lab/"), "admin"),
     ({"GET"}, re.compile(r"^/incidents/\d+/ticket-preview$"), "admin"),
     ({"POST"}, re.compile(r"^/incidents/(replay|\d+/(verify|review|close))$"), "admin"),
@@ -48,7 +50,7 @@ POLICY: list[tuple[set[str], re.Pattern[str], str]] = [
     ({"GET", "POST"}, re.compile(r"^/(integrations/|notifications)"), "admin"),
     ({"GET"}, re.compile(r"^/jira/tickets$"), "admin"),
     ({"GET"}, re.compile(r"^/audit$"), "admin"),
-    # manager: everything else – /kb/* (imports, documents, embeddings, index), /pilot/*, /reports/*, /triage/reload
+    # manager: everything else – /kb/* (imports, Jira, AI extraction, documents, embeddings, index), /pilot/*, /reports/*, /triage/reload
 ]
 
 

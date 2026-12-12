@@ -39,6 +39,14 @@ def validate_run_id(run_id: str) -> str:
     return run_id
 
 
+def _fix_line(text: str) -> str:
+    """The similar ticket's fix for the L2 console (masked; Tier B is marked as unverified there)."""
+    for line in text.split("\n"):
+        if line.startswith("Resolution:"):
+            return line.removeprefix("Resolution:").strip()[:400]
+    return ""
+
+
 def _searcher():
     from genie_ai.kb import service
 
@@ -137,7 +145,8 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
         "log_excerpt": _excerpt(run),
         "records": parsed.records,
         "runs_in_log": len(runs),
-        "similar": [{k: h[k] for k in ("jira_key", "score", "band", "summary")} for h in decision.similar],
+        "similar": [{**{k: h[k] for k in ("jira_key", "score", "band", "summary")}, "tier": h.get("tier", ""),
+                     "fix": _fix_line(h.get("text", ""))} for h in decision.similar],
         "notes": decision.notes,
         "technical_summary": decision.technical_summary,
     }

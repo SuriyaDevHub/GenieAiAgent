@@ -267,7 +267,13 @@ class TriageEngine:
             cat_rule = self.k.match_rule(exception_type=top.get("exception_type", ""), message=top["text"],
                                          text=top["text"], failure_type="", bot=inp.bot)
             if cat_rule is not None:
-                resolution = _section(top["text"], "Resolution") or _section(top["text"], "Root cause")
+                # Only a verified fix (Tier A: written fix field or reviewer-approved) is shown to the user.
+                # Comment-derived / AI fixes (Tier B) stay with L2 in the console until approved.
+                verified_fix = top.get("tier") == "A"
+                resolution = (_section(top["text"], "Resolution") or _section(top["text"], "Root cause")
+                              if verified_fix else "")
+                if not verified_fix and _section(top["text"], "Resolution"):
+                    notes.append(f"{top['jira_key']} has an unverified fix (Tier B) – shown to L2 only")
                 title, _ = DEFAULT_TEXT[cat_rule.category]
                 return Decision(
                     category=cat_rule.category, source="history", verified=False, confidence=float(top["score"]),
@@ -312,8 +318,8 @@ class TriageEngine:
                       "stack": inp.frames[:6]},
             "other_errors": inp.other_errors[:3],
             "breadcrumbs": inp.breadcrumbs[-10:],
-            "similar_tickets": [{"key": h["jira_key"], "score": round(h["score"], 2), "ticket": h["text"][:700]}
-                                for h in similar[:3]],
+            "similar_tickets": [{"key": h["jira_key"], "score": round(h["score"], 2),
+                                 "ticket": _verified_only(h)[:700]} for h in similar[:3]],
         }
 
     # ── rerun and ticket decisions (rules decide, AI only advises) ───────────────────
@@ -359,6 +365,14 @@ class TriageEngine:
         with session_scope() as s:
             sig = s.scalar(select(Incident.signature).where(Incident.run_id == inp.parent_run_id))
         return bool(sig) and sig == inp.signature
+
+
+def _verified_only(hit: dict) -> str:
+    """Unapproved fixes (Tier B) never reach the AI that writes the user's message – only the symptom does."""
+    text = hit.get("text", "")
+    if hit.get("tier") == "A":
+        return text
+    return "\n".join(line for line in text.split("\n") if not line.startswith(("Root cause:", "Resolution:")))
 
 
 def record_usage(purpose: str, model: str, tokens_in: int, tokens_out: int, cost: float,

@@ -126,6 +126,11 @@ recorded correctly.
 | `.create(fields)` | the new issue key, e.g. `GEN-123`. On HTTP 400, raise `IntegrationError` with Jira's `errors` / `errorMessages` so the console shows which field was refused |
 | `.create_fields(issue_type)` *(optional)* | fields on the project's create screen: `[{id, name, required, has_default}]`; used by Test Jira connection to find missing required fields and a wrong Epic Link field |
 | `.comment(key, body)`, `.add_watcher(key, username)`, `.attach(key, filename, data)` | nothing |
+| `.search_page(jql, fields="", start_at=0, max_results=50, expand="")` *(optional)* | one page of `GET /rest/api/2/search` as Jira returns it: `{"issues": [...], "total": n}`. Needed for **Knowledge base → Import from Jira epics** (read in batches) |
+| `.issue_comments(key, start_at=0, max_results=100)` *(optional)* | one page of `GET /rest/api/2/issue/{key}/comment`: `{"comments": [...], "total": n}`. Used when a ticket has more comments than the search returned |
+
+Without `search_page` the Jira epic import says so and the CSV import still works. Copy both methods from the built-in
+`jira.py` (they only call `self._req`).
 
 The core builds `fields` (project, issue type, summary, description, labels, priority) in Jira REST v2 format.
 If your Jira needs something different, adapt it here.

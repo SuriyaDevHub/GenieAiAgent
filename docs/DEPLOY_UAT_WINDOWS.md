@@ -338,8 +338,8 @@ highest matching role is used:
 | Role | AD group setting | Can use |
 |---|---|---|
 | viewer | `GENIE_ROLE_GROUPS.viewer` | Dashboard, Incidents (read only), Systems & outages |
-| admin | `GENIE_ROLE_GROUPS.admin` | L2 production support and the Genie bot team: everything a viewer can, plus Review queue, tickets, outages, notifications, Log Lab, Search test, Integrations, Audit log |
-| manager | `GENIE_ROLE_GROUPS.manager` | Everything, including Jira imports, KB documents, Embeddings & index, rules, Pilot control, the report export and the **Users** page (who is signed in now, recent sign-ins and refusals, and a button to sign a user out) |
+| admin | `GENIE_ROLE_GROUPS.admin` | L2 production support and the Genie bot team: everything a viewer can, plus Review queue, **Knowledge base → Review fixes** (approve or reject the fix of past tickets), tickets, outages, notifications, Log Lab, Search test, Integrations, Audit log |
+| manager | `GENIE_ROLE_GROUPS.manager` | Everything, including Jira imports (CSV or epics), the optional AI read of ticket comments, Embeddings & index, rules, Pilot control, the report export and the **Users** page (who is signed in now, recent sign-ins and refusals, and a button to sign a user out) |
 
 - Passwords and tokens are never stored or logged.
 - The session is a secure, HttpOnly cookie. It lasts 8 hours and ends after 30 minutes without activity.
@@ -369,7 +369,7 @@ No inbound traffic is needed besides 443. Port 8000 must **not** be opened in th
 ## 11. First start and acceptance (Genie AI team, about half a day)
 
 > **Console layout.** Five sections: Home · Incidents (all / needs review / outages / notifications) · Log intake
-> (Fetch logs / Try a log / Bots & tasks / Known-error rules) · Knowledge base (import → documents → index → search) ·
+> (Fetch logs / Try a log / Bots & tasks / Known-error rules) · Knowledge base (import → review fixes → index → search) ·
 > Admin (integrations / pilot / usage & cost / users / audit). Old addresses such as `/pilot` redirect.
 >
 > **Test logs in UAT:** Log intake → Fetch logs → pick the dates the Genie team ran the error scenarios → **Scan**

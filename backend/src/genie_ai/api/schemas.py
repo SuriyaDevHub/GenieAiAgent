@@ -30,3 +30,16 @@ class SearchIn(BaseModel):
     top_k: int | None = Field(None, ge=1, le=20)
     bot: str = Field("", max_length=100)  # optional: rank tickets that name this bot / task first
     task: str = Field("", max_length=150)
+
+
+class JiraQueryIn(BaseModel):
+    epic_names: list[str] = Field(default_factory=list, max_length=50)
+    summary_text: str = Field("", max_length=200)
+    extra_jql: str = Field("", max_length=1000)
+    max_comments: int = Field(0, ge=0, le=500)
+
+
+class ReviewIn(BaseModel):
+    action: str = Field(..., pattern="^(approve|reject|reset)$")
+    root_cause: str | None = Field(None, max_length=2000)
+    resolution: str | None = Field(None, max_length=3000)

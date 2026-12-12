@@ -6,10 +6,10 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy import func, or_, select
 
 from genie_ai.api.deps import User, current_user
-from genie_ai.api.schemas import DocumentPatch, IndexRequest, MappingIn, SearchIn
+from genie_ai.api.schemas import DocumentPatch, IndexRequest, JiraQueryIn, MappingIn, ReviewIn, SearchIn
 from genie_ai.config import get_settings
 from genie_ai.db import IndexVersion, KbDocument, KbImport, audit, session_scope
-from genie_ai.kb import service, snapshot
+from genie_ai.kb import fix_extract, service, snapshot
 from genie_ai.kb.jira_import import FIELD_HINTS, MULTI_FIELDS, REQUIRED_FIELDS
 from genie_ai.kb.vector_index import active_index
 
@@ -20,7 +20,8 @@ MAX_CSV_BYTES = 50 * 1024 * 1024
 def _imp(i: KbImport) -> dict:
     return {"id": i.id, "filename": i.filename, "uploaded_at": i.uploaded_at, "uploaded_by": i.uploaded_by,
             "row_count": i.row_count, "columns": i.columns, "mapping": i.mapping, "filters": i.filters,
-            "status": i.status, "stats": i.stats, "raw_available": bool(i.raw_path), "error": i.error}
+            "status": i.status, "stats": i.stats, "raw_available": bool(i.raw_path), "error": i.error,
+            "source": i.source or "csv", "jira": (i.filters or {}).get("jira")}
 
 
 def _wrap(fn, *a, **kw):
@@ -76,6 +77,32 @@ def process(import_id: int, user: User = Depends(current_user)) -> dict:
     return {"job_id": _wrap(service.process_import, import_id, user.id)}
 
 
+# ── Straight from Jira epics ─────────────────────────────────────────────────────────
+@router.get("/jira/config")
+def jira_config() -> dict:
+    st = get_settings()
+    return {"epic_names": st.kb_jira_epic_names, "summary_text": st.kb_jira_summary_text,
+            "extra_jql": st.kb_jira_extra_jql, "max_comments": st.kb_jira_max_comments,
+            "page_size": st.kb_jira_page_size, "max_issues": st.kb_jira_max_issues,
+            "epic_link_jql": st.kb_jira_epic_link_jql, "jira_configured": bool(st.jira_base_url),
+            "root_cause_field": st.kb_jira_root_cause_field, "resolution_field": st.kb_jira_resolution_field}
+
+
+@router.post("/jira/check")
+def jira_check(body: JiraQueryIn) -> dict:
+    return _wrap(service.jira_check, body.model_dump())
+
+
+@router.post("/jira/import")
+def jira_import(body: JiraQueryIn, user: User = Depends(current_user)) -> dict:
+    return {"job_id": _wrap(service.jira_import, body.model_dump(), user.id)}
+
+
+@router.post("/imports/{import_id}/refresh")
+def jira_refresh(import_id: int, user: User = Depends(current_user)) -> dict:
+    return {"job_id": _wrap(service.jira_refresh, import_id, user.id)}
+
+
 @router.delete("/imports/{import_id}")
 def delete(import_id: int, user: User = Depends(current_user)) -> dict:
     _wrap(service.delete_import, import_id, user.id)
@@ -114,6 +141,74 @@ def patch_document(doc_id: int, body: DocumentPatch, user: User = Depends(curren
         d.exclude_reason = "" if body.included else (body.exclude_reason or "excluded by reviewer")
         audit(s, user.id, "kb.document.updated", "kb_document", doc_id, included=body.included)
         return {"id": d.id, "included": d.included, "exclude_reason": d.exclude_reason}
+
+
+# ── Review of fixes (managers + L2) ──────────────────────────────────────────────────
+def _doc(d: KbDocument, group_size: int = 1) -> dict:
+    return {"id": d.id, "import_id": d.import_id, "jira_key": d.jira_key, "status": d.status, "created": d.created,
+            "resolved": d.resolved, "summary": d.summary, "exception_type": d.exception_type,
+            "tier": d.tier or "", "fix_source": d.fix_source or "", "root_cause": d.root_cause or "",
+            "resolution": d.resolution or "", "symptom": d.symptom_text or d.masked_text,
+            "evidence": d.evidence or [], "comments": d.comments or [], "review_status": d.review_status or "",
+            "reviewed_by": d.reviewed_by, "reviewed_at": d.reviewed_at, "ai": d.ai, "included": d.included,
+            "exclude_reason": d.exclude_reason, "group_key": d.group_key or "", "group_size": group_size}
+
+
+@router.get("/review")
+def review_list(tier: str = "", review: str = "", q: str = "", import_id: int | None = None,
+                offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100)) -> dict:
+    """The newest version of each ticket, most frequent problem first (known-issue groups)."""
+    with session_scope() as s:
+        stmt = select(KbDocument).join(KbImport, KbImport.id == KbDocument.import_id).where(
+            KbImport.status == "processed")
+        if import_id is not None:
+            stmt = stmt.where(KbDocument.import_id == import_id)
+        latest: dict[str, KbDocument] = {}
+        for d in s.scalars(stmt.order_by(KbDocument.import_id)):
+            latest[d.jira_key] = d
+        docs = list(latest.values())
+        groups: dict[str, int] = {}
+        for d in docs:
+            if d.group_key:
+                groups[d.group_key] = groups.get(d.group_key, 0) + 1
+        counts = {"A": 0, "B": 0, "C": 0, "pending": 0, "approved": 0, "rejected": 0, "total": len(docs),
+                  "ai_extracted": sum(1 for d in docs if d.fix_source == "ai")}
+        for d in docs:
+            counts[d.tier or "C"] = counts.get(d.tier or "C", 0) + 1
+            if d.review_status in ("pending", "approved", "rejected"):
+                counts[d.review_status] += 1
+        if tier:
+            docs = [d for d in docs if (d.tier or "C") == tier]
+        if review:
+            docs = [d for d in docs if (d.review_status or "none") == review]
+        if q:
+            ql = q.lower()
+            docs = [d for d in docs if ql in f"{d.jira_key} {d.summary} {d.exception_type} {d.resolution}".lower()]
+        order = {"B": 0, "C": 1, "A": 2}
+        docs.sort(key=lambda d: (-groups.get(d.group_key or "", 1), order.get(d.tier or "C", 3),
+                                 d.group_key or "", d.jira_key))
+        return {"total": len(docs), "counts": counts,
+                "items": [_doc(d, groups.get(d.group_key or "", 1)) for d in docs[offset:offset + limit]]}
+
+
+@router.post("/documents/{doc_id}/review")
+def review_doc(doc_id: int, body: ReviewIn, user: User = Depends(current_user)) -> dict:
+    d = _wrap(service.review_document, doc_id, body.action, user.id, body.root_cause, body.resolution)
+    return _doc(d)
+
+
+@router.post("/ai-extract/estimate")
+def ai_extract_estimate(body: IndexRequest) -> dict:
+    return fix_extract.estimate(body.import_ids)
+
+
+@router.post("/ai-extract")
+def ai_extract(body: IndexRequest, user: User = Depends(current_user)) -> dict:
+    def work(job_id: int) -> dict:
+        return fix_extract.run(body.import_ids, user.id,
+                               lambda i, n: service._update_job(job_id, progress=i / max(1, n),
+                                                                message=f"{i}/{n} tickets"))
+    return {"job_id": service.submit_job("kb.ai_extract", user.id, work)}
 
 
 @router.post("/embedding/test")
