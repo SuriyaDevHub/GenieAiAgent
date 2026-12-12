@@ -281,7 +281,7 @@ def confirm(ki_id: int, actor: str, *, raise_jira: bool = False, jira_key: str =
                              .where(Incident.known_issue_id == ki_id, TicketRequest.status == "pending")):
             tr.status, tr.jira_key, tr.handled_by = "linked", ki.jira_key, actor
         for inc in db.scalars(select(Incident).where(Incident.known_issue_id == ki_id,
-                                                     Incident.state.in_(["DIAGNOSED", "FIX_FAILED", "TICKET_REQUESTED"]))):
+                                                     Incident.state.in_(["DIAGNOSED", "AWAITING_RERUN", "FIX_FAILED", "TICKET_REQUESTED"]))):
             inc.state = "TICKET_RAISED"
         audit(db, actor, "known_issue.confirmed", "known_issue", ki_id, jira_key=ki.jira_key)
         inc_ids = list(db.scalars(select(Incident.id).where(Incident.known_issue_id == ki_id)))

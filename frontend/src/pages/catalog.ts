@@ -20,7 +20,8 @@ export const RERUN: Record<string, string> = {
 };
 
 export const STATE: Record<string, { label: string; color: "danger" | "warning" | "success" | "informative" | "important" | "subtle" }> = {
-  DIAGNOSED: { label: "Answer sent", color: "informative" },
+  DIAGNOSED: { label: "Answer sent – L2 to check", color: "informative" },
+  AWAITING_RERUN: { label: "Waiting for rerun", color: "informative" },
   RESOLVED: { label: "Fixed – rerun succeeded", color: "success" },
   FIX_FAILED: { label: "Advice did not fix it", color: "danger" },
   TICKET_REQUESTED: { label: "Ticket requested", color: "warning" },
@@ -49,4 +50,34 @@ export const NOTE_KIND: Record<string, string> = {
   outage_recovered: "Recovered → affected user",
   outage_recovered_l2: "Recovered → Prod Support + owner",
   test: "Test email",
+};
+
+/** What the incident is waiting for, in one sentence. */
+export const NEXT_STEP: Record<string, string> = {
+  DIAGNOSED: "The user has the answer. L2: check it below – one click records your decision.",
+  AWAITING_RERUN: "Waiting for the user to rerun this task (up to 2 days). A successful rerun resolves it; a failed one brings it back to Needs review.",
+  RESOLVED: "Done – the rerun succeeded, so the advice worked.",
+  FIX_FAILED: "The rerun failed with the same error. L2: correct the answer or raise a ticket.",
+  TICKET_REQUESTED: "The user asked for a ticket. L2: raise it in Jira (Follow-up below).",
+  TICKET_RAISED: "A Jira ticket is open. The user is emailed when it is picked up and when it is resolved.",
+  TICKET_RESOLVED: "The ticket is resolved – waiting for the user's rerun to confirm the fix.",
+  CLOSED: "Closed.",
+};
+
+/** Where the incident sits on Detected → Diagnosed → L2 decision → Rerun → Resolved (index of the current step). */
+export function stepOf(state: string, reviewed: boolean): number {
+  if (state === "RESOLVED") return 4;
+  if (state === "AWAITING_RERUN" || state === "TICKET_RESOLVED") return 3;
+  if (state === "CLOSED") return 4;
+  if (reviewed || state.startsWith("TICKET")) return 2;
+  return 1;
+}
+
+export const TERMS = {
+  signature: "A fingerprint of the error (exception type + cleaned-up message). Runs with the same signature get the same approved answer.",
+  write_step: "The bot had started creating or changing records (e.g. in ICON). A rerun could create duplicates, so it is never automatic.",
+  known_issue: "Several runs with the same root cause, grouped under one Jira ticket.",
+  approved: "Approved by L2: future runs with the same error get this answer instantly, with no AI cost.",
+  proven: "Proven = a user's rerun succeeded after following this answer. Switched off automatically after 3 failed reruns.",
+  shadow: "Shadow mode: the AI works on every failure, but users are not shown anything yet.",
 };

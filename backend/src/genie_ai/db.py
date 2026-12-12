@@ -198,11 +198,12 @@ class Incident(Base):
     corrected_category: Mapped[str] = mapped_column(String(30), default="")
     review_note: Mapped[str] = mapped_column(Text, default="")
     closed_reason: Mapped[str] = mapped_column(String(200), default="")
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
-INCIDENT_STATES = ("DIAGNOSED", "RESOLVED", "FIX_FAILED", "TICKET_REQUESTED", "TICKET_RAISED", "TICKET_RESOLVED",
+INCIDENT_STATES = ("DIAGNOSED", "AWAITING_RERUN", "RESOLVED", "FIX_FAILED", "TICKET_REQUESTED", "TICKET_RAISED", "TICKET_RESOLVED",
                    "CLOSED")
 
 
@@ -351,6 +352,8 @@ class VerifiedAnswer(Base):
     approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     hit_count: Mapped[int] = mapped_column(Integer, default=0)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    proven_count: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)  # reruns that succeeded with it
+    failed_count: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)  # reruns that failed again
 
 
 class DependencyIncident(Base):

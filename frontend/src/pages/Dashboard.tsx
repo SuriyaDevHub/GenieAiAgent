@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Badge, Button, Checkbox, Tab, TabList } from "@fluentui/react-components";
-import { api, Category } from "../api/client";
+import { api, Category, KnownIssueList, StatusBucket } from "../api/client";
+import { useCan } from "../api/auth";
 import { CATEGORY } from "./catalog";
 import { ErrorBar, Kpi } from "./common";
 
@@ -45,6 +46,7 @@ export default function Dashboard() {
   const d = q.data;
   return (
     <>
+      <ToDo />
       <div className="card">
         <div className="row">
           <h2 style={{ margin: 0 }}>POC dashboard</h2>
@@ -219,6 +221,46 @@ function CategoryBars({ data }: { data: { category: Category; count: number }[] 
           <span className="num">{d.count} <span className="muted">({Math.round((100 * d.count) / total)}%)</span></span>
         </div>
       ))}
+    </div>
+  );
+}
+
+/** L2's to-do: each card opens the filtered list. Only for the L2 / bot team (admin) and managers. */
+function ToDo() {
+  const canAct = useCan("admin");
+  const queues = useQuery({ queryKey: ["review", "todo"], enabled: canAct, refetchInterval: 30000,
+                            queryFn: () => api.get<{ queues: { kind: string; count: number }[] }>("/review/queue?kind=tickets&limit=1") });
+  const inc = useQuery({ queryKey: ["incidents", "todo"], refetchInterval: 30000,
+                         queryFn: () => api.get<{ counts: Record<StatusBucket, number> }>("/incidents?limit=1") });
+  const ki = useQuery({ queryKey: ["known-issues", "proposed"], enabled: canAct, refetchInterval: 30000,
+                        queryFn: () => api.get<KnownIssueList>("/known-issues?status=proposed") });
+  const n = (k: string) => queues.data?.queues.find((x) => x.kind === k)?.count ?? 0;
+  const c = inc.data?.counts;
+  const cards = canAct ? [
+    { v: n("ai") + n("unknown"), l: "Answers to check", d: "AI suggestions and unidentified errors – one click each", to: "/incidents/review?kind=ai", tone: "warm" },
+    { v: n("fix_failed"), l: "Advice did not fix it", d: "The user's rerun failed – correct the answer or raise a ticket", to: "/incidents/review?kind=fix_failed", tone: "hot" },
+    { v: n("tickets"), l: "Tickets to raise", d: "Users asked for L2 help", to: "/incidents/review?kind=tickets", tone: "hot" },
+    { v: ki.data?.items.length ?? 0, l: "Known issues to confirm", d: "Same root cause seen several times – one ticket for all", to: "/incidents/known", tone: "warm" },
+    { v: c?.waiting ?? 0, l: "Waiting for rerun", d: "Nothing to do – the user's next run confirms the fix", to: "/incidents?status=waiting", tone: "calm" },
+  ] : [
+    { v: c?.open ?? 0, l: "Being handled", d: "Failures L2 is looking at", to: "/incidents?status=open", tone: "warm" },
+    { v: c?.waiting ?? 0, l: "Waiting for rerun", d: "Advice given, waiting for the user's next run", to: "/incidents?status=waiting", tone: "calm" },
+    { v: c?.resolved ?? 0, l: "Resolved", d: "The rerun succeeded", to: "/incidents?status=resolved", tone: "calm" },
+  ];
+  const total = canAct ? cards.slice(0, 4).reduce((a, x) => a + x.v, 0) : null;
+  return (
+    <div className="card">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <h2 style={{ margin: 0 }}>{canAct ? "Your to-do" : "Today at a glance"}</h2>
+        {total !== null && <span className="muted">{total ? `${total} item${total > 1 ? "s" : ""} need L2` : "All clear – nothing needs L2 right now"}</span>}
+      </div>
+      <div className="todo" style={{ marginTop: 12, marginBottom: 0 }}>
+        {cards.map((x) => (
+          <Link key={x.l} to={x.to} className={x.v && x.tone !== "calm" ? x.tone : "calm"}>
+            <div className="v">{x.v}</div><div className="l">{x.l}</div><div className="d">{x.d}</div>
+          </Link>
+        ))}
+      </div>
     </div>
   );
 }

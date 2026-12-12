@@ -1,0 +1,90 @@
+"""Incident lifecycle: an L2 decision waits for the rerun; the rerun (or its absence) settles the incident."""
+
+from datetime import timedelta
+
+from fastapi.testclient import TestClient
+
+from genie_ai.db import Incident, VerifiedAnswer, session_scope, utcnow
+from genie_ai.intake import lifecycle
+from genie_ai.intake.followup import apply_outcome
+from genie_ai.intake.processor import process_run
+from tests.test_triage import log, rid
+
+ERR = log("[INFO] : Writing workbook;",
+          "[ERROR] : System.Runtime.InteropServices.COMException: Exception from HRESULT: 0x800A03EC;",
+          "   at Microsoft.Office.Interop.Excel.Range.PasteSpecial();")
+ANSWER = {"category": "ENVIRONMENT", "title": "Excel issue", "message": "Close all Excel files and rerun.",
+          "user_steps": ["Close Excel", "Rerun the bot"], "rerun_safe": False, "technical_summary": ""}
+
+
+def _inc(bot="LC", task="Asset Addition", user="90000001", started=""):
+    return process_run(rid(), {"bot": bot, "task": task, "user_id": user, "started_at": started}, ERR,
+                       origin="log_fallback")
+
+
+def _state(inc_id):
+    with session_scope() as s:
+        return s.get(Incident, inc_id).state
+
+
+def test_decision_waits_for_rerun_and_success_proves_the_answer():
+    from genie_ai.api.main import create_app
+
+    inc = _inc(bot="LC1")
+    with TestClient(create_app()) as c:
+        bad = c.post(f"/api/v1/incidents/{inc.id}/decide", json={"decision": "wrong"})
+        assert bad.status_code == 400  # wrong needs the correct category
+        ok = c.post(f"/api/v1/incidents/{inc.id}/decide", json={"decision": "reuse", "answer": ANSWER})
+        assert ok.status_code == 200 and ok.json()["state"] == "AWAITING_RERUN"
+        d = c.get(f"/api/v1/incidents/{inc.id}").json()
+        assert d["review"]["verdict"] == "correct" and d["verified_answer"]["proven"] == 0
+        lst = c.get("/api/v1/incidents?status=waiting&bot=LC1").json()
+        assert lst["total"] == 1 and lst["counts"]["waiting"] == 1 and lst["counts"]["open"] == 0
+    apply_outcome({"run_id": inc.run_id, "result": "success", "trigger": "test"})
+    assert _state(inc.id) == "RESOLVED"
+    with session_scope() as s:
+        assert s.get(VerifiedAnswer, inc.signature).proven_count == 1
+
+
+def test_closed_too_early_reopens_when_the_rerun_fails():
+    inc = _inc(bot="LC2")
+    lifecycle.decide(inc.id, "l2", "once")
+    with session_scope() as s:
+        i = s.get(Incident, inc.id)
+        i.state, i.closed_reason, i.closed_at = "CLOSED", "looks fine", utcnow()
+    apply_outcome({"run_id": inc.run_id, "result": "failed", "trigger": "test"})
+    assert _state(inc.id) == "FIX_FAILED"
+
+
+def test_no_rerun_closes_after_two_days_and_stays_closed():
+    inc = _inc(bot="LC3")
+    lifecycle.decide(inc.id, "l2", "once")
+    assert lifecycle.expire_waiting() == 0 or _state(inc.id) == "AWAITING_RERUN"
+    lifecycle.expire_waiting(utcnow() + timedelta(days=3))
+    with session_scope() as s:
+        i = s.get(Incident, inc.id)
+        assert i.state == "CLOSED" and i.closed_reason == lifecycle.NO_RERUN
+    apply_outcome({"run_id": inc.run_id, "result": "failed", "trigger": "test"})
+    assert _state(inc.id) == "CLOSED"
+
+
+def test_next_log_of_same_user_and_task_is_the_rerun():
+    t0 = utcnow().replace(microsecond=0)
+    first = _inc(bot="LC4", started=t0.isoformat())
+    lifecycle.decide(first.id, "l2", "once")
+    # another user's clean log does not count
+    assert lifecycle.settle_from_next_log("LC4", "Asset Addition", "90000009", rid(), t0 + timedelta(hours=1), None) is None
+    # same user, same task, an hour later, no error → the advice worked
+    assert lifecycle.settle_from_next_log("LC4", "Asset Addition", "90000001", rid(), t0 + timedelta(hours=1), None) == first.id
+    assert _state(first.id) == "RESOLVED"
+
+    second = _inc(bot="LC4", started=(t0 + timedelta(hours=2)).isoformat())
+    third = _inc(bot="LC4", started=(t0 + timedelta(hours=3)).isoformat())  # same error again
+    lifecycle.settle_from_next_log("LC4", "Asset Addition", "90000001", third.run_id, t0 + timedelta(hours=3),
+                                   third.signature)
+    assert _state(second.id) == "FIX_FAILED"
+
+
+def test_run_time_from_the_log_file_name():
+    t = lifecycle.run_time("", "BOT_LOG/IM/Task/2026/November/90000001_Log_16Nov2026 11.29.13_PM.txt")
+    assert t is not None and (t.day, t.hour, t.minute) == (16, 23, 29)

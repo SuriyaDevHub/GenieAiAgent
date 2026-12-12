@@ -1,12 +1,27 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
-import { Badge, Button, Dropdown, Field, Input, Option } from "@fluentui/react-components";
-import { api, IncidentSummary } from "../api/client";
-import { CATEGORY, RERUN, SOURCE } from "./catalog";
-import { BotTaskPicker, ErrorBar } from "./common";
+import { Badge, Button, Dropdown, Field, Input, Option, Tab, TabList } from "@fluentui/react-components";
+import { api, IncidentSummary, StatusBucket } from "../api/client";
+import { CATEGORY, RERUN, SOURCE, STATE } from "./catalog";
+import { BotTaskPicker, Empty, ErrorBar, JiraLink } from "./common";
 
 const PAGE = 25;
+
+const BUCKETS: { k: StatusBucket; label: string; help: string }[] = [
+  { k: "all", label: "All", help: "Every incident, whatever its status." },
+  { k: "open", label: "Needs someone", help: "Answer not checked by L2 yet, advice that did not work, or a ticket to raise / being worked on." },
+  { k: "waiting", label: "Waiting for rerun", help: "L2 has decided; the user's next run of the task will confirm the fix (up to 2 days)." },
+  { k: "resolved", label: "Resolved", help: "The rerun succeeded – the advice worked." },
+  { k: "closed", label: "Closed", help: "No rerun within 2 days, or closed by hand (duplicates, test runs)." },
+];
+const EMPTY: Record<StatusBucket, { title: string; text: string }> = {
+  all: { title: "No incidents yet", text: "Process bot logs under Log intake → Fetch logs, or try one under Log intake → Try a log." },
+  open: { title: "Nothing needs anyone right now", text: "New failures appear here until L2 has checked the answer." },
+  waiting: { title: "No incidents waiting for a rerun", text: "After an L2 decision, incidents wait here for the user's next run." },
+  resolved: { title: "Nothing resolved yet", text: "An incident is resolved when the user's rerun succeeds." },
+  closed: { title: "Nothing closed", text: "Incidents close after 2 days without a rerun, or when closed by hand." },
+};
 
 export default function Incidents() {
   const [sp] = useSearchParams(); // e.g. from Fetch logs → "Incidents →"
@@ -15,6 +30,7 @@ export default function Incidents() {
   const [bot, setBot] = useState(sp.get("bot") ?? "");
   const [task, setTask] = useState(sp.get("task") ?? "");
   const knownIssue = sp.get("known_issue") ?? "";
+  const [status, setStatus] = useState<StatusBucket>((sp.get("status") as StatusBucket) ?? "all");
   const [q, setQ] = useState("");
   const [offset, setOffset] = useState(0);
   const params = new URLSearchParams({ q, offset: String(offset), limit: String(PAGE) });
@@ -23,9 +39,10 @@ export default function Incidents() {
   if (bot) params.set("bot", bot);
   if (task) params.set("task", task);
   if (knownIssue) params.set("known_issue", knownIssue);
+  if (status !== "all") params.set("status", status);
   const list = useQuery({
-    queryKey: ["incidents", category, origin, bot, task, knownIssue, q, offset],
-    queryFn: () => api.get<{ total: number; items: IncidentSummary[] }>(`/incidents?${params}`),
+    queryKey: ["incidents", category, origin, bot, task, knownIssue, status, q, offset],
+    queryFn: () => api.get<{ total: number; counts: Record<StatusBucket, number>; items: IncidentSummary[] }>(`/incidents?${params}`),
     placeholderData: keepPreviousData,
     refetchInterval: 15000,
   });
@@ -35,6 +52,13 @@ export default function Incidents() {
     <>
       <div className="card">
         <h2 style={{ marginTop: 0 }}>Incidents</h2>
+        <p className="muted" style={{ marginTop: -8 }}>Every failed run, newest first. Nothing disappears: use the status tabs to see what still needs someone.</p>
+        <TabList selectedValue={status} onTabSelect={(_, d) => { setStatus(d.value as StatusBucket); setOffset(0); }}>
+          {BUCKETS.map((b) => (
+            <Tab key={b.k} value={b.k} title={b.help}>{b.label}{list.data?.counts ? ` (${list.data.counts[b.k] ?? 0})` : ""}</Tab>
+          ))}
+        </TabList>
+        <p className="muted">{BUCKETS.find((b) => b.k === status)?.help}</p>
         <div className="row">
           <Input placeholder="Search run, exception, rule" value={q} onChange={(_, d) => { setQ(d.value); setOffset(0); }} />
           <Dropdown placeholder="All categories" value={category ? CATEGORY[category as keyof typeof CATEGORY].label : "All categories"}
@@ -53,25 +77,30 @@ export default function Incidents() {
         </div>
         <ErrorBar error={list.error} />
         <table className="t" style={{ marginTop: 12 }}>
-          <thead><tr><th>#</th><th>When</th><th>Bot / task</th><th>Category</th><th>Answer</th><th>Title</th><th>Known issue</th><th>Rerun</th><th>Ticket</th><th>Tokens</th></tr></thead>
+          <thead><tr><th>#</th><th>When</th><th>Bot / task</th><th>Status</th><th>Category</th><th>Answer</th><th>Title</th><th>Known issue</th><th>Ticket</th><th>Tokens</th></tr></thead>
           <tbody>
             {list.data?.items.map((i) => (
               <tr key={i.id}>
                 <td><Link to={`/incidents/${i.id}`}>{i.id}</Link></td>
                 <td>{new Date(i.created_at).toLocaleString()}<div className="muted">{i.origin}{i.mode ? ` · ${i.mode}` : ""}</div></td>
                 <td>{i.bot || "–"}{i.task && <div className="muted">{i.task}</div>}</td>
-                <td style={{ whiteSpace: "nowrap" }}><Badge color={CATEGORY[i.category].color}>{CATEGORY[i.category].label}</Badge></td>
+                <td><Badge appearance="tint" color={STATE[i.state]?.color ?? "subtle"}>{STATE[i.state]?.label ?? i.state}</Badge>
+                  {i.review_verdict && <div className="muted">L2: {i.review_verdict}</div>}</td>
+                <td><Badge color={CATEGORY[i.category].color} style={{ whiteSpace: "nowrap" }}>{CATEGORY[i.category].label}</Badge></td>
                 <td>{SOURCE[i.source] ?? i.source}{i.rule_id && <div className="muted mono">{i.rule_id}</div>}</td>
                 <td><Link to={`/incidents/${i.id}`}>{i.title}</Link><div className="muted mono">{i.exception_type}</div></td>
                 <td>{i.known_issue_id ? <Link to={`/incidents/known/${i.known_issue_id}`}>KI-{i.known_issue_id}</Link> : "–"}
-                  {i.known_issue?.jira_key && <div className="muted mono">{i.known_issue.jira_key}</div>}</td>
-                <td>{RERUN[i.rerun.mode ?? "none"] ?? i.rerun.mode}</td>
-                <td>{i.ticket.recommended ? <Badge color="danger" appearance="outline">L2</Badge> : "–"}</td>
+                  {i.known_issue?.jira_key && <div><JiraLink k={i.known_issue.jira_key} /></div>}</td>
+                <td>{i.ticket.recommended ? <Badge color="danger" appearance="outline">L2</Badge> : "–"}
+                  <div className="muted">rerun: {RERUN[i.rerun.mode ?? "none"] ?? i.rerun.mode}</div></td>
                 <td>{i.tokens || "0"}{i.cost_usd ? <div className="muted">${i.cost_usd.toFixed(4)}</div> : null}</td>
               </tr>
             ))}
           </tbody>
         </table>
+        {list.data && !list.data.items.length && (
+          <Empty title={EMPTY[status].title}>{EMPTY[status].text}</Empty>
+        )}
         <div className="row" style={{ marginTop: 8 }}>
           <Button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>Previous</Button>
           <span className="muted">{total ? `${offset + 1}–${Math.min(offset + PAGE, total)} of ${total}` : ""}</span>

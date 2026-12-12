@@ -19,6 +19,7 @@ from genie_ai.config import get_settings
 from genie_ai.connectors.storage import get_log_store, get_store
 from genie_ai.contracts import ObjectStore
 from genie_ai.db import IntakeObject, session_scope
+from genie_ai.intake import lifecycle
 from genie_ai.intake.followup import poll_outcomes, poll_submissions
 from genie_ai.intake.log_keys import FolderCache, LogKeyPattern, default_bot, relative_key
 from genie_ai.intake.log_text import decode_log, has_error
@@ -144,10 +145,13 @@ def process_log(store: ObjectStore, obj, lk) -> str:
         if not has_error(decode_log(data)):
             bot_tasks.touch(lk.bot, lk.task)  # a successful run still shows the task is alive
             _mark(obj.key, "log", "skipped", obj.etag, run_id)
+            lifecycle.settle_from_next_log(lk.bot, lk.task, lk.user_id, run_id, lk.started_at, None, obj.key)  # rerun worked
             return "skipped"
         meta = {"bot": lk.bot, "task": lk.task, "user_id": lk.user_id, "started_at": lk.started_at, "mode": "unknown"}
-        process_run(run_id, meta, data, origin="log_fallback", source_key=obj.key, store=store)
+        inc = process_run(run_id, meta, data, origin="log_fallback", source_key=obj.key, store=store)
         _mark(obj.key, "log", "done", obj.etag, run_id)
+        lifecycle.settle_from_next_log(lk.bot, lk.task, lk.user_id, run_id, lk.started_at, getattr(inc, "signature", None)
+                                       or "unknown", obj.key)
         return "done"
     except Exception as e:  # noqa: BLE001 – one bad log must not stop the others
         log.warning("log %s failed: %s", run_id, type(e).__name__)

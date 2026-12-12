@@ -173,7 +173,7 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
         inc = Incident(run_id=run_id, bot=inp.bot, task=inp.task, signature=inp.signature, exception_type=inp.exception_type,
                        error_message=inp.message[:4000], category=decision.category, source=decision.source,
                        rule_id=decision.rule_id, verified=decision.verified, confidence=decision.confidence,
-                       state="DIAGNOSED", decision=status_doc, evidence=evidence,
+                       state=_initial_state(decision.source, status_doc), decision=status_doc, evidence=evidence,
                        dependency_incident_id=decision.dependency_incident_id, tokens_in=decision.tokens_in,
                        tokens_out=decision.tokens_out, cost_usd=decision.cost_usd,
                        duration_ms=round((time.perf_counter() - started) * 1000))
@@ -240,6 +240,13 @@ def _owner(category: str) -> str:
     return {"ENVIRONMENT": "You (your PC)", "ACCESS": "You / access team", "DATA": "You (input data)",
             "BOT_DEFECT": "Genie support team", "UNKNOWN": "Genie support team",
             "EXTERNAL_DEPENDENCY": "Owning team of the system"}.get(category, "")
+
+
+def _initial_state(source: str, status_doc: dict) -> str:
+    """A trusted answer (rule, L2-approved, outage, verified past fix) needs no L2 check: it waits for the rerun.
+    AI suggestions, unidentified errors and runs that need a ticket wait for L2 (DIAGNOSED)."""
+    trusted = source in ("rule", "verified", "dependency", "history")
+    return "AWAITING_RERUN" if trusted and not (status_doc.get("ticket") or {}).get("recommended") else "DIAGNOSED"
 
 
 def publish_dependencies(store: ObjectStore | None = None) -> dict:

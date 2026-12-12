@@ -37,7 +37,8 @@ def meta() -> dict:
             "embedding_model": s.embedding_model, "embedding_price_per_1m_tokens": s.embedding_price_per_1m_tokens,
             "thresholds": {"similar": s.similarity_threshold, "high": s.high_confidence_threshold},
             "write_step_markers": s.write_step_markers, "index_version": active_index.version,
-            "pilot_mode": pilot.get("pilot_mode")}
+            "pilot_mode": pilot.get("pilot_mode"),
+            "jira_browse_url": (s.jira_browse_url or s.jira_base_url or "").rstrip("/")}
 
 
 @router.get("/jobs/{job_id}")

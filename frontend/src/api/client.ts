@@ -43,6 +43,7 @@ export interface Meta {
   write_step_markers: string[];
   index_version: number | null;
   pilot_mode: "shadow" | "live";
+  jira_browse_url?: string;
 }
 
 export interface Job {
@@ -138,6 +139,7 @@ export interface IncidentSummary {
   state: string; title: string; exception_type: string; signature: string;
   rerun: { allowed?: boolean; mode?: string; reason?: string }; ticket: { recommended?: boolean; auto_submit?: boolean };
   tokens: number; cost_usd: number; duration_ms: number;
+  review_verdict?: string;
   known_issue_id?: number | null; known_issue?: { id: number; jira_key: string } | null;
 }
 
@@ -169,7 +171,8 @@ export interface IncidentDetail extends IncidentSummary {
   ticket_request: TicketRequest | null;
   error_message: string;
   status_written: boolean;
-  verified_answer: boolean;
+  verified_answer: VerifiedAnswerInfo | null;
+  closed_at?: string | null;
   decision: { title: string; message: string; user_steps: string[]; owner: string; ai_generated: boolean;
               dependency_incident: { id: number; dependency: string; status: string } | null };
   evidence: { masking_counts: Record<string, number>; groups: IncidentGroup[]; breadcrumbs: string[];
@@ -209,3 +212,9 @@ export interface KnownIssueList {
   rules: { defect_min_runs: number; user_side_min_users: number; user_side_min_runs: number; window_days: number; digest_hours: number };
   items: KnownIssue[];
 }
+
+export interface VerifiedAnswerInfo {
+  approved_by: string; approved_at: string; enabled: boolean; hits: number; proven: number; failed: number;
+  answer: { category: Category; title: string; message: string; user_steps: string[]; rerun_safe: boolean };
+}
+export type StatusBucket = "open" | "waiting" | "resolved" | "closed" | "all";

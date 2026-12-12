@@ -5,7 +5,7 @@ import { Badge, Button, Dropdown, Field, Input, MessageBar, MessageBarBody, Opti
 import { useCan } from "../api/auth";
 import { api, KnownIssue, KnownIssueDetail, KnownIssueList, KnownIssueStatus } from "../api/client";
 import { CATEGORY, STATE } from "./catalog";
-import { ErrorBar, Kpi, Masked } from "./common";
+import { Empty, ErrorBar, JiraLink, Kpi, Masked } from "./common";
 
 export const KI_STATUS: Record<KnownIssueStatus, { label: string; color: "warning" | "danger" | "success" | "subtle" }> = {
   proposed: { label: "Proposed – L2 to confirm", color: "warning" },
@@ -96,15 +96,17 @@ function KnownIssueListPage() {
               <td><Link to={`/incidents/known/${k.id}`}>{k.title}</Link><div className="muted mono">{k.exception_type}</div></td>
               <td><Badge color={CATEGORY[k.category]?.color}>{CATEGORY[k.category]?.label ?? k.category}</Badge></td>
               <td>{k.runs}</td><td>{k.users}</td>
-              <td className="mono">{k.jira_key || "–"}</td>
+              <td><JiraLink k={k.jira_key} /></td>
               <td>{ago(k.last_seen)}</td>
             </tr>
           ))}
-          {!items.length && list.data && (
-            <tr><td colSpan={9} className="muted">No known issues here yet. {canAct && "Click “Group existing incidents” to group what is already recorded."}</td></tr>
-          )}
         </tbody>
       </table>
+      {!items.length && list.data && (
+        <Empty title="No known issues here">
+          Runs with the same root cause are grouped here automatically.{canAct && " To group incidents recorded earlier, click “Group existing incidents”."}
+        </Empty>
+      )}
     </div>
   );
 }
@@ -134,7 +136,7 @@ function KnownIssuePage({ id }: { id: number }) {
         <p className="mono"><Masked text={`${k.exception_type}${k.error_message ? `: ${k.error_message}` : ""}`} /></p>
         <div className="row">
           <Kpi label="Runs" value={k.runs} /><Kpi label="Users" value={k.users} /><Kpi label="Tasks" value={k.tasks.length} />
-          <Kpi label="Jira" value={k.jira_key || "–"} />
+          <Kpi label="Jira ticket" value={<JiraLink k={k.jira_key} className="" />} />
           {k.jira && <Kpi label="Jira status" value={k.jira.status || "–"} />}
         </div>
         <p className="muted">
@@ -144,7 +146,7 @@ function KnownIssuePage({ id }: { id: number }) {
         </p>
         {k.status === "confirmed" && k.jira_key && (
           <MessageBar intent="info"><MessageBarBody>
-            Users who hit this issue are told: “This is a known issue ({k.jira_key}). Genie L2 support is already working on it –
+            Users who hit this issue are told: “This is a known issue (<JiraLink k={k.jira_key} />). Genie L2 support is already working on it –
             you do not need to raise a ticket.”{k.workaround && " The workaround below is shown as their first step."}
           </MessageBarBody></MessageBar>
         )}

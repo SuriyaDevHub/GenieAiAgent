@@ -1,7 +1,8 @@
 import { Fragment, ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Dropdown, Field, MessageBar, MessageBarBody, Option, ProgressBar, Text } from "@fluentui/react-components";
-import { api, BotList, Job } from "../api/client";
+import { Dropdown, Field, MessageBar, MessageBarBody, Option, ProgressBar, Text, Tooltip } from "@fluentui/react-components";
+import { Info16Regular, Open12Regular } from "@fluentui/react-icons";
+import { api, BotList, Job, Meta } from "../api/client";
 
 /** Highlights masking placeholders like <ISIN_1> so reviewers can see what was hidden. */
 export function Masked({ text }: { text: string }) {
@@ -76,5 +77,36 @@ export function BotTaskPicker({ bot, task, onChange, allLabel = "All" }: {
         </Dropdown>
       </Field>
     </>
+  );
+}
+
+/** A Jira key that opens the ticket in Jira (new tab). Plain text when no Jira address is configured. */
+export function JiraLink({ k, className = "mono" }: { k?: string | null; className?: string }) {
+  const meta = useQuery({ queryKey: ["meta"], queryFn: () => api.get<Meta>("/meta"), staleTime: 300000 });
+  if (!k) return <span className="muted">–</span>;
+  const base = meta.data?.jira_browse_url;
+  if (!base) return <span className={className}>{k}</span>;
+  return (
+    <a className={`${className} jira-link`} href={`${base}/browse/${encodeURIComponent(k)}`} target="_blank" rel="noreferrer"
+       title={`Open ${k} in Jira`}>{k}<Open12Regular /></a>
+  );
+}
+
+/** A small ⓘ that explains a term on hover. */
+export function Hint({ text }: { text: string }) {
+  return (
+    <Tooltip content={text} relationship="description" withArrow>
+      <span className="hint" tabIndex={0} aria-label={text}><Info16Regular /></span>
+    </Tooltip>
+  );
+}
+
+/** A friendly empty state: what this list is and what to do next. */
+export function Empty({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <div className="empty">
+      <div className="empty-title">{title}</div>
+      {children && <div className="muted">{children}</div>}
+    </div>
   );
 }

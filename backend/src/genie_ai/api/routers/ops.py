@@ -45,6 +45,7 @@ def _summary(i: Incident, r: Run | None) -> dict:
         "rerun": i.decision.get("rerun", {}), "ticket": i.decision.get("ticket", {}),
         "tokens": i.tokens_in + i.tokens_out, "cost_usd": i.cost_usd, "duration_ms": i.duration_ms,
         "known_issue_id": i.known_issue_id, "known_issue": i.decision.get("known_issue"),
+        "review_verdict": i.review_verdict or "",
     }
 
 
@@ -52,8 +53,13 @@ def _summary(i: Incident, r: Run | None) -> dict:
 @router.get("/incidents")
 def list_incidents(category: str | None = None, source: str | None = None, bot: str | None = None,
                    task: str | None = None, origin: str | None = None, known_issue: int | None = None, q: str = "",
-                   offset: int = Query(0, ge=0),
+                   status: str = "", offset: int = Query(0, ge=0),
                    limit: int = Query(50, ge=1, le=200)) -> dict:
+    from genie_ai.intake import lifecycle
+
+    lifecycle.expire_waiting()
+    if status and status not in lifecycle.STATUS_BUCKETS:
+        raise HTTPException(400, "unknown status")
     with session_scope() as s:
         stmt = select(Incident, Run).join(Run, Run.run_id == Incident.run_id)
         if category:
@@ -72,9 +78,17 @@ def list_incidents(category: str | None = None, source: str | None = None, bot: 
             like = f"%{q}%"
             stmt = stmt.where(or_(Incident.run_id.ilike(like), Incident.exception_type.ilike(like),
                                   Incident.error_message.ilike(like), Incident.rule_id.ilike(like)))
+        by_state: dict[str, int] = {}
+        sub = stmt.subquery()
+        for st, n in s.execute(select(sub.c.state, func.count()).group_by(sub.c.state)).all():
+            by_state[st] = n
+        counts = {k: sum(by_state.get(x, 0) for x in v) for k, v in lifecycle.STATUS_BUCKETS.items()}
+        counts["all"] = sum(by_state.values())
+        if status:
+            stmt = stmt.where(Incident.state.in_(lifecycle.STATUS_BUCKETS[status]))
         total = s.scalar(select(func.count()).select_from(stmt.subquery()))
         rows = s.execute(stmt.order_by(Incident.id.desc()).offset(offset).limit(limit)).all()
-        return {"total": total, "items": [_summary(i, r) for i, r in rows]}
+        return {"total": total, "counts": counts, "items": [_summary(i, r) for i, r in rows]}
 
 
 @router.get("/incidents/{incident_id}")
@@ -91,7 +105,8 @@ def get_incident(incident_id: int) -> dict:
                         "exit_code": r.exit_code, "last_step": r.last_step,
                         "write_step_reached": r.write_step_reached, "started_at": r.started_at,
                         "ended_at": r.ended_at, "source_key": r.source_key} if r else None,
-                   verified_answer=bool(i.signature and s.get(VerifiedAnswer, i.signature)),
+                   verified_answer=_answer_info(s.get(VerifiedAnswer, i.signature) if i.signature else None),
+                   closed_at=i.closed_at,
                    outcome=i.outcome or None, review={"by": i.reviewed_by, "at": i.reviewed_at, "verdict": i.review_verdict,
                                               "corrected_category": i.corrected_category, "note": i.review_note},
                    closed_reason=i.closed_reason, ticket_request=_ticket(s.scalar(
@@ -149,6 +164,13 @@ async def replay(files: list[UploadFile] = File(...), bot: str = Form(""), task:
     return {"results": results}
 
 
+def _answer_info(va: VerifiedAnswer | None) -> dict | None:
+    if va is None:
+        return None
+    return {"approved_by": va.approved_by, "approved_at": va.approved_at, "enabled": va.enabled, "hits": va.hit_count,
+            "proven": va.proven_count or 0, "failed": va.failed_count or 0, "answer": va.answer}
+
+
 class VerifyIn(BaseModel):
     category: str
     title: str = Field(..., max_length=200)
@@ -172,11 +194,32 @@ def verify(incident_id: int, body: VerifyIn, user: User = Depends(current_user))
         if i is None or not i.signature:
             raise HTTPException(400, "Incident has no error signature to approve")
         va = s.get(VerifiedAnswer, i.signature) or VerifiedAnswer(signature=i.signature, approved_by=user.id)
+        if va.answer != body.model_dump():  # a changed answer has to prove itself again
+            va.proven_count, va.failed_count = 0, 0
         va.bot, va.answer, va.approved_by, va.approved_at, va.enabled = i.bot, body.model_dump(), user.id, utcnow(), True
         s.add(va)
         audit(s, user.id, "verified_answer.approved", "signature", i.signature, incident=incident_id,
               category=body.category)
     return {"signature": i.signature}
+
+
+class DecideIn(BaseModel):
+    decision: str = Field(..., pattern="^(reuse|once|wrong)$")
+    corrected_category: str = ""
+    note: str = Field("", max_length=1000)
+    answer: VerifyIn | None = None
+
+
+@router.post("/incidents/{incident_id}/decide")
+def decide(incident_id: int, body: DecideIn, user: User = Depends(current_user)) -> dict:
+    """One L2 click: review + (optionally) save the answer for everyone + wait for the rerun. Never closes."""
+    from genie_ai.intake import lifecycle
+
+    try:
+        return lifecycle.decide(incident_id, user.id, body.decision, corrected_category=body.corrected_category,
+                                note=body.note, answer=body.answer.model_dump() if body.answer else None)
+    except lifecycle.DecisionError as e:
+        raise HTTPException(400, str(e)) from e
 
 
 # ── review queue (Prod Support / Genie L2) ───────────────────────────────────────────
@@ -203,6 +246,9 @@ def _queue_filter(kind: str):
 
 @router.get("/review/queue")
 def review_queue(kind: str = "tickets", include_replays: bool = False, limit: int = Query(100, ge=1, le=500)) -> dict:
+    from genie_ai.intake import lifecycle
+
+    lifecycle.expire_waiting()
     with session_scope() as s:
         def base(k: str):
             q = (select(Incident, Run, TicketRequest).join(Run, Run.run_id == Incident.run_id)
@@ -253,7 +299,7 @@ def close(incident_id: int, body: CloseIn, user: User = Depends(current_user)) -
         i = s.get(Incident, incident_id)
         if i is None:
             raise HTTPException(404, "Incident not found")
-        i.state, i.closed_reason = "CLOSED", body.reason
+        i.state, i.closed_reason, i.closed_at = "CLOSED", body.reason, utcnow()
         audit(s, user.id, "incident.closed", "incident", incident_id, reason=body.reason)
     return {"id": incident_id, "state": "CLOSED"}
 

@@ -78,3 +78,33 @@ table.t th { color: #616161; font-weight: 600; }
 .small { font-size: 12px; }
 .user-menu { display: inline-flex; gap: 8px; align-items: center; margin-left: 12px; }
 .user-menu button { background: transparent; color: #fff; border: 1px solid rgba(255,255,255,.6); border-radius: 4px; padding: 1px 8px; cursor: pointer; font: inherit; }
+
+.jira-link { display: inline-flex; align-items: center; gap: 2px; }
+.hint { display: inline-flex; vertical-align: middle; color: #8a8a8a; cursor: help; margin-left: 4px; }
+.empty { padding: 24px 12px; text-align: center; border: 1px dashed #d0d0d0; border-radius: 6px; background: #fcfcfc; }
+.empty-title { font-weight: 600; margin-bottom: 4px; }
+.steps { display: flex; gap: 0; margin: 12px 0 4px; }
+.steps .s { flex: 1; position: relative; text-align: center; font-size: 12px; color: #8a8a8a; padding-top: 22px; }
+.steps .s::before { content: ""; position: absolute; top: 6px; left: 50%; width: 12px; height: 12px; margin-left: -6px;
+  border-radius: 50%; background: #fff; border: 2px solid #c8c8c8; z-index: 1; }
+.steps .s::after { content: ""; position: absolute; top: 12px; left: -50%; width: 100%; height: 2px; background: #c8c8c8; }
+.steps .s:first-child::after { display: none; }
+.steps .s.done { color: #424242; } .steps .s.done::before { background: #0f6cbd; border-color: #0f6cbd; }
+.steps .s.done::after, .steps .s.cur::after { background: #0f6cbd; }
+.steps .s.cur { color: #0f6cbd; font-weight: 600; } .steps .s.cur::before { border-color: #0f6cbd; box-shadow: 0 0 0 4px #cfe4fa; }
+.steps .s.bad { color: #b10e1c; font-weight: 600; } .steps .s.bad::before { border-color: #b10e1c; background: #fdf3f4; }
+.next { background: #f0f6fd; border-left: 3px solid #0f6cbd; padding: 8px 12px; border-radius: 4px; margin: 8px 0; }
+.decision { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 8px 0; }
+.decision button.choice { text-align: left; background: #fff; border: 1px solid #d1d1d1; border-radius: 8px; padding: 12px; cursor: pointer; font: inherit; }
+.decision button.choice:hover { border-color: #0f6cbd; background: #f5f9fe; }
+.decision button.choice.sel { border: 2px solid #0f6cbd; background: #ebf3fc; padding: 11px; }
+.decision button.choice b { display: block; margin-bottom: 4px; }
+.todo { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.todo a { text-decoration: none; color: inherit; background: #fff; border: 1px solid #e0e0e0; border-radius: 8px; padding: 12px 14px; display: block; }
+.todo a:hover { border-color: #0f6cbd; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+.todo .v { font-size: 26px; font-weight: 600; } .todo .l { font-weight: 600; } .todo .d { font-size: 12px; color: #707070; }
+.todo a.hot { border-left: 4px solid #c50f1f; } .todo a.warm { border-left: 4px solid #f2a600; } .todo a.calm { border-left: 4px solid #0aac23; }
+details.fold > summary { cursor: pointer; font-weight: 600; font-size: 15px; padding: 2px 0; }
+details.fold > summary .muted { font-weight: normal; }
+@media (max-width: 900px) { .decision { grid-template-columns: 1fr; } }
+table.t .fui-Badge { height: auto; min-height: 20px; white-space: normal; text-align: left; line-height: 1.3; padding-top: 2px; padding-bottom: 2px; }

@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from genie_ai.config import get_settings
 from genie_ai.contracts import ObjectStore
-from genie_ai.db import Incident, TicketRequest, VerifiedAnswer, audit, session_scope, utcnow
+from genie_ai.db import Incident, TicketRequest, audit, session_scope, utcnow
 from genie_ai.intake.processor import IntakeError, validate_run_id
 from genie_ai.masking.masker import get_masker
 
@@ -35,16 +35,13 @@ def apply_outcome(doc: dict, actor: str = "guard") -> int | None:
             return None
         inc.outcome = {"result": result, "rerun_run_id": rerun, "trigger": str(doc.get("trigger", ""))[:30],
                        "exit_code": doc.get("exit_code"), "at": utcnow().isoformat()}
+        from genie_ai.intake import lifecycle
+
         if inc.state not in ("TICKET_REQUESTED", "TICKET_RAISED", "CLOSED"):
             inc.state = {"success": "RESOLVED", "failed": "FIX_FAILED"}.get(result, inc.state)
-        # a verified answer that keeps failing is switched off for review (it must not keep sending users in circles)
-        if result == "failed" and inc.source == "verified" and inc.signature:
-            va = s.get(VerifiedAnswer, inc.signature)
-            if va is not None:
-                failures = sum(1 for i in s.scalars(select(Incident).where(
-                    Incident.signature == inc.signature, Incident.source == "verified")) if i.outcome.get("result") == "failed")
-                if failures >= 3:
-                    va.enabled = False
+        elif result == "failed" and lifecycle.reopen_allowed(inc):  # closed by hand too early: the advice did not work
+            inc.state, inc.closed_reason, inc.closed_at = "FIX_FAILED", "", None
+        lifecycle.track_answer(s, inc, result)
         audit(s, actor, "incident.outcome", "incident", inc.id, result=result, trigger=inc.outcome["trigger"])
         return inc.id
 
@@ -53,8 +50,11 @@ def mark_parent_failed(parent_run_id: str) -> None:
     """A new failure that names a parent run = the advice for the parent did not fix it."""
     with session_scope() as s:
         inc = s.scalar(select(Incident).where(Incident.run_id == parent_run_id))
-        if inc is not None and inc.state == "DIAGNOSED":
-            inc.state = "FIX_FAILED"
+        from genie_ai.intake import lifecycle
+
+        if inc is not None and (inc.state in ("DIAGNOSED", "AWAITING_RERUN") or lifecycle.reopen_allowed(inc)):
+            inc.state, inc.closed_reason, inc.closed_at = "FIX_FAILED", "", None
+            lifecycle.track_answer(s, inc, "failed")
 
 
 def create_ticket_request(run_id: str, *, source: str, user_id: str = "", comments: str = "",

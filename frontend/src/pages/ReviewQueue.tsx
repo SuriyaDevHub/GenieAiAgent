@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Badge, Checkbox, Tab, TabList } from "@fluentui/react-components";
@@ -16,7 +17,8 @@ const HELP: Record<string, string> = {
 };
 
 export default function ReviewQueue() {
-  const [kind, setKind] = useState("tickets");
+  const [sp] = useSearchParams();
+  const [kind, setKind] = useState(sp.get("kind") ?? "tickets");
   const [replays, setReplays] = useState(false);
   const q = useQuery({
     queryKey: ["review", kind, replays],

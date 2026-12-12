@@ -1,0 +1,190 @@
+"""Incident lifecycle after the diagnosis: L2 decision → waiting for the rerun → resolved / advice did not fix it.
+
+- An L2 decision never closes an incident: it waits for the rerun of the same task (WAIT_DAYS).
+- A successful rerun resolves it; a failed one moves it to "Advice did not fix it" – even if someone closed it by hand
+  within WAIT_DAYS.
+- No rerun within WAIT_DAYS → closed automatically as "no rerun".
+- Runs from the bot log folder have no GenieGuard to report the rerun, so the next log of the same bot, task and user
+  is the rerun: a log without an error = success, the same error again = failed.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import select
+
+from genie_ai.db import Incident, Run, VerifiedAnswer, audit, session_scope, utcnow
+
+log = logging.getLogger(__name__)
+
+WAIT_DAYS = 2
+WAITING = ("AWAITING_RERUN", "TICKET_RESOLVED")
+CHECKABLE = ("DIAGNOSED", "AWAITING_RERUN", "TICKET_RESOLVED", "CLOSED")  # states the next run can still settle
+NO_RERUN = f"No rerun within {WAIT_DAYS} days"
+STATUS_BUCKETS = {
+    "open": ("DIAGNOSED", "FIX_FAILED", "TICKET_REQUESTED", "TICKET_RAISED"),
+    "waiting": WAITING,
+    "resolved": ("RESOLVED",),
+    "closed": ("CLOSED",),
+}
+
+
+_NAME_TIME = re.compile(r"_Log_(\d{1,2}[A-Za-z]{3}\d{4} \d{1,2}\.\d{2}\.\d{2}_[AP]M)")
+
+
+def run_time(value: str | datetime | None, key: str = "") -> datetime | None:
+    """A run's start time: ISO text (or datetime) from the run record, else the time in the log file name."""
+    if isinstance(value, datetime):
+        return _aware(value)
+    if value:
+        try:
+            return _aware(datetime.fromisoformat(str(value).replace("Z", "+00:00")))
+        except ValueError:
+            pass
+    m = _NAME_TIME.search(key.rsplit("/", 1)[-1]) if key else None
+    if m:
+        try:
+            return datetime.strptime(m.group(1), "%d%b%Y %I.%M.%S_%p").replace(tzinfo=UTC)
+        except ValueError:
+            return None
+    return None
+
+
+class DecisionError(ValueError):
+    pass
+
+
+def _aware(t: datetime | None) -> datetime | None:
+    return t.replace(tzinfo=UTC) if t is not None and t.tzinfo is None else t
+
+
+def reopen_allowed(inc: Incident, now: datetime | None = None) -> bool:
+    """A hand-closed incident still takes a failed rerun within WAIT_DAYS (automatic 'no rerun' closes are final)."""
+    if inc.state != "CLOSED" or inc.closed_reason == NO_RERUN:
+        return False
+    closed = _aware(inc.closed_at) or _aware(inc.updated_at)
+    return closed is not None and (now or utcnow()) - closed <= timedelta(days=WAIT_DAYS)
+
+
+def track_answer(s, inc: Incident, result: str) -> None:
+    """Count reruns per approved answer: 'not yet proven' until one succeeds; switched off after 3 failures."""
+    if not inc.signature or result not in ("success", "failed"):
+        return
+    va = s.get(VerifiedAnswer, inc.signature)
+    if va is None:
+        return
+    used = inc.source == "verified" or (va.approved_at and _aware(inc.created_at) <= _aware(va.approved_at))
+    if not used:
+        return
+    if result == "success":
+        va.proven_count = (va.proven_count or 0) + 1
+    else:
+        va.failed_count = (va.failed_count or 0) + 1
+        if va.failed_count >= 3:
+            va.enabled = False  # it must not keep sending users in circles
+
+
+def decide(incident_id: int, actor: str, decision: str, *, corrected_category: str = "", note: str = "",
+           answer: dict | None = None) -> dict:
+    """One L2 click: review the diagnosis, optionally save the answer for everyone, then wait for the rerun."""
+    from genie_ai.masking.masker import LeakGate
+    from genie_ai.triage.knowledge import CATEGORIES
+
+    if decision not in ("reuse", "once", "wrong"):
+        raise DecisionError("unknown decision")
+    if decision == "wrong" and corrected_category not in CATEGORIES:
+        raise DecisionError("Choose the correct category")
+    if decision == "reuse" and not answer:
+        raise DecisionError("The answer to save is missing")
+    if answer:
+        if answer.get("category") not in CATEGORIES:
+            raise DecisionError("Unknown category")
+        if LeakGate().scan(" ".join([answer.get("title", ""), answer.get("message", ""), *answer.get("user_steps", []),
+                                     answer.get("technical_summary", "")])):
+            raise DecisionError("The answer contains personal data – remove it before saving")
+    with session_scope() as s:
+        i = s.get(Incident, incident_id)
+        if i is None:
+            raise DecisionError("Incident not found")
+        if answer and not i.signature:
+            raise DecisionError("This incident has no error signature, so its answer cannot be reused")
+        i.review_verdict = "wrong" if decision == "wrong" else "correct"
+        i.corrected_category = corrected_category if decision == "wrong" else ""
+        i.reviewed_by, i.reviewed_at, i.review_note = actor, utcnow(), note
+        saved = False
+        if answer:
+            va = s.get(VerifiedAnswer, i.signature) or VerifiedAnswer(signature=i.signature, approved_by=actor)
+            new_text = va.answer != answer
+            va.bot, va.answer, va.approved_by, va.approved_at, va.enabled = i.bot, answer, actor, utcnow(), True
+            if new_text:  # a changed answer has to prove itself again
+                va.proven_count, va.failed_count = 0, 0
+            s.add(va)
+            saved = True
+            audit(s, actor, "verified_answer.approved", "signature", i.signature, incident=incident_id,
+                  category=answer["category"])
+        if i.state in ("DIAGNOSED", "FIX_FAILED"):
+            if i.state == "FIX_FAILED" and i.outcome:
+                i.outcome = {"previous": i.outcome}
+            i.state = "AWAITING_RERUN"
+        audit(s, actor, "incident.decided", "incident", incident_id, decision=decision, saved_answer=saved,
+              corrected=i.corrected_category)
+        return {"id": incident_id, "state": i.state, "verdict": i.review_verdict, "saved_answer": saved}
+
+
+def expire_waiting(now: datetime | None = None) -> int:
+    """Close incidents that waited WAIT_DAYS for a rerun that never came."""
+    now = now or utcnow()
+    cutoff = now - timedelta(days=WAIT_DAYS)
+    n = 0
+    with session_scope() as s:
+        for i in s.scalars(select(Incident).where(Incident.state == "AWAITING_RERUN")):
+            since = _aware(i.reviewed_at) or _aware(i.created_at)
+            if since and since < cutoff and not (i.outcome or {}).get("result"):
+                i.state, i.closed_reason, i.closed_at = "CLOSED", NO_RERUN, now
+                i.outcome = {**(i.outcome or {}), "result": "not_rerun", "trigger": "timeout", "at": now.isoformat()}
+                n += 1
+    return n
+
+
+def settle_from_next_log(bot: str, task: str, user_id: str, run_id: str, started_at: str | datetime | None,
+                         signature: str | None, key: str = "") -> int | None:
+    """Bot-folder logs: the next log of the same bot/task/user is the rerun of the last failure.
+
+    signature None = the new log has no error (success); same signature = failed; another error = left alone."""
+    started_at = run_time(started_at, key)
+    if not (bot and user_id and started_at):
+        return None
+    from genie_ai.intake.followup import apply_outcome
+
+    with session_scope() as s:
+        rows = s.execute(select(Incident, Run).join(Run, Run.run_id == Incident.run_id).where(
+            Incident.bot == bot, Incident.task == (task or ""), Run.user_id == user_id, Run.run_id != run_id,
+            Incident.state.in_(CHECKABLE)).order_by(Incident.id.desc()).limit(20)).all()
+        rows.sort(key=lambda ir: run_time(ir[1].started_at, ir[1].source_key or "") or datetime.min.replace(tzinfo=UTC),
+                  reverse=True)
+        prev = None
+        for i, r in rows:
+            st = run_time(r.started_at, r.source_key or "")
+            if not st or st >= started_at:
+                continue  # a later run (logs can be processed out of order)
+            if started_at - st <= timedelta(days=WAIT_DAYS) and not (i.outcome or {}).get("result") \
+                    and (i.state != "CLOSED" or reopen_allowed(i)):
+                prev = (i.run_id, i.signature)
+            break
+    if prev is None:
+        return None
+    if signature is None:
+        result = "success"
+    elif signature == prev[1]:
+        result = "failed"
+    else:
+        return None
+    try:
+        return apply_outcome({"run_id": prev[0], "result": result, "rerun_run_id": run_id, "trigger": "next log"},
+                             actor="log")
+    except Exception as e:  # noqa: BLE001 – the fix check is best effort
+        log.warning("fix check from next log failed: %s", type(e).__name__)
+        return None
