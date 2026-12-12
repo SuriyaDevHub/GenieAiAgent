@@ -85,7 +85,7 @@ export default function Dashboard() {
                 <Kpi label="Outages detected" value={d.outages.opened} />
                 <Kpi label="Runs hit by outages" value={d.outages.affected_runs} />
               </div>
-              {d.outages.open_now > 0 && <p><Badge color="warning">{d.outages.open_now} outage open now</Badge> <Link to="/outages">Systems &amp; outages</Link></p>}
+              {d.outages.open_now > 0 && <p><Badge color="warning">{d.outages.open_now} outage open now</Badge> <Link to="/incidents/outages">Systems &amp; outages</Link></p>}
             </div>
           </div>
 

@@ -69,14 +69,20 @@ class LogKeyPattern:
         return LogKey(bot=g.get("bot") or "", task=g.get("task") or "", user_id=g.get("user_id") or "",
                       started_at=started)
 
-    def scan_prefixes(self, store, base: str, now: datetime, cache: FolderCache | None = None) -> list[str]:
-        """Folders to list for new logs. Needs store.list_folders(); without it, the whole base is listed."""
+    def scan_prefixes(self, store, base: str, now: datetime, cache: FolderCache | None = None,
+                      months: list[datetime] | None = None) -> list[str]:
+        """Folders to list for new logs. Needs store.list_folders(); without it, the whole base is listed.
+
+        `months` (one date per month) replaces the default "this month (+ last month on the 1st/2nd)"."""
         if not hasattr(store, "list_folders"):
             return [base]
-        dates = {(now.year, now.month): now}
-        if now.day <= PREVIOUS_MONTH_DAYS:
-            prev = now.replace(day=1) - timedelta(days=1)
-            dates[(prev.year, prev.month)] = prev
+        if months:
+            dates = {(d.year, d.month): d for d in months}
+        else:
+            dates = {(now.year, now.month): now}
+            if now.day <= PREVIOUS_MONTH_DAYS:
+                prev = now.replace(day=1) - timedelta(days=1)
+                dates[(prev.year, prev.month)] = prev
         current: list[tuple[str, datetime | None]] = [(base, None)]
         for seg, rx in zip(self.segments[:-1], self._seg_regex[:-1], strict=True):
             names = {m.group(1) for m in PLACEHOLDER.finditer(seg)}

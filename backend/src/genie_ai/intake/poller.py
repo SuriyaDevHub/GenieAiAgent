@@ -108,25 +108,36 @@ def poll_logs(store: ObjectStore) -> dict:
             if not bot_tasks.is_enabled(lk.bot, lk.task):
                 disabled += 1  # not marked: switching the task back on picks the log up
                 continue
-            run_id = "log-" + hashlib.sha1(obj.key.encode()).hexdigest()[:24]
-            try:
-                data = store.get(obj.key, settings.intake_max_log_bytes)
-                if not any(h in data for h in ERROR_HINTS):
-                    bot_tasks.touch(lk.bot, lk.task)  # a successful run still shows the task is alive
-                    _mark(obj.key, "log", "skipped", obj.etag, run_id)
-                    skipped += 1
-                    continue
-                meta = {"bot": lk.bot, "task": lk.task, "user_id": lk.user_id, "started_at": lk.started_at,
-                        "mode": "unknown"}
-                process_run(run_id, meta, data, origin="log_fallback", source_key=obj.key, store=store)
-                _mark(obj.key, "log", "done", obj.etag, run_id)
-                done += 1
-            except Exception as e:  # noqa: BLE001
-                log.warning("log %s failed: %s", run_id, type(e).__name__)
-                _mark(obj.key, "log", "failed", obj.etag, run_id, f"{type(e).__name__}: {e}")
-                failed += 1
+            st = process_log(store, obj, lk)
+            done += st == "done"
+            skipped += st == "skipped"
+            failed += st == "failed"
     return {"processed": done, "skipped": skipped, "failed": failed, "unmatched": unmatched,
             "disabled": disabled, "folders": len(prefixes)}
+
+
+def log_run_id(key: str) -> str:
+    return "log-" + hashlib.sha1(key.encode()).hexdigest()[:24]
+
+
+def process_log(store: ObjectStore, obj, lk) -> str:
+    """Triage one bot-folder log. Returns done | skipped (no error in it) | failed. Marks it, never raises."""
+    settings = get_settings()
+    run_id = log_run_id(obj.key)
+    try:
+        data = store.get(obj.key, settings.intake_max_log_bytes)
+        if not any(h in data for h in ERROR_HINTS):
+            bot_tasks.touch(lk.bot, lk.task)  # a successful run still shows the task is alive
+            _mark(obj.key, "log", "skipped", obj.etag, run_id)
+            return "skipped"
+        meta = {"bot": lk.bot, "task": lk.task, "user_id": lk.user_id, "started_at": lk.started_at, "mode": "unknown"}
+        process_run(run_id, meta, data, origin="log_fallback", source_key=obj.key, store=store)
+        _mark(obj.key, "log", "done", obj.etag, run_id)
+        return "done"
+    except Exception as e:  # noqa: BLE001 – one bad log must not stop the others
+        log.warning("log %s failed: %s", run_id, type(e).__name__)
+        _mark(obj.key, "log", "failed", obj.etag, run_id, f"{type(e).__name__}: {e}")
+        return "failed"
 
 
 class IntakePoller:
@@ -141,11 +152,14 @@ class IntakePoller:
         secrets.refresh()  # Genie Auth values past their cache time are fetched again
         settings = get_settings()
         with self._lock:  # never two polls at once (API "poll now" + background thread)
-            store = get_store(settings)
-            result = {"incoming": poll_incoming(store),
-                      "outcomes": poll_outcomes(store, _seen, _mark),
-                      "submitted": poll_submissions(store, _seen, _mark)}
-            if settings.intake_log_fallback_enabled:
+            result: dict = {}
+            if settings.storage_backend != "s3" or settings.s3_bucket:
+                store = get_store(settings)
+                result.update(incoming=poll_incoming(store), outcomes=poll_outcomes(store, _seen, _mark),
+                              submitted=poll_submissions(store, _seen, _mark))
+            else:  # no service bucket yet (no GenieGuard): only the bot log folders are read
+                result["genieguard"] = "skipped – GENIE_S3_BUCKET is not set"
+            if settings.auto_process_logs:  # DEV/UAT: logs are processed from Fetch logs in the console
                 result["logs"] = poll_logs(get_log_store(settings))
             self.status.update(last_poll=datetime.now(UTC).isoformat(), last_result=result, last_error=None)
             self.status["polls"] += 1

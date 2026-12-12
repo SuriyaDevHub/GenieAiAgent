@@ -1,10 +1,12 @@
 import { useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Field, Input, Textarea } from "@fluentui/react-components";
 import { api, BotList, LabResult } from "../api/client";
 import { BotTaskPicker, CountChips, ErrorBar, Kpi, Masked } from "./common";
+import { Replay } from "./Incidents";
 
 export default function LogLab() {
+  const qc = useQueryClient();
   const [text, setText] = useState("");
   const [markers, setMarkers] = useState("");
   const [bot, setBot] = useState("");
@@ -110,6 +112,7 @@ export default function LogLab() {
           ))}
         </>
       )}
+      <Replay onDone={() => qc.invalidateQueries({ queryKey: ["incidents"] })} />
     </>
   );
 }

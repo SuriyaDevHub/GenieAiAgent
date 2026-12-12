@@ -42,6 +42,7 @@ POLICY: list[tuple[set[str], re.Pattern[str], str]] = [
     ({"POST"}, re.compile(r"^/ticket-requests/\d+(/jira)?$"), "admin"),
     ({"POST"}, re.compile(r"^/intake/(poll|simulate-submission/\d+)$"), "admin"),
     ({"GET"}, re.compile(r"^/intake/status$"), "admin"),
+    ({"GET", "POST"}, re.compile(r"^/intake/fetch/(config|scan|process|job)$"), "admin"),
     ({"POST"}, re.compile(r"^/(dependencies/[^/]+/declare|dependency-incidents/\d+/recover)$"), "admin"),
     ({"GET"}, re.compile(r"^/triage/rules$"), "admin"),
     ({"GET", "POST"}, re.compile(r"^/(integrations/|notifications)"), "admin"),

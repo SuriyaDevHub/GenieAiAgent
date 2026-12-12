@@ -368,6 +368,14 @@ No inbound traffic is needed besides 443. Port 8000 must **not** be opened in th
 
 ## 11. First start and acceptance (Genie AI team, about half a day)
 
+> **Console layout.** Five sections: Home · Incidents (all / needs review / outages / notifications) · Log intake
+> (Fetch logs / Try a log / Bots & tasks / Known-error rules) · Knowledge base (import → documents → index → search) ·
+> Admin (integrations / pilot / usage & cost / users / audit). Old addresses such as `/pilot` redirect.
+>
+> **Test logs in UAT:** Log intake → Fetch logs → pick the dates the Genie team ran the error scenarios → **Scan**
+> (file names only: logs found / new / processed per task, and the most the AI could cost) → **Process** (all new logs
+> or one task, up to `GENIE_INTAKE_PROCESS_LIMIT` per click) → **Review →** opens that task's incidents.
+
 Work through the steps in order, and only move on when a step passes.
 
 | # | Step | Pass when |

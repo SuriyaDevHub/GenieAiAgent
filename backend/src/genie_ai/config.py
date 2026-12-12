@@ -129,6 +129,15 @@ class Settings(BaseSettings):
     log_key_pattern: str = "{bot}/{task}/{year}/{month}/{user_id}_Log_{started:%d%b%Y %I.%M.%S_%p}.txt"
     intake_folder_cache_s: int = 600  # how long discovered bot / task folders are remembered
     intake_log_lookback_h: int = 24
+    # Fetch logs (console): "range" = pick any date range (DEV/UAT test logs), "recent" = last N days (pilot/PROD).
+    # Empty = range in dev/uat, recent in prod.
+    intake_scan_mode: Literal["", "range", "recent"] = ""
+    intake_scan_from: str = ""  # YYYY-MM-DD, default start of the range in the console
+    intake_scan_days: int = 2  # recent mode
+    # Process bot-folder logs on the poller's timer. Empty = off in dev/uat (click "Process"), on in prod.
+    intake_auto_process: bool | None = None
+    intake_process_limit: int = 50  # most logs one "Process" click handles
+    llm_est_tokens_per_call: int = 2500  # for the cost estimate shown before processing
 
     # ── Triage ────────────────────────────────────────────────────────────────
     config_dir: Path = Path(__file__).resolve().parents[2] / "config"  # rules.yaml, dependencies.yaml
@@ -250,6 +259,16 @@ class Settings(BaseSettings):
     openam_passkey: str = ""  # shorthand for GENIE_PASSKEYS={"openam_password": "<passkey>"}
     # setting name → passkey, e.g. {"openam_password":"OPENAM_PWD","s3_secret_access_key":"S3_SECRET"}
     passkeys: dict[str, str] = {}
+
+    @property
+    def scan_mode(self) -> str:
+        return self.intake_scan_mode or ("recent" if self.env == "prod" else "range")
+
+    @property
+    def auto_process_logs(self) -> bool:
+        if self.intake_auto_process is not None:
+            return self.intake_auto_process and self.intake_log_fallback_enabled
+        return self.env == "prod" and self.intake_log_fallback_enabled
 
     def passkey_map(self) -> dict[str, str]:
         m = dict(self.passkeys)

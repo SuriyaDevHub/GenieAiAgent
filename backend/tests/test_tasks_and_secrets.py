@@ -202,3 +202,47 @@ def test_bucket_names_can_come_from_passkeys_and_are_hidden(genie_auth):
         st = c.get("/api/v1/integrations/status").json()["storage"]
     assert st["bucket"] == st["log_bucket"] == "(from Genie Auth passkey)"
     assert "value-of" not in json.dumps(st)
+
+
+def test_fetch_logs_scans_a_date_range_per_task_and_processes_on_click():
+    """DEV/UAT: test logs in old month folders are found by date range, counted per task, processed on click."""
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from genie_ai.api.main import create_app
+    from genie_ai.connectors.storage import get_store, reset_store
+    from genie_ai.intake import log_scan, poller
+
+    get_settings.cache_clear()
+    reset_store()
+    init_db()
+    store = get_store(get_settings())
+    store.put("BOT_LOG/FS/Set-up A/2025/March/90000001_Log_03Mar2025 10.00.00_AM.txt", ERROR_LOG, "text/plain")
+    store.put("BOT_LOG/FS/Set-up A/2025/March/90000002_Log_04Mar2025 10.00.00_AM.txt", b"[INFO] : all good", "text/plain")
+    store.put("BOT_LOG/FS/Set-up B/2025/April/90000003_Log_02Apr2025 01.00.00_PM.txt", ERROR_LOG, "text/plain")
+    store.put("BOT_LOG/FS/Set-up B/2025/May/90000004_Log_02May2025 01.00.00_PM.txt", ERROR_LOG, "text/plain")  # outside
+    store.put("BOT_LOG/FS/Set-up B/2025/April/notes.txt", b"x", "text/plain")
+    poller._folders.clear()
+    assert get_settings().scan_mode == "range" and get_settings().auto_process_logs is False
+    with TestClient(create_app()) as c:
+        body = {"date_from": "2025-03-01", "date_to": "2025-04-30"}
+        sc = c.post("/api/v1/intake/fetch/scan", json=body).json()
+        fs = [t for t in sc["tasks"] if t["bot"] == "FS"]
+        assert [(t["task"], t["found"], t["new"]) for t in fs] == [("Set-up A", 2, 2), ("Set-up B", 1, 1)]
+        assert sc["unmatched"] >= 1 and sc["estimate"]["new_logs"] >= 3
+        assert c.post("/api/v1/intake/fetch/scan", json={"date_from": "2025-05-01", "date_to": "2025-03-01"}).status_code == 400
+        job = c.post("/api/v1/intake/fetch/process", json={**body, "bot": "FS"}).json()
+        assert job["state"] == "running" and job["total"] == 3
+        for _ in range(100):
+            job = c.get("/api/v1/intake/fetch/job").json()
+            if job["state"] != "running":
+                break
+            time.sleep(0.05)
+        assert job["state"] == "finished", job
+        rows = {t["task"]: t for t in job["tasks"]}
+        assert rows["Set-up A"]["processed"] == 1 and rows["Set-up A"]["no_error"] == 1
+        assert rows["Set-up B"]["processed"] == 1 and sum(rows["Set-up B"]["categories"].values()) == 1
+        again = [t for t in c.post("/api/v1/intake/fetch/scan", json=body).json()["tasks"] if t["bot"] == "FS"]
+        assert [(t["new"], t["processed"], t["no_error"]) for t in again] == [(0, 1, 1), (0, 1, 0)]
+    assert log_scan.job["state"] == "finished"

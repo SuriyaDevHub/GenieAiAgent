@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import timedelta
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
@@ -23,6 +23,7 @@ from genie_ai.db import (
     session_scope,
     utcnow,
 )
+from genie_ai.intake import log_scan
 from genie_ai.intake.poller import poller
 from genie_ai.intake.processor import IntakeError, process_run, publish_dependencies
 from genie_ai.triage.knowledge import CATEGORIES, get_knowledge
@@ -323,6 +324,58 @@ def intake_poll(user: User = Depends(current_user)) -> dict:
     with session_scope() as s:
         audit(s, user.id, "intake.poll", "intake", "", **result)
     return result
+
+
+# ── fetch logs (bot log folders) ─────────────────────────────────────────────────────────────
+class FetchIn(BaseModel):
+    date_from: date | None = None
+    date_to: date | None = None
+    bot: str | None = Field(None, max_length=100)
+    task: str | None = Field(None, max_length=150)
+    limit: int = Field(0, ge=0, le=1000)
+
+
+@router.get("/intake/fetch/config")
+def fetch_config() -> dict:
+    s = get_settings()
+    d_from, d_to = log_scan.default_range()
+    return {"env": s.env, "mode": s.scan_mode, "date_from": d_from.isoformat(), "date_to": d_to.isoformat(),
+            "days": s.intake_scan_days, "auto_process": s.auto_process_logs, "limit": s.intake_process_limit,
+            "log_bucket_set": bool(s.s3_log_bucket or s.s3_bucket) or s.storage_backend != "s3",
+            "prefix": s.intake_log_prefix, "pattern": s.log_key_pattern, "job": log_scan.snapshot()}
+
+
+@router.post("/intake/fetch/scan")
+def fetch_scan(body: FetchIn) -> dict:
+    try:
+        d_from, d_to = log_scan.resolve_range(body.date_from, body.date_to)
+        return log_scan.scan(d_from, d_to, body.bot, body.task)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except Exception as e:  # noqa: BLE001 – S3 / Genie Auth problems are shown on the page
+        raise HTTPException(502, f"Scan failed: {type(e).__name__}: {str(e)[:300]}") from e
+
+
+@router.post("/intake/fetch/process")
+def fetch_process(body: FetchIn, user: User = Depends(current_user)) -> dict:
+    try:
+        d_from, d_to = log_scan.resolve_range(body.date_from, body.date_to)
+        out = log_scan.start(d_from, d_to, body.bot, body.task, body.limit, user.id)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except RuntimeError as e:
+        raise HTTPException(409, str(e)) from e
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"Processing could not start: {type(e).__name__}: {str(e)[:300]}") from e
+    with session_scope() as s:
+        audit(s, user.id, "intake.fetch", "intake", "", date_from=str(d_from), date_to=str(d_to),
+              bot=body.bot or "", task=body.task or "", logs=out["total"])
+    return out
+
+
+@router.get("/intake/fetch/job")
+def fetch_job() -> dict:
+    return log_scan.snapshot()
 
 
 # ── dependencies / outages ───────────────────────────────────────────────────────────
