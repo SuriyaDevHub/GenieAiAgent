@@ -168,6 +168,8 @@ is decided in the core (`genie_ai/secrets.py`, `GENIE_PASSKEYS`, `GENIE_GENIE_AU
 - `storage.py`: new `get_log_store(settings)`; `reset_store()` also clears it; optional `store.list_folders(prefix)`;
   use `settings.s3_access_key_id` / `s3_secret_access_key` when set.
 - New file `genie_auth.py` (copy the built-in one if you have nothing of your own).
+- `ObjectInfo` (contracts.py) also accepts `last_modified=` / `LastModified=` (boto3's names), ISO strings and
+  dates without a time zone (taken as UTC), so `storage.py` can pass boto3 values straight through.
 - `jira.py`: a 400 now carries Jira's own reason; new optional `create_fields(issue_type)`. If you use your own
   `jira.py`, copy `_jira_detail` and `create_fields` from the built-in one (or Test Jira connection skips the field check).
 - `config.py`: the `dsp_*` settings and the `openam_dsp` mode are removed. New settings your connectors can read:

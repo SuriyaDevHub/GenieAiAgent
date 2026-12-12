@@ -296,3 +296,13 @@ def test_fetch_logs_when_the_endpoint_returns_no_folder_list(monkeypatch, tmp_pa
     assert sc["diagnostics"]["flat_listing"] is True and sc["diagnostics"]["store"]["type"] == "NoFolders"
     monkeypatch.undo()
     get_settings.cache_clear()
+
+
+def test_object_info_accepts_boto3_style_names():
+    """A site connector may build ObjectInfo(key=, last_modified=) – the scan must still work."""
+    from genie_ai.contracts import ObjectInfo
+
+    a = ObjectInfo(key="k", last_modified=datetime(2026, 9, 16, 11, 29), size=5, etag='"e"')
+    assert a.modified.tzinfo is not None and a.etag == "e" and a.size == 5
+    assert ObjectInfo("k", 1, datetime(2026, 9, 16, tzinfo=UTC)).modified.year == 2026
+    assert ObjectInfo(key="k", LastModified="2026-09-16T10:00:00Z").modified.hour == 10

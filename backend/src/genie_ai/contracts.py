@@ -11,7 +11,7 @@ so a replaced connector cannot bypass them.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Protocol
 
 import numpy as np
@@ -43,12 +43,27 @@ class SsoUser:
 
 
 # ── object storage (S3 mailbox, FAISS snapshots) ──────────────────────────────────────
-@dataclass
+@dataclass(init=False)
 class ObjectInfo:
+    """One stored file. `modified` may also be passed as `last_modified` / `LastModified` (boto3's name), as an
+    ISO string, or without a time zone (taken as UTC)."""
+
     key: str
     size: int
     modified: datetime
-    etag: str = ""
+    etag: str
+
+    def __init__(self, key: str, size: int = 0, modified: datetime | str | None = None, etag: str = "", *,
+                 last_modified: datetime | str | None = None, LastModified: datetime | str | None = None,  # noqa: N803
+                 **_ignored) -> None:
+        when = modified if modified is not None else last_modified if last_modified is not None else LastModified
+        if isinstance(when, str):
+            when = datetime.fromisoformat(when.replace("Z", "+00:00"))
+        if when is None:
+            when = datetime(1970, 1, 1, tzinfo=UTC)
+        elif when.tzinfo is None:
+            when = when.replace(tzinfo=UTC)
+        self.key, self.size, self.modified, self.etag = key, int(size or 0), when, str(etag or "").strip('"')
 
 
 class ObjectStore(Protocol):
