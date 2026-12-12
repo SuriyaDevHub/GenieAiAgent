@@ -231,6 +231,9 @@ GENIE_PASSKEYS={"s3_access_key_id":"<passkey>","s3_secret_access_key":"<passkey>
   sign-in. The latest user to sign in is the PSID used.
 - **PROD (`service`):** set `GENIE_GENIE_AUTH_PSID=<service account PSID>`; the service refuses to start in PROD
   without it.
+- Non-secret values kept in the password repository can be fetched the same way: `s3_bucket`, `s3_log_bucket`,
+  `s3_region`, `openam_username`, `ai_user`, `gateway_fqdn`, `jira_username`. The console then shows
+  "(from Genie Auth passkey)" instead of the value.
 - Values are cached for 12 h (`GENIE_GENIE_AUTH_PASSVALUE_TTL_S`) and fetched again after that. **Integrations →
   Credentials** shows each passkey's state (never the value) and has **Fetch again** for a changed password.
 - Certificates are verified (`GENIE_CA_BUNDLE`); Genie Auth must be reachable from the server on 443 (§10).

@@ -279,9 +279,9 @@ class Settings(BaseSettings):
         if self.passkey_map():
             if not self.genie_auth_url:
                 raise RuntimeError("GENIE_PASSKEYS / GENIE_OPENAM_PASSKEY need GENIE_GENIE_AUTH_URL")
-            bad = sorted(k for k in self.passkey_map() if k not in SECRET_FIELDS)
+            bad = sorted(k for k in self.passkey_map() if k not in PASSKEY_FIELDS)
             if bad:
-                raise RuntimeError(f"GENIE_PASSKEYS names unknown secret settings: {bad} (allowed: {sorted(SECRET_FIELDS)})")
+                raise RuntimeError(f"GENIE_PASSKEYS names unknown settings: {bad} (allowed: {sorted(PASSKEY_FIELDS)})")
             if self.env == "prod" and (self.genie_auth_psid_mode != "service" or not self.genie_auth_psid):
                 raise RuntimeError("PROD needs GENIE_GENIE_AUTH_PSID_MODE=service and GENIE_GENIE_AUTH_PSID (service account)")
         if self.env == "prod" and self.embedding_provider == "local_hash":
@@ -290,6 +290,10 @@ class Settings(BaseSettings):
 
 # Settings that may be filled from Genie Auth passkeys (all SecretStr).
 SECRET_FIELDS = {name for name, f in Settings.model_fields.items() if "SecretStr" in str(f.annotation)}
+# Plain settings that may also be kept in the password repository (their values are hidden in the console too).
+PLAIN_PASSKEY_FIELDS = {"s3_bucket", "s3_log_bucket", "s3_region", "openam_username", "ai_user", "gateway_fqdn",
+                        "jira_username"}
+PASSKEY_FIELDS = SECRET_FIELDS | PLAIN_PASSKEY_FIELDS
 
 
 @lru_cache

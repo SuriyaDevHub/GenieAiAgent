@@ -31,6 +31,7 @@ def current_psid(s) -> str:
 
 def apply(s, *, force: bool = False) -> None:
     """Fetch every mapped passkey for the current PSID and set the matching setting. Never raises."""
+    from genie_ai.config import SECRET_FIELDS
     from genie_ai.connectors.genie_auth import get_genie_auth_client
 
     mapping = s.passkey_map()
@@ -54,8 +55,12 @@ def apply(s, *, force: bool = False) -> None:
         try:
             value = client.get_pass_value(pk)  # cached inside the client until passvalue_ttl
             old = getattr(s, field)
-            if old is None or old.get_secret_value() != value:
-                setattr(s, field, SecretStr(value))
+            if field in SECRET_FIELDS:
+                if old is None or old.get_secret_value() != value:
+                    setattr(s, field, SecretStr(value))
+                    changed = True
+            elif old != value:  # plain setting, e.g. the bucket name
+                setattr(s, field, value)
                 changed = True
             new = {"passkey": pk, "state": "ok", "psid": psid, "error": "",
                    "fetched_at": st.get("fetched_at") if st.get("state") == "ok" and st.get("psid") == psid
@@ -88,6 +93,12 @@ def refresh() -> None:
     from genie_ai.config import get_settings
 
     apply(get_settings())
+
+
+def from_passkey(field: str) -> bool:
+    """True when this setting's value came from Genie Auth (the console then hides it)."""
+    with _lock:
+        return (_status.get(field) or {}).get("state") == "ok"
 
 
 def status() -> dict:

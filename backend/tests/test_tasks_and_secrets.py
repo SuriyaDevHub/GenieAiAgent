@@ -168,7 +168,7 @@ def test_failed_passkey_is_reported_and_prod_needs_a_service_psid(genie_auth):
     with pytest.raises(RuntimeError, match="service"):
         s.safety_check()
     s.genie_auth_psid_mode, s.passkeys = "service", {"not_a_secret": "X"}
-    with pytest.raises(RuntimeError, match="unknown secret settings"):
+    with pytest.raises(RuntimeError, match="unknown settings"):
         s.safety_check()
 
 
@@ -186,3 +186,19 @@ def test_bots_api_lists_tasks_and_manager_can_edit():
         r = c.put(f"/api/v1/bots/{bt['id']}", json={"enabled": False, "write_step_markers": ["Uploading"]})
         assert r.status_code == 200 and r.json()["write_step_markers"] == ["Uploading"]
     assert not bot_tasks.is_enabled("API", "Upload")
+
+
+def test_bucket_names_can_come_from_passkeys_and_are_hidden(genie_auth):
+    from fastapi.testclient import TestClient
+
+    from genie_ai.api.main import create_app
+
+    genie_auth.setenv("GENIE_GENIE_AUTH_PSID", "SVC001")
+    genie_auth.setenv("GENIE_PASSKEYS", json.dumps({"s3_bucket": "APP_BUCKET", "s3_log_bucket": "LOG_BUCKET"}))
+    get_settings.cache_clear()
+    s = get_settings()
+    assert (s.s3_bucket, s.s3_log_bucket) == ("value-of-APP_BUCKET", "value-of-LOG_BUCKET")
+    with TestClient(create_app()) as c:
+        st = c.get("/api/v1/integrations/status").json()["storage"]
+    assert st["bucket"] == st["log_bucket"] == "(from Genie Auth passkey)"
+    assert "value-of" not in json.dumps(st)

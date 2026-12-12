@@ -20,6 +20,13 @@ from genie_ai.notify.templates import page
 router = APIRouter(tags=["integrations"])
 
 
+def _shown(s, field: str) -> str:
+    """Values kept in the password repository are not shown in the console."""
+    if not getattr(s, field):
+        return "(not set)"
+    return "(from Genie Auth passkey)" if secrets.from_passkey(field) else getattr(s, field)
+
+
 @router.get("/integrations/status")
 def status() -> dict:
     s = get_settings()
@@ -44,8 +51,8 @@ def status() -> dict:
         "directory": {"provider": s.directory_provider, "cache_hours": s.directory_cache_hours},
         "worker": worker.status,
         "secrets": secrets.status(),
-        "storage": {"backend": s.storage_backend, "bucket": s.s3_bucket, "prefix": s.s3_prefix,
-                    "log_bucket": s.s3_log_bucket or s.s3_bucket, "log_prefix": s.intake_log_prefix,
+        "storage": {"backend": s.storage_backend, "bucket": _shown(s, "s3_bucket"), "prefix": s.s3_prefix,
+                    "log_bucket": _shown(s, "s3_log_bucket") if s.s3_log_bucket else _shown(s, "s3_bucket"), "log_prefix": s.intake_log_prefix,
                     "log_key_pattern": s.log_key_pattern, "explicit_keys": bool(s.s3_access_key_id)},
     }
 
