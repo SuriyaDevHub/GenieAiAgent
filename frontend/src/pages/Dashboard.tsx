@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Badge, Button, Checkbox, Tab, TabList } from "@fluentui/react-components";
+import { KpiStrip } from "./Incidents";
 import { api, Category, KnownIssueList, StatusBucket } from "../api/client";
 import { useCan } from "../api/auth";
 import { CATEGORY } from "./catalog";
@@ -46,6 +47,7 @@ export default function Dashboard() {
   const d = q.data;
   return (
     <>
+      <KpiStrip />
       <ToDo />
       <div className="card">
         <div className="row">

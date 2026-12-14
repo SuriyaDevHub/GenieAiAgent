@@ -53,3 +53,13 @@ def test_dashboard_measures_and_lists():
         rec = next(r for r in d["recurring"] if r["bot"] == bot)
         assert rec["count"] >= 2 and rec["users"] >= 2
         assert c.get("/api/v1/dashboard?days=7&include_replays=true").json()["total"] >= d["total"]
+
+
+def test_console_summary_counts_without_user_data():
+    from genie_ai.api.main import create_app
+
+    with TestClient(create_app()) as c:
+        r = c.get("/api/v1/console/summary").json()
+    assert set(r["kpis"]) == {"open", "needs_triage", "in_progress", "resolved_24h", "avg_hours_to_resolve"}
+    assert {h["name"] for h in r["health"]} >= {"Knowledge base", "AI", "Jira", "Systems"}
+    assert "user" not in str(r).lower()

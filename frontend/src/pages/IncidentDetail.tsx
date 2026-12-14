@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { ReactNode, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Badge, Button, Field, Input, MessageBar, MessageBarBody } from "@fluentui/react-components";
+import { Badge, Button, Field, Input, MessageBar, MessageBarBody, Tab, TabList } from "@fluentui/react-components";
 import { useCan } from "../api/auth";
 import { api, IncidentDetail as Detail, Meta } from "../api/client";
 import { answeredColor, CATEGORY, NEXT_STEP, RERUN, SOURCE, STATE, TERMS } from "./catalog";
@@ -11,109 +11,188 @@ import Notifications from "./Notifications";
 import { KI_STATUS, MoveOut } from "./KnownIssues";
 import { KnownIssue } from "../api/client";
 
-export default function IncidentDetail() {
-  const { id } = useParams();
+type DetailTab = "resolution" | "impact" | "timeline" | "evidence" | "similar" | "ticket" | "notes";
+
+/** One incident: header with status and key numbers, tabs for the details, and the L1 assistant column. */
+export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { id?: string; backTo?: string }) {
+  const params = useParams();
+  const id = propId ?? params.id;
   const canAct = useCan("admin");
+  const [tab, setTab] = useState<DetailTab>("resolution");
   const q = useQuery({ queryKey: ["incident", id], queryFn: () => api.get<Detail>(`/incidents/${id}`) });
+  const ki = useQuery({ queryKey: ["known-issue", q.data?.known_issue_id], enabled: !!q.data?.known_issue_id,
+    queryFn: () => api.get<KnownIssue>(`/known-issues/${q.data!.known_issue_id}`) });
   const i = q.data;
   if (q.error) return <ErrorBar error={q.error} />;
-  if (!i) return null;
+  if (!i) return <div className="card muted">Loading incident #{id}…</div>;
   const d = i.decision;
   const answer = i.answered_by ?? SOURCE[i.source] ?? i.source;
+  const k = ki.data;
+  const jiraKey = i.ticket_request?.jira_key || k?.jira_key || "";
+  const jiraStatus = i.ticket_request?.jira?.status || "";
+  const tabs: { k: DetailTab; label: string; show: boolean }[] = [
+    { k: "resolution", label: "Resolution", show: true },
+    { k: "impact", label: "Impact", show: true },
+    { k: "timeline", label: "Timeline", show: true },
+    { k: "evidence", label: "Evidence", show: true },
+    { k: "similar", label: `Similar${i.evidence.similar.length ? ` (${i.evidence.similar.length})` : ""}`, show: true },
+    { k: "ticket", label: "Ticket", show: canAct },
+    { k: "notes", label: "Notes", show: canAct },
+  ];
   return (
-    <>
-      <div className="row" style={{ marginBottom: 8 }}><Link to="/incidents">← Incidents</Link></div>
-      <div className="card">
-        <div className="row">
-          <h2 style={{ margin: 0 }}>#{i.id} · {i.bot || "unknown bot"}{i.task ? ` – ${i.task}` : ""}</h2>
-          <Badge color={CATEGORY[i.category].color}>{CATEGORY[i.category].label}</Badge>
-          <Badge appearance="filled" color={answeredColor(answer)}>
-            Answered by: {answer}{i.rule_id ? ` · ${i.rule_id}` : ""}</Badge>
-          <Badge appearance="tint" color={STATE[i.state]?.color ?? "subtle"}>{STATE[i.state]?.label ?? i.state}</Badge>
+    <div className="incident">
+      <Link to={backTo} className="back-link">← All incidents</Link>
+      <div className="card inc-head">
+        <div className="inc-head-top">
+          <div>
+            <div className="muted small">#{i.id} · {i.bot || "unknown bot"}{i.task ? ` – ${i.task}` : ""}</div>
+            <h2><Masked text={d.title || i.exception_type || "Failed run"} /></h2>
+          </div>
+          <div className="chips">
+            <Badge color={CATEGORY[i.category].color}>{CATEGORY[i.category].label}</Badge>
+            <Badge appearance="tint" color={STATE[i.state]?.color ?? "subtle"}>{STATE[i.state]?.label ?? i.state}</Badge>
+            <Badge appearance="filled" color={answeredColor(answer)}>Answered by: {answer}{i.rule_id ? ` · ${i.rule_id}` : ""}</Badge>
+          </div>
+        </div>
+        <div className="stat-tiles">
+          {k ? <>
+            <Stat l="Runs" v={k.runs} /><Stat l="Users" v={k.users} /><Stat l="Tasks" v={k.tasks.length} />
+          </> : <Stat l="User" v={i.user_id ? <span className="mono">{i.user_id}</span> : "–"} />}
+          <Stat l="Jira" v={jiraKey ? <JiraLink k={jiraKey} className="" /> : <span className="muted">none</span>} />
+          <Stat l="Jira status" v={jiraStatus || (jiraKey ? "open" : "–")} />
+          <Stat l={k ? "First seen" : "Failed at"} v={fmt(k?.first_seen ?? i.created_at)} />
+          <Stat l="Last seen" v={fmt(k?.last_seen ?? i.created_at)} />
+          <Stat l="AI cost" v={i.tokens ? `$${i.cost_usd.toFixed(4)}` : "none"} />
         </div>
         <Progress state={i.state} reviewed={!!i.review.verdict} />
-        {!!i.trace?.length && (
-          <div className="trace"><strong>How it was answered: </strong>
-            {i.trace.map((t, n) => <span key={n} className="trace-step">{t}</span>)}
-            <span className="trace-step final">→ {answer}</span></div>
-        )}
         <div className="next"><strong>What happens next: </strong>{NEXT_STEP[i.state] ?? ""}
           {i.state === "CLOSED" && i.closed_reason ? ` Reason: ${i.closed_reason}.` : ""}</div>
-        {i.known_issue_id ? <KnownIssueBox kiId={i.known_issue_id} incidentId={i.id} canAct={canAct} /> : null}
-        <p className="muted">
-          {i.user_id && <>User <strong className="mono">{i.user_id}</strong>{i.user_id !== "hidden" &&
-            <> (<Link to={`/incidents?q=${encodeURIComponent(i.user_id)}`}>all incidents of this user</Link>)</>} · </>}
-          Run {i.run_id} · {ORIGIN[i.origin] ?? i.origin} · {new Date(i.created_at).toLocaleString()} ·
-          {" "}{i.tokens ? `${i.tokens} AI tokens ($${i.cost_usd.toFixed(4)})` : "no AI cost"}{i.status_written ? " · answer sent to GenieGuard" : ""}
-        </p>
-        <div className="grid2">
-          <div>
-            <h3>What the user sees</h3>
-            <div className="card" style={{ background: "#fafafa" }}>
-              {d.ai_generated && <Badge color="warning" style={{ marginBottom: 6 }}>AI suggestion – not checked by L2 yet</Badge>}
-              <div style={{ fontWeight: 600 }}><Masked text={d.title} /></div>
-              <p><Masked text={d.message} /></p>
-              {d.user_steps.length > 0 && <ol>{d.user_steps.map((s, n) => <li key={n}><Masked text={s} /></li>)}</ol>}
-              <div className="muted">Who fixes it: {d.owner}</div>
-              {d.dependency_incident && <div className="muted">Outage #{d.dependency_incident.id}: {d.dependency_incident.dependency}</div>}
-            </div>
-          </div>
-          <div>
-            <h3>What the rules decided</h3>
-            <table className="t"><tbody>
-              <tr><th>Rerun</th><td>{RERUN[i.rerun.mode ?? "none"]}{i.rerun.allowed ? " · safe to rerun" : ""}<div className="muted">{i.rerun.reason}</div></td></tr>
-              <tr><th>Ticket for L2</th><td>{i.ticket.recommended ? (i.ticket.auto_submit ? "Yes – submitted automatically (unattended run)" : "Yes – after the user reviews it") : "No – the user can fix this"}</td></tr>
-              <tr><th>Write step reached<Hint text={TERMS.write_step} /></th><td>{i.run?.write_step_reached ? "Yes – no automatic rerun" : "No"}</td></tr>
-              <tr><th>Last step</th><td><Masked text={i.run?.last_step || "–"} /></td></tr>
-              {i.run?.parent_run_id && <tr><th>Rerun of</th><td className="mono">{i.run.parent_run_id}</td></tr>}
-              {i.verified_answer && (
-                <tr><th>Approved answer<Hint text={TERMS.proven} /></th><td><AnswerProof va={i.verified_answer} /></td></tr>
-              )}
-            </tbody></table>
-            {i.evidence.notes.length > 0 && <p className="muted">Notes: {i.evidence.notes.join(" · ")}</p>}
-          </div>
-        </div>
       </div>
 
-      {canAct ? <Decision detail={i} /> : <ReadOnlyNote />}
-      {canAct && <FollowUp detail={i} />}
-      {canAct && <TicketPreview detail={i} />}
+      <div className="detail-grid">
+        <div className="detail-main">
+          <TabList className="detail-tabs" selectedValue={tab} onTabSelect={(_, v) => setTab(v.value as DetailTab)}>
+            {tabs.filter((t) => t.show).map((t) => <Tab key={t.k} value={t.k}>{t.label}</Tab>)}
+          </TabList>
 
-      <div className="card">
-        <details className="fold" open={!canAct}>
-          <summary>Evidence from the log <span className="muted">– error, similar past tickets and the masked log excerpt</span></summary>
-          {i.evidence.technical_summary && <p className="muted">Technical summary: <Masked text={i.evidence.technical_summary} /></p>}
-          <p className="muted">Personal data hidden before anything left the server: <CountChips counts={i.evidence.masking_counts} /></p>
-          {i.evidence.groups.map((g) => (
-            <div key={g.signature} className="card" style={{ background: "#fdf3f4" }}>
-              <div className="row"><strong>{g.exception_type || "Error"}</strong><Badge>{g.occurrences}×</Badge>
-                <span className="mono">signature {g.signature.slice(0, 12)}</span><Hint text={TERMS.signature} /></div>
-              <div className="mono"><Masked text={g.normalised_message} /></div>
-              {g.frames.length > 0 && <div className="mono muted">{g.frames.map((f) => `at ${f}`).join("\n")}</div>}
+          {tab === "resolution" && <>
+            <div className="card">
+              <h3 className="h">What the user is told</h3>
+              {d.ai_generated && <Badge color="warning" style={{ marginBottom: 6 }}>AI suggestion – not checked by L2 yet</Badge>}
+              <p><Masked text={d.message} /></p>
+              {d.user_steps.length > 0 && <ol className="advice">{d.user_steps.map((x, n) => <li key={n}><Masked text={x} /></li>)}</ol>}
+              <div className="muted">Who fixes it: {d.owner}{d.dependency_incident && ` · outage #${d.dependency_incident.id} of ${d.dependency_incident.dependency}`}</div>
             </div>
-          ))}
-          {i.evidence.similar.length > 0 && (
-            <>
-              <h4>Similar past tickets</h4>
-              <ul>{i.evidence.similar.map((s) => (
-                <li key={s.jira_key}><JiraLink k={s.jira_key} /> · {s.band} match ({s.score.toFixed(2)}) · <Masked text={s.summary} />
-                  {s.fix && <div className="muted">{s.tier === "A" ? "Verified fix" : "Unverified fix (L2 only, not shown to the user)"}: <Masked text={s.fix} /></div>}
-                </li>))}</ul>
-            </>
-          )}
-          <h4>Log excerpt</h4>
-          <div className="logview mono">
-            {i.evidence.log_excerpt.map((l) => (
-              <div className="logline" key={l.line}>
-                <span className="muted">{l.line}</span><span className={`lvl-${l.level}`}>{l.level}</span><span><Masked text={l.text} /></span>
+            <div className="card">
+              <h3 className="h">Fix and rerun check</h3>
+              <table className="t"><tbody>
+                <tr><th>Rerun</th><td>{RERUN[i.rerun.mode ?? "none"]}{i.rerun.allowed ? " · safe to rerun" : ""}<div className="muted">{i.rerun.reason}</div></td></tr>
+                <tr><th>Result</th><td>{i.outcome ? OUTCOME[i.outcome.result] ?? i.outcome.result : "Not rerun yet"}</td></tr>
+                <tr><th>Write step reached<Hint text={TERMS.write_step} /></th><td>{i.run?.write_step_reached ? "Yes – no automatic rerun" : "No"}</td></tr>
+                {i.verified_answer && <tr><th>Approved answer<Hint text={TERMS.proven} /></th><td><AnswerProof va={i.verified_answer} /></td></tr>}
+              </tbody></table>
+            </div>
+            {canAct ? <Decision detail={i} /> : <ReadOnlyNote />}
+            {canAct && <FollowUp detail={i} />}
+          </>}
+
+          {tab === "impact" && <div className="card">
+            <h3 className="h">Who and what is affected</h3>
+            {i.known_issue_id ? <KnownIssueBox kiId={i.known_issue_id} incidentId={i.id} canAct={canAct} />
+              : <p className="muted">Only this run so far – it is not part of a known issue.</p>}
+            <table className="t" style={{ marginTop: 8 }}><tbody>
+              <tr><th>Bot / task</th><td>{i.bot}{i.task ? ` – ${i.task}` : ""}</td></tr>
+              <tr><th>User</th><td>{i.user_id ? <><span className="mono">{i.user_id}</span>{i.user_id !== "hidden" && <> · <Link to={`/incidents?q=${encodeURIComponent(i.user_id)}`}>all incidents of this user</Link></>}</> : "–"}</td></tr>
+              {k && <tr><th>Tasks hit</th><td>{k.tasks.join(", ") || "–"}</td></tr>}
+              <tr><th>Ticket for L2</th><td>{i.ticket.recommended ? (i.ticket.auto_submit ? "Yes – submitted automatically (unattended run)" : "Yes – after the user reviews it") : "No – the user can fix this"}</td></tr>
+              <tr><th>Run</th><td className="mono">{i.run_id} · {ORIGIN[i.origin] ?? i.origin}{i.mode ? ` · ${i.mode}` : ""}</td></tr>
+              {i.run?.parent_run_id && <tr><th>Rerun of</th><td className="mono">{i.run.parent_run_id}</td></tr>}
+            </tbody></table>
+          </div>}
+
+          {tab === "timeline" && <div className="card">
+            <h3 className="h">Timeline</h3>
+            <ol className="timeline">
+              <li><b>{fmt(i.created_at)}</b> Bot run failed{i.run?.last_step ? <> after “<Masked text={i.run.last_step} />”</> : ""}</li>
+              <li><b>{fmt(i.created_at)}</b> Answered by {answer}{i.status_written ? " · answer sent to GenieGuard" : ""}
+                {!!i.trace?.length && <div className="trace">{i.trace.map((t, n) => <span key={n} className="trace-step">{t}</span>)}<span className="trace-step final">→ {answer}</span></div>}</li>
+              {i.review.verdict && <li><b>{fmt(i.review.at)}</b> L2 ({i.review.by}) marked the answer {i.review.verdict}{i.review.note ? ` – ${i.review.note}` : ""}</li>}
+              {i.ticket_request && <li><b>{fmt(i.ticket_request.submitted_at)}</b> Ticket {TICKET_STATUS[i.ticket_request.status] ?? i.ticket_request.status}{i.ticket_request.jira_key ? <> · <JiraLink k={i.ticket_request.jira_key} /></> : ""}</li>}
+              {i.outcome && <li><b>{fmt(i.outcome.at)}</b> {OUTCOME[i.outcome.result] ?? i.outcome.result}</li>}
+              {i.closed_at && <li><b>{fmt(i.closed_at)}</b> Closed{i.closed_reason ? ` – ${i.closed_reason}` : ""}</li>}
+            </ol>
+          </div>}
+
+          {tab === "evidence" && <div className="card">
+            <h3 className="h">Evidence from the log</h3>
+            {i.evidence.technical_summary && <p className="muted">Technical summary: <Masked text={i.evidence.technical_summary} /></p>}
+            <p className="muted">Personal data hidden before anything left the server: <CountChips counts={i.evidence.masking_counts} /></p>
+            {i.evidence.groups.map((g) => (
+              <div key={g.signature} className="err-group">
+                <div className="row"><strong>{g.exception_type || "Error"}</strong><Badge>{g.occurrences}×</Badge>
+                  <span className="mono">signature {g.signature.slice(0, 12)}</span><Hint text={TERMS.signature} /></div>
+                <div className="mono"><Masked text={g.normalised_message} /></div>
+                {g.frames.length > 0 && <div className="mono muted">{g.frames.map((f) => `at ${f}`).join("\n")}</div>}
               </div>
             ))}
+            <h4>Log excerpt</h4>
+            <div className="logview mono">
+              {i.evidence.log_excerpt.map((l) => (
+                <div className="logline" key={l.line}><span className="muted">{l.line}</span><span className={`lvl-${l.level}`}>{l.level}</span><span><Masked text={l.text} /></span></div>
+              ))}
+            </div>
+          </div>}
+
+          {tab === "similar" && <div className="card">
+            <h3 className="h">Similar past tickets</h3>
+            {i.evidence.similar.length === 0 ? <p className="muted">No similar ticket in the knowledge base.</p> : (
+              <ul className="similar">{i.evidence.similar.map((x) => (
+                <li key={x.jira_key}><div className="row"><JiraLink k={x.jira_key} /><Badge size="small" appearance="outline">{x.band} · {x.score.toFixed(2)}</Badge>
+                  {x.tier && <Badge size="small" color={x.tier === "A" ? "success" : "warning"} appearance="tint">{x.tier === "A" ? "verified fix" : "unverified (L2 only)"}</Badge>}</div>
+                  <div><Masked text={x.summary} /></div>{x.fix && <div className="muted">Fix: <Masked text={x.fix} /></div>}</li>))}</ul>
+            )}
+          </div>}
+
+          {tab === "ticket" && canAct && <TicketPreview detail={i} />}
+          {tab === "notes" && canAct && <>
+            {(i.evidence.notes.length > 0 || i.review.note) && <div className="card"><h3 className="h">Notes</h3>
+              {i.review.note && <p>L2: {i.review.note}</p>}
+              {i.evidence.notes.length > 0 && <ul className="muted">{i.evidence.notes.map((n, x) => <li key={x}>{n}</li>)}</ul>}</div>}
+            <Notifications incidentId={i.id} />
+          </>}
+        </div>
+
+        <aside className="assistant">
+          <div className="card">
+            <h3 className="h">AI assistant (L1)</h3>
+            <div className="row"><Badge appearance="filled" color={answeredColor(answer)}>{answer}</Badge>
+              {i.confidence ? <span className="muted small">confidence {Math.round(i.confidence * 100)}%</span> : null}</div>
+            {d.ai_generated && <p className="small warn-text">AI suggestion – L2 has not checked it yet.</p>}
+            {d.user_steps.length > 0 && <><div className="muted small" style={{ marginTop: 8 }}>Suggested steps</div>
+              <ol className="advice small">{d.user_steps.map((x, n) => <li key={n}><Masked text={x} /></li>)}</ol></>}
+            {!!i.trace?.length && <details className="fold small"><summary>How it was answered</summary>
+              <ol className="muted">{i.trace.map((t, n) => <li key={n}>{t}</li>)}<li><b>→ {answer}</b></li></ol></details>}
+            {canAct && <Link className="small" to={`/intake/rules?from_incident=${i.id}`}>Make a rule from this →</Link>}
           </div>
-        </details>
+          <div className="card">
+            <h3 className="h">Related knowledge</h3>
+            {i.evidence.similar.length === 0 ? <p className="muted small">No similar past ticket.</p> : (
+              <ul className="related">{i.evidence.similar.slice(0, 4).map((x) => (
+                <li key={x.jira_key}><JiraLink k={x.jira_key} /> <span className="muted small">{x.band}</span>
+                  <div className="small"><Masked text={x.summary} /></div></li>))}</ul>
+            )}
+            {k && <p className="small">Known issue: <Link to={`/incidents/known/${k.id}`}>KI-{k.id}</Link> · {KI_STATUS[k.status].label}</p>}
+            {canAct && <Link className="small" to="/kb/search">Search the knowledge base →</Link>}
+          </div>
+        </aside>
       </div>
-      {canAct && <Notifications incidentId={i.id} />}
-    </>
+    </div>
   );
+}
+
+const fmt = (iso?: string | null) => (iso ? new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) : "–");
+function Stat({ l, v }: { l: string; v: ReactNode }) {
+  return <div className="stat"><span className="l">{l}</span><span className="v">{v}</span></div>;
 }
 
 const ORIGIN: Record<string, string> = { guard: "from GenieGuard", log_fallback: "from the bot log folder", replay: "replayed log" };
@@ -201,8 +280,7 @@ function FollowUp({ detail }: { detail: Detail }) {
               <Button onClick={() => setClosing(false)}>Cancel</Button>
             </div>
           </div>
-        ) : <div style={{ marginTop: 12 }}><Button size="small" appearance="subtle" onClick={() => setClosing(true)}>Close by hand…</Button>
-          <Link to={`/intake/rules?from_incident=${detail.id}`} style={{ marginLeft: 12, fontSize: 13 }} title="Pre-fills a rule from this error, for the next time it happens">Make a rule from this</Link></div>
+        ) : <div style={{ marginTop: 12 }}><Button size="small" appearance="subtle" onClick={() => setClosing(true)}>Close by hand…</Button></div>
       )}
       <ErrorBar error={close.error} />
     </div>

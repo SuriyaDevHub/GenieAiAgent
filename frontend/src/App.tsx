@@ -1,7 +1,8 @@
-import { useEffect } from "react";
-import { NavLink, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError, Meta, Role } from "./api/client";
+import { api, ApiError, ConsoleSummary, Meta, Role } from "./api/client";
+import { Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Popover, PopoverSurface, PopoverTrigger } from "@fluentui/react-components";
 import { atLeast, resetSession, ROLE_LABEL, useMe } from "./api/auth";
 import Login from "./pages/Login";
 import LogLab from "./pages/LogLab";
@@ -12,7 +13,6 @@ import KbSearch from "./pages/KbSearch";
 import Placeholder from "./pages/Placeholder";
 import AuditPage from "./pages/AuditPage";
 import Incidents from "./pages/Incidents";
-import IncidentDetail from "./pages/IncidentDetail";
 import Outages from "./pages/Outages";
 import ReviewQueue from "./pages/ReviewQueue";
 import KnownIssues from "./pages/KnownIssues";
@@ -26,35 +26,49 @@ import FetchLogs from "./pages/FetchLogs";
 import UsageCost from "./pages/UsageCost";
 import Rules from "./pages/Rules";
 import { SectionHeader, SubPage } from "./pages/Section";
-import { ArrowDownload24Regular, BookDatabase24Regular, Home24Regular, Settings24Regular, Warning24Regular } from "@fluentui/react-icons";
+import { Alert20Regular, ArrowDownload24Regular, BookDatabase24Regular, Bot24Regular, ChevronDown16Regular, DocumentBulletList24Regular, Home24Regular,
+  Navigation24Regular, Search20Regular, Settings24Regular, TaskListLtr24Regular, Warning24Regular } from "@fluentui/react-icons";
 
-// The console has five sections; each holds at most a few tabs. Minimum roles match the server (genie_ai/auth.py).
-interface Section { path: string; label: string; purpose: string; icon: JSX.Element; tabs: SubPage[] }
+// The console's sections; each holds a few tabs. Minimum roles match the server (genie_ai/auth.py).
+// Tab paths are kept from earlier versions (bookmarks, e-mail links); a section is active when one of its tabs is.
+interface Section { path: string; label: string; purpose: string; icon: JSX.Element; tabs: SubPage[]; count?: keyof ConsoleSummary["counts"] }
 const SECTIONS: Section[] = [
   { path: "/home", label: "Home", icon: <Home24Regular />, purpose: "How the AI support service is doing – answers, tickets avoided, outages.",
     tabs: [{ path: "/home", label: "Overview", min: "viewer" }] },
-  { path: "/incidents", label: "Incidents", icon: <Warning24Regular />, purpose: "Every failed bot run, its diagnosis and what happened next.",
-    tabs: [{ path: "/incidents", label: "All incidents", min: "viewer" }, { path: "/incidents/known", label: "Known issues", min: "viewer" },
-           { path: "/incidents/review", label: "Needs review", min: "admin" },
-           { path: "/incidents/outages", label: "Systems & outages", min: "viewer" }, { path: "/incidents/notifications", label: "Notifications", min: "admin" }] },
+  { path: "/incidents", label: "Incidents", icon: <Warning24Regular />, purpose: "Every failed bot run, its diagnosis and what happened next.", count: "incidents_open",
+    tabs: [{ path: "/incidents", label: "All incidents", min: "viewer" }, { path: "/incidents/known", label: "Known issues", min: "viewer" }] },
+  { path: "/requests", label: "Requests", icon: <TaskListLtr24Regular />, purpose: "Answers L2 should check, tickets users asked for, and the e-mails sent.", count: "tickets_pending",
+    tabs: [{ path: "/incidents/review", label: "Needs review", min: "admin" }, { path: "/incidents/notifications", label: "Notifications", min: "admin" }] },
   { path: "/intake", label: "Log intake", icon: <ArrowDownload24Regular />, purpose: "Fetch bot logs from S3, try a single log, and manage bots and tasks.",
     tabs: [{ path: "/intake/fetch", label: "Fetch logs", min: "admin" }, { path: "/intake/lab", label: "Try a log", min: "admin" },
-           { path: "/intake/bots", label: "Bots & tasks", min: "admin" }, { path: "/intake/rules", label: "Known-error rules", min: "admin" }] },
+           { path: "/intake/bots", label: "Bots & tasks", min: "admin" }] },
   { path: "/kb", label: "Knowledge base", icon: <BookDatabase24Regular />, purpose: "Past Jira tickets the AI learns from: import → review → build index → test.",
     tabs: [{ path: "/kb/imports", label: "1 · Import Jira", min: "manager" }, { path: "/kb/review", label: "2 · Review fixes", min: "admin" },
            { path: "/kb/index", label: "3 · Build index", min: "manager" }, { path: "/kb/search", label: "4 · Test search", min: "admin" }] },
-  { path: "/admin", label: "Admin", icon: <Settings24Regular />, purpose: "Connections, pilot switches, cost, users and the audit trail.",
-    tabs: [{ path: "/admin/integrations", label: "Integrations", min: "admin" }, { path: "/admin/pilot", label: "Pilot control", min: "manager" },
-           { path: "/admin/usage", label: "AI usage & cost", min: "admin" }, { path: "/admin/users", label: "Users", min: "manager" },
+  { path: "/runbooks", label: "Runbooks", icon: <DocumentBulletList24Regular />, purpose: "What the service answers without AI: system outages and known-error rules. Changes apply immediately.",
+    tabs: [{ path: "/incidents/outages", label: "Systems & outages", min: "viewer" }, { path: "/intake/rules", label: "Known-error rules", min: "admin" }] },
+  { path: "/automation", label: "Automation", icon: <Bot24Regular />, purpose: "Pilot switches (shadow / live, auto-rerun, e-mails) and what the AI costs.",
+    tabs: [{ path: "/admin/pilot", label: "Pilot control", min: "manager" }, { path: "/admin/usage", label: "AI usage & cost", min: "admin" }] },
+  { path: "/admin", label: "Admin", icon: <Settings24Regular />, purpose: "Connections, users and the audit trail.",
+    tabs: [{ path: "/admin/integrations", label: "Integrations", min: "admin" }, { path: "/admin/users", label: "Users", min: "manager" },
            { path: "/admin/audit", label: "Audit log", min: "admin" }] },
 ];
 const MIN_ROLE: Record<string, Role> = Object.fromEntries(SECTIONS.flatMap((s) => s.tabs.map((t) => [t.path, t.min])));
 const firstTab = (s: Section, role: Role) => s.tabs.find((t) => atLeast(role, t.min));
+/** The section whose tab matches the address best (longest path wins: /incidents/outages is Runbooks, not Incidents). */
+function activeSection(pathname: string): string | undefined {
+  let best: { len: number; sec: string } | undefined;
+  for (const s of SECTIONS) for (const t of s.tabs) {
+    if ((pathname === t.path || pathname.startsWith(t.path + "/")) && (!best || t.path.length > best.len)) best = { len: t.path.length, sec: s.path };
+  }
+  return best?.sec;
+}
 // Old addresses (bookmarks, emails) keep working.
 const MOVED: Record<string, string> = {
   "/dashboard": "/home", "/outages": "/incidents/outages", "/review": "/incidents/review", "/notifications": "/incidents/notifications",
   "/intake": "/intake/fetch", "/lab": "/intake/lab", "/bots": "/intake/bots", "/integrations": "/admin/integrations",
   "/pilot": "/admin/pilot", "/users": "/admin/users", "/audit": "/admin/audit", "/kb": "/kb/imports", "/kb/documents": "/kb/review", "/admin": "/admin/integrations",
+  "/requests": "/incidents/review", "/runbooks": "/incidents/outages", "/automation": "/admin/pilot",
 };
 
 export default function App() {
@@ -82,31 +96,70 @@ function SectionPage({ section }: { section: Section }) {
 function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode: boolean }) {
   const qc = useQueryClient();
   const loc = useLocation();
+  const nav = useNavigate();
   const meta = useQuery({ queryKey: ["meta"], queryFn: () => api.get<Meta>("/meta") });
+  const sum = useQuery({ queryKey: ["console-summary"], queryFn: () => api.get<ConsoleSummary>("/console/summary"), refetchInterval: 30000 });
   const logout = useMutation({ mutationFn: () => api.post("/auth/logout"), onSettled: () => resetSession(qc) });
+  const [search, setSearch] = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
   const env = meta.data?.env ?? "dev";
   const page = (path: string, el: JSX.Element) => <Guard min={MIN_ROLE[path] ?? "viewer"} role={role}>{el}</Guard>;
   const sec = (path: string) => SECTIONS.find((x) => x.path === path)!;
+  const current = activeSection(loc.pathname);
+  const bell = (sum.data?.bell ?? []).filter((b) => atLeast(role, b.min));
+  const bellTotal = bell.reduce((a, b) => a + b.count, 0);
   return (
     <div className="shell">
-      <div className={`banner ${env}`}>
-        <span className="brand"><b>Genie AI Support</b><span className="env-chip">{env.toUpperCase()}</span>
-          {meta.data?.pilot_mode === "shadow" && <NavLink to={atLeast(role, "manager") ? "/admin/pilot" : "#"} className="mode-pill">SHADOW MODE – users see nothing</NavLink>}</span>
-        <span>
-          {meta.data ? `v${meta.data.version}` : "connecting…"}
-          {meta.data?.index_version ? ` · KB v${meta.data.index_version} (${meta.data.index_docs ?? 0} docs)`
-            : <span title={meta.data?.index_status?.reason}>{meta.data?.index_status?.state === "not_built" ? " · no KB yet" : " · KB not loaded"}</span>}
-          <span className="user-menu">{name} · {ROLE_LABEL[role]}
-            {loginMode && <button onClick={() => logout.mutate()} disabled={logout.isPending}>Log out</button>}</span>
-        </span>
-      </div>
-      <nav className="nav" aria-label="Sections">
-        {SECTIONS.map((x) => {
-          const first = firstTab(x, role);
-          if (!first) return null;
-          const active = loc.pathname === x.path || loc.pathname.startsWith(x.path + "/");
-          return <NavLink key={x.path} to={first.path} className={active ? "active" : ""}>{x.icon}<span>{x.label}</span></NavLink>;
-        })}
+      <header className={`topbar ${env}`}>
+        <div className="brand-block">
+          <button className="menu-btn" aria-label="Menu" onClick={() => setMenuOpen(!menuOpen)}><Navigation24Regular /></button>
+          <NavLink to="/home" className="brand-name">Genie AI</NavLink>
+          <span className="env-chip">{env.toUpperCase()}</span>
+          <span className="brand-sub">AI L1 Production Support</span>
+          {meta.data?.pilot_mode === "shadow" && <NavLink to={atLeast(role, "manager") ? "/admin/pilot" : "#"} className="mode-pill" title="Users are told nothing while in shadow mode">SHADOW MODE</NavLink>}
+        </div>
+        <form className="global-search" role="search" onSubmit={(e) => { e.preventDefault(); if (search.trim()) nav(`/incidents?q=${encodeURIComponent(search.trim())}`); }}>
+          <Search20Regular />
+          <input aria-label="Search incidents" placeholder={atLeast(role, "admin") ? "Search incidents, run, user ID, error…" : "Search incidents, run, error…"}
+            value={search} onChange={(e) => setSearch(e.target.value)} />
+        </form>
+        <div className="top-actions">
+          <span className="kb-chip" title={meta.data?.index_status?.reason}>
+            {meta.data ? `v${meta.data.version}` : "connecting…"}
+            {meta.data?.index_version ? ` · KB v${meta.data.index_version}` : meta.data?.index_status?.state === "not_built" ? " · no KB yet" : " · KB not loaded"}
+          </span>
+          <Popover positioning="below-end">
+            <PopoverTrigger disableButtonEnhancement>
+              <button className="icon-btn" aria-label={`To do: ${bellTotal}`}><Alert20Regular />{bellTotal > 0 && <span className="dot">{bellTotal > 99 ? "99+" : bellTotal}</span>}</button>
+            </PopoverTrigger>
+            <PopoverSurface className="bell">
+              <b>Needs attention</b>
+              {bell.length === 0 ? <p className="muted">Nothing waiting – all clear.</p>
+                : <ul>{bell.map((b) => <li key={b.label}><NavLink to={b.to}>{b.label}</NavLink><span className="pill">{b.count}</span></li>)}</ul>}
+            </PopoverSurface>
+          </Popover>
+          <Menu positioning="below-end">
+            <MenuTrigger disableButtonEnhancement>
+              <button className="user-btn"><span className="avatar">{initials(name)}</span><span className="user-text"><b>{name}</b><small>{ROLE_LABEL[role]}</small></span><ChevronDown16Regular /></button>
+            </MenuTrigger>
+            <MenuPopover><MenuList>
+              <MenuItem disabled>{ROLE_LABEL[role]} · {env.toUpperCase()}</MenuItem>
+              {loginMode && <MenuItem onClick={() => logout.mutate()}>Log out</MenuItem>}
+            </MenuList></MenuPopover>
+          </Menu>
+        </div>
+      </header>
+      <nav className={`nav ${menuOpen ? "open" : ""}`} aria-label="Sections" onClick={() => setMenuOpen(false)}>
+        <div className="nav-links">
+          {SECTIONS.map((x) => {
+            const first = firstTab(x, role);
+            if (!first) return null;
+            const n = x.count ? sum.data?.counts[x.count] ?? 0 : 0;
+            return <NavLink key={x.path} to={first.path} className={() => (current === x.path ? "active" : "")} aria-current={current === x.path ? "page" : undefined}>{x.icon}<span>{x.label}</span>
+              {n > 0 && <span className="count">{n}</span>}</NavLink>;
+          })}
+        </div>
+        <HealthCard s={sum.data} role={role} />
       </nav>
       <main className="main">
         <Routes>
@@ -116,19 +169,19 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
             <Route path="/home" element={page("/home", <Dashboard />)} />
           </Route>
           <Route element={<SectionPage section={sec("/incidents")} />}>
-            <Route path="/incidents" element={page("/incidents", <Incidents />)} />
             <Route path="/incidents/known" element={page("/incidents/known", <KnownIssues />)} />
+          </Route>
+          <Route path="/incidents" element={page("/incidents", <Incidents />)} />
+          <Route path="/incidents/:id" element={page("/incidents", <Incidents />)} />
+          <Route path="/incidents/known/:id" element={page("/incidents/known", <KnownIssues />)} />
+          <Route element={<SectionPage section={sec("/requests")} />}>
             <Route path="/incidents/review" element={page("/incidents/review", <ReviewQueue />)} />
-            <Route path="/incidents/outages" element={page("/incidents/outages", <Outages />)} />
             <Route path="/incidents/notifications" element={page("/incidents/notifications", <Notifications />)} />
           </Route>
-          <Route path="/incidents/:id" element={page("/incidents", <IncidentDetail />)} />
-          <Route path="/incidents/known/:id" element={page("/incidents/known", <KnownIssues />)} />
           <Route element={<SectionPage section={sec("/intake")} />}>
             <Route path="/intake/fetch" element={page("/intake/fetch", <FetchLogs />)} />
             <Route path="/intake/lab" element={page("/intake/lab", <LogLab />)} />
             <Route path="/intake/bots" element={page("/intake/bots", <Bots />)} />
-            <Route path="/intake/rules" element={page("/intake/rules", <Rules />)} />
           </Route>
           <Route element={<SectionPage section={sec("/kb")} />}>
             <Route path="/kb/imports" element={page("/kb/imports", <KbImports />)} />
@@ -136,16 +189,41 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
             <Route path="/kb/index" element={page("/kb/index", <KbIndex />)} />
             <Route path="/kb/search" element={page("/kb/search", <KbSearch />)} />
           </Route>
-          <Route element={<SectionPage section={sec("/admin")} />}>
-            <Route path="/admin/integrations" element={page("/admin/integrations", <Integrations />)} />
+          <Route element={<SectionPage section={sec("/runbooks")} />}>
+            <Route path="/incidents/outages" element={page("/incidents/outages", <Outages />)} />
+            <Route path="/intake/rules" element={page("/intake/rules", <Rules />)} />
+          </Route>
+          <Route element={<SectionPage section={sec("/automation")} />}>
             <Route path="/admin/pilot" element={page("/admin/pilot", <PilotControl />)} />
             <Route path="/admin/usage" element={page("/admin/usage", <UsageCost />)} />
+          </Route>
+          <Route element={<SectionPage section={sec("/admin")} />}>
+            <Route path="/admin/integrations" element={page("/admin/integrations", <Integrations />)} />
             <Route path="/admin/users" element={page("/admin/users", <Users />)} />
             <Route path="/admin/audit" element={page("/admin/audit", <AuditPage />)} />
           </Route>
           <Route path="*" element={<Placeholder title="Not found" />} />
         </Routes>
       </main>
+    </div>
+  );
+}
+
+const initials = (n: string) => n.split(/[\s._-]+/).filter(Boolean).slice(0, 2).map((x) => x[0]!.toUpperCase()).join("") || "?";
+
+const HEALTH_DOT: Record<string, string> = { ok: "ok", warn: "warn", down: "down", off: "off" };
+function HealthCard({ s, role }: { s?: ConsoleSummary; role: Role }) {
+  if (!s) return null;
+  const bad = s.health.filter((h) => h.state === "down" || h.state === "warn").length;
+  return (
+    <div className="health-card">
+      <div className="health-head"><b>System health</b>
+        <span className={`health-sum ${bad ? "warn" : "ok"}`}>{bad ? `${bad} to check` : "all good"}</span></div>
+      <ul>{s.health.map((h) => (
+        <li key={h.name} title={h.detail}><span className={`hdot ${HEALTH_DOT[h.state] ?? "off"}`} aria-hidden />{h.name}
+          <span className="muted">{h.detail}</span></li>
+      ))}</ul>
+      {atLeast(role, "admin") && <NavLink to="/admin/integrations" className="muted small-link">Test connections →</NavLink>}
     </div>
   );
 }

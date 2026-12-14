@@ -60,7 +60,7 @@ def _summary(i: Incident, r: Run | None, show_user: bool = True) -> dict:
 @router.get("/incidents")
 def list_incidents(category: str | None = None, source: str | None = None, bot: str | None = None,
                    task: str | None = None, origin: str | None = None, known_issue: int | None = None, q: str = "",
-                   status: str = "", offset: int = Query(0, ge=0),
+                   status: str = "", sort: str = "newest", offset: int = Query(0, ge=0),
                    limit: int = Query(50, ge=1, le=200), user: User = Depends(current_user)) -> dict:
     from genie_ai.intake import lifecycle
 
@@ -97,7 +97,8 @@ def list_incidents(category: str | None = None, source: str | None = None, bot: 
         if status:
             stmt = stmt.where(Incident.state.in_(lifecycle.STATUS_BUCKETS[status]))
         total = s.scalar(select(func.count()).select_from(stmt.subquery()))
-        rows = s.execute(stmt.order_by(Incident.id.desc()).offset(offset).limit(limit)).all()
+        order = Incident.id.asc() if sort == "oldest" else Incident.id.desc()
+        rows = s.execute(stmt.order_by(order).offset(offset).limit(limit)).all()
         return {"total": total, "counts": counts, "items": [_summary(i, r, sees_user_ids(user)) for i, r in rows]}
 
 
