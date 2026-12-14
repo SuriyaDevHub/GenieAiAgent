@@ -60,6 +60,7 @@ def login(body: LoginIn, request: Request, response: Response) -> dict:
     auth.clear_failures(username)
     token, su = auth.create_session(user.user_id, user.display_name, role)
     secrets.set_login_psid(user.user_id)  # DEV/UAT: Genie Auth passkeys are fetched with the signed-in user's PSID
+    _reload_index_in_background()
     response.set_cookie(auth.COOKIE, token, max_age=int(s.session_hours * 3600), httponly=True,
                         secure=s.env != "dev", samesite="strict", path="/")
     return {"user_id": su.user_id, "display_name": su.display_name, "role": su.role, "expires_at": su.expires_at}
@@ -82,3 +83,13 @@ def me(request: Request, user: User = Depends(current_user)) -> dict:
         name, role, expires = user.id, "manager", None
     return {"user_id": user.id, "display_name": name, "role": role, "auth_mode": s.auth_mode,
             "expires_at": expires, "env": s.env}
+
+
+def _reload_index_in_background() -> None:
+    """After a login the Genie Auth passkeys (S3 bucket, keys) may be known for the first time: retry the KB load."""
+    import threading
+
+    from genie_ai.kb.service import active_index, load_active_index
+
+    if not active_index.loaded:
+        threading.Thread(target=load_active_index, name="kb-reload", daemon=True).start()

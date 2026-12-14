@@ -245,7 +245,14 @@ def versions() -> dict:
     enabled = get_settings().index_snapshot_enabled
     for it in items:
         it["snapshot"] = snapshot.exists(it["version"]) if enabled else None
-    return {"loaded_version": active_index.version, "snapshot_enabled": enabled, "items": items}
+    return {"loaded_version": active_index.version, "snapshot_enabled": enabled, "items": items,
+            "status": dict(service.index_status)}
+
+
+@router.post("/index/reload")
+def reload_index(user: User = Depends(current_user)) -> dict:
+    """Load the active index again (after fixing a passkey, restoring files, …)."""
+    return service.load_active_index()
 
 
 @router.post("/index/versions/{version}/snapshot")

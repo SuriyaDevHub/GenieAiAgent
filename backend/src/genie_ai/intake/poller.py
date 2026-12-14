@@ -188,6 +188,12 @@ class IntakePoller:
         interval = get_settings().intake_poll_interval_s
         while not self._stop.is_set():
             try:
+                from genie_ai.kb.service import ensure_index_loaded
+
+                ensure_index_loaded()  # a failed start-up load (e.g. bucket passkey not yet known) heals itself
+            except Exception:  # noqa: BLE001 – never stop the poller for this
+                pass
+            try:
                 self.poll_once()
             except Exception as e:  # noqa: BLE001 – e.g. S3 unreachable; retry next cycle
                 self.status["last_error"] = f"{type(e).__name__}: {str(e)[:300]}"

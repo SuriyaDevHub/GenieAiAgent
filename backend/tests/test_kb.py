@@ -101,3 +101,31 @@ def test_index_snapshot_upload_and_restore():
             service.activate_version(v, "tester")
         assert c.post(f"/api/v1/kb/index/versions/{v}/snapshot").status_code == 502  # nothing local to upload
         assert not snapshot.local_ok(Path(local), "x")
+
+
+def test_index_loads_from_any_start_folder_and_heals_itself():
+    """Restart from another folder / with a relative stored path, and a failed load that is retried."""
+    from genie_ai.api.main import create_app
+    from genie_ai.db import IndexVersion, session_scope
+    from genie_ai.kb import service
+    from genie_ai.kb.vector_index import active_index
+
+    with TestClient(create_app()) as c:
+        c.post("/api/v1/kb/imports", files={"file": ("jira3.csv", CSV.encode(), "text/csv")})
+        v = _wait(c, c.post("/api/v1/kb/index/build", json={}).json()["job_id"])["result"]["version"]
+        with session_scope() as s:  # the path an older copy stored, relative to another start folder
+            s.get(IndexVersion, v).path = f"./data/index/v{v}"
+        active_index.clear()
+        assert service.load_active_index()["state"] == "loaded" and active_index.version == v
+
+        with session_scope() as s:
+            good = s.get(IndexVersion, v).checksum
+            s.get(IndexVersion, v).checksum = "0" * 64  # simulate a load that fails (e.g. files not restorable yet)
+        active_index.clear()
+        st = service.load_active_index()
+        assert st["state"] == "failed" and "not loaded" in st["reason"]
+        assert c.get("/api/v1/meta").json()["index_status"]["state"] == "failed"
+        with session_scope() as s:
+            s.get(IndexVersion, v).checksum = good
+        assert c.post("/api/v1/kb/index/reload").json()["state"] == "loaded"
+        assert service.ensure_index_loaded()

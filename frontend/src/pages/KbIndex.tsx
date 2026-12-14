@@ -10,14 +10,19 @@ interface Estimate { documents: number; already_embedded: number; to_embed: numb
 interface ConnTest { ok: boolean; error: string | null; provider: string; model: string; dimensions: number | null;
                     expected_dimensions: number; usage_tokens: number; latency_ms: number;
                     auth: { mode: string; openam_cached?: boolean; ai_user?: string } }
+interface IndexStatus { state: string; reason: string; version: number | null }
 interface Version { version: number; created_at: string; created_by: string; provider: string; model: string;
                     dimensions: number; doc_count: number; is_active: boolean; tokens_used: number; cost_usd: number;
                     snapshot: boolean | null }
 
 export default function KbIndex() {
   const qc = useQueryClient();
+  const reload = useMutation({
+    mutationFn: () => api.post<IndexStatus>("/kb/index/reload", {}),
+    onSuccess: () => ["versions", "meta"].forEach((k) => qc.invalidateQueries({ queryKey: [k] })),
+  });
   const estimate = useQuery({ queryKey: ["estimate"], queryFn: () => api.post<Estimate>("/kb/index/estimate", {}) });
-  const versions = useQuery({ queryKey: ["versions"], queryFn: () => api.get<{ items: Version[]; snapshot_enabled: boolean }>("/kb/index/versions") });
+  const versions = useQuery({ queryKey: ["versions"], queryFn: () => api.get<{ items: Version[]; snapshot_enabled: boolean; status: IndexStatus }>("/kb/index/versions") });
   const [jobId, setJobId] = useState<number | null>(null);
   const job = useJob(jobId);
   const build = useMutation({
@@ -98,7 +103,15 @@ export default function KbIndex() {
         <p className="muted">Each version is also saved to <span className="mono">faiss/v&lt;n&gt;/</span> in the S3 bucket
           (masked embeddings only). If the server's copy is lost, it is restored from there automatically – no new
           embedding cost.</p>
-        <ErrorBar error={snap.error} />
+        {versions.data?.status && versions.data.status.state !== "loaded" && versions.data.status.state !== "not_built" && (
+          <MessageBar intent="error" style={{ marginBottom: 8 }}><MessageBarBody>
+            <b>The knowledge base is not in use:</b> {versions.data.status.reason}. The service retries every minute and
+            after each sign-in; you can also{" "}
+            <Button size="small" disabled={reload.isPending} onClick={() => reload.mutate()}>Reload index now</Button>
+          </MessageBarBody></MessageBar>
+        )}
+        {versions.data?.status?.state === "loaded" && <p><Badge appearance="tint" color="success">In use</Badge> {versions.data.status.reason}</p>}
+        <ErrorBar error={snap.error || reload.error} />
         <table className="t">
           <thead><tr><th>Version</th><th>Created</th><th>Model</th><th>Docs</th><th>Tokens</th><th>Cost</th><th>S3 snapshot</th><th /></tr></thead>
           <tbody>

@@ -42,6 +42,8 @@ export interface Meta {
   thresholds: { similar: number; high: number };
   write_step_markers: string[];
   index_version: number | null;
+  index_status?: { state: string; reason: string; version: number | null };
+  index_docs?: number;
   pilot_mode: "shadow" | "live";
   jira_browse_url?: string;
 }

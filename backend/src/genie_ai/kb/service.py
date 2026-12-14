@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import threading
+import time
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -482,11 +484,12 @@ def build_index_job(import_ids: list[int] | None, user: str) -> int:
                 v.is_active = False
             s.add(IndexVersion(
                 version=version, created_by=user, provider=embedder.name, model=embedder.model,
-                dimensions=embedder.dimensions, doc_count=len(ids), path=str(directory), checksum=checksum,
+                dimensions=embedder.dimensions, doc_count=len(ids), path=str(directory.resolve()), checksum=checksum,
                 is_active=True, tokens_used=tokens_used, cost_usd=cost, import_ids=import_ids or [],
             ))
             audit(s, user, "kb.index.built", "index_version", version, docs=len(ids), tokens=tokens_used)
         active_index.load(version, directory, checksum, embedder.model)
+        _set_status("loaded", f"v{version} · {active_index.size} docs", version)
         snap = upload_snapshot(version, user)
         return {"version": version, "documents": len(ids), "new_embeddings": len(todo),
                 "tokens_used": tokens_used, "cost_usd": cost, "snapshot": snap}
@@ -515,15 +518,24 @@ def upload_snapshot(version: int, user: str) -> dict:
     return {"status": "uploaded", **out}
 
 
+def _local_dir(v: IndexVersion) -> Path:
+    """Where the files of a version are: the stored path, or data_dir/index/v<n> when the stored path is relative to
+    another start folder / an older copy of the service (so the folder uvicorn is started from does not matter)."""
+    stored = Path(v.path)
+    if stored.is_absolute() and (stored / "index.faiss").is_file():
+        return stored
+    return (get_settings().index_dir / f"v{v.version}").resolve()
+
+
 def _ensure_local(v: IndexVersion) -> Path:
     """The local files for a version; restored from the snapshot when missing or damaged (no re-embedding)."""
-    directory = Path(v.path)
+    directory = _local_dir(v)
     if snapshot.local_ok(directory, v.checksum) or not get_settings().index_snapshot_enabled:
+        v.path = str(directory)
         return directory
-    target = get_settings().index_dir / f"v{v.version}"
-    snapshot.restore(v.version, target, v.checksum)
-    v.path = str(target)  # saved by the caller's session
-    return target
+    snapshot.restore(v.version, directory, v.checksum)
+    v.path = str(directory)  # saved by the caller's session
+    return directory
 
 
 def activate_version(version: int, user: str) -> None:
@@ -536,23 +548,63 @@ def activate_version(version: int, user: str) -> None:
         except snapshot.SnapshotError as e:
             raise KbError(f"Index v{version} files are missing and could not be restored: {e}") from e
         active_index.load(version, directory, target.checksum, target.model)
+        _set_status("loaded", f"v{version} · {active_index.size} docs", version)
         for v in s.scalars(select(IndexVersion).where(IndexVersion.is_active.is_(True))):
             v.is_active = False
         target.is_active = True
         audit(s, user, "kb.index.activated", "index_version", version)
 
 
-def load_active_index() -> None:
-    with session_scope() as s:
-        v = s.scalar(select(IndexVersion).where(IndexVersion.is_active.is_(True)))
-        if v is None:
-            active_index.clear()
-            return
-        try:
-            active_index.load(v.version, _ensure_local(v), v.checksum, v.model)
-        except Exception as e:  # noqa: BLE001 – service still starts; readiness shows the problem
-            log.warning("active index v%s not loaded: %s", v.version, e)
-            active_index.clear()
+# Why the knowledge base is (not) in use – shown in the header, on the Embeddings page and on incidents.
+index_status: dict = {"state": "not_built", "reason": "no index has been built yet", "version": None, "at": None}
+_RETRY_S = 60
+_last_try = 0.0
+_load_lock = threading.Lock()
+
+
+def _set_status(state: str, reason: str, version: int | None) -> None:
+    index_status.update(state=state, reason=reason, version=version, at=utcnow().isoformat())
+
+
+def load_active_index(force: bool = True) -> dict:
+    """Load the active index version. Never raises: on failure the reason is kept and ensure_index_loaded() retries
+    (every poll cycle, after each login – the S3 bucket may be a passkey that only arrives then – and on search)."""
+    global _last_try
+    with _load_lock:
+        _last_try = time.monotonic()
+        with session_scope() as s:
+            v = s.scalar(select(IndexVersion).where(IndexVersion.is_active.is_(True)))
+            if v is None:
+                active_index.clear()
+                _set_status("not_built", "no index has been built yet", None)
+                return dict(index_status)
+            try:
+                model = get_embedder(get_settings()).model  # the name the embedder records on each index
+            except Exception:  # noqa: BLE001 – cannot tell; load anyway
+                model = ""
+            if v.model and model and v.model != model:
+                active_index.clear()
+                _set_status("model_mismatch", f"index v{v.version} was built with {v.model} but the service now uses "
+                            f"{model} – rebuild the index", v.version)
+                return dict(index_status)
+            try:
+                active_index.load(v.version, _ensure_local(v), v.checksum, v.model)
+                _set_status("loaded", f"v{v.version} · {active_index.size} docs", v.version)
+            except Exception as e:  # noqa: BLE001 – service keeps running; retried later
+                active_index.clear()
+                reason = str(e) if isinstance(e, (snapshot.SnapshotError, RuntimeError)) else type(e).__name__
+                _set_status("failed", f"index v{v.version} not loaded: {reason[:300]}", v.version)
+                log.warning("active index v%s not loaded: %s", v.version, reason)
+        return dict(index_status)
+
+
+def ensure_index_loaded() -> bool:
+    """Cheap check used before searches and by the poller: retries a failed load at most once a minute."""
+    if active_index.loaded:
+        return True
+    if time.monotonic() - _last_try < _RETRY_S and index_status["at"] is not None:
+        return False
+    return load_active_index()["state"] == "loaded"
 
 
 log = logging.getLogger(__name__)

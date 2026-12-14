@@ -63,6 +63,10 @@ def rank_by_task(hits: list[dict], bot: str, task: str, boost: float) -> list[di
     return sorted(hits, key=lambda h: h["score"] + weight[h["match"]], reverse=True)
 
 
+class KbUnavailable(RuntimeError):
+    """The knowledge-base index is not loaded; the message says why (shown on the incident)."""
+
+
 @dataclass
 class TriageInput:
     run_id: str
@@ -257,6 +261,8 @@ class TriageEngine:
                                              *inp.frames[:3], inp.last_step and f"Last step: {inp.last_step}"]))
             try:
                 similar = self.searcher(query, self.s.retrieval_top_k) or []
+            except KbUnavailable as e:
+                notes.append(f"KB not available: {e}")
             except Exception as e:  # noqa: BLE001 – search is best effort; triage continues without it
                 notes.append(f"similar-ticket search unavailable: {type(e).__name__}")
         similar = rank_by_task([h for h in similar if h["score"] >= self.s.similarity_threshold], inp.bot, inp.task,

@@ -94,7 +94,8 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
           {meta.data?.pilot_mode === "shadow" && <NavLink to={atLeast(role, "manager") ? "/admin/pilot" : "#"} className="mode-pill">SHADOW MODE – users see nothing</NavLink>}</span>
         <span>
           {meta.data ? `v${meta.data.version}` : "connecting…"}
-          {meta.data?.index_version ? ` · index v${meta.data.index_version}` : " · no index"}
+          {meta.data?.index_version ? ` · KB v${meta.data.index_version} (${meta.data.index_docs ?? 0} docs)`
+            : <span title={meta.data?.index_status?.reason}>{meta.data?.index_status?.state === "not_built" ? " · no KB yet" : " · KB not loaded"}</span>}
           <span className="user-menu">{name} · {ROLE_LABEL[role]}
             {loginMode && <button onClick={() => logout.mutate()} disabled={logout.isPending}>Log out</button>}</span>
         </span>

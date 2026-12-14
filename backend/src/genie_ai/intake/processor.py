@@ -18,10 +18,9 @@ from genie_ai.connectors.storage import get_store
 from genie_ai.contracts import ObjectStore
 from genie_ai.db import DependencyIncident, Incident, Run, audit, session_scope
 from genie_ai.intake.log_text import decode_log
-from genie_ai.kb.vector_index import active_index
 from genie_ai.masking.masker import get_masker
 from genie_ai.parsing.log_parser import parse_log
-from genie_ai.triage.engine import Decision, TriageEngine, TriageInput, record_usage
+from genie_ai.triage.engine import Decision, KbUnavailable, TriageEngine, TriageInput, record_usage
 from genie_ai.triage.knowledge import get_knowledge
 
 log = logging.getLogger(__name__)
@@ -55,8 +54,8 @@ def _searcher():
     from genie_ai.kb import service
 
     def search(text: str, top_k: int) -> list[dict]:
-        if not active_index.loaded:
-            return []
+        if not service.ensure_index_loaded():
+            raise KbUnavailable(service.index_status["reason"])
         return service.search(text, top_k)["results"]
 
     return search
