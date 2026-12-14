@@ -45,12 +45,13 @@ def resolve(targets: list[str]) -> tuple[list[str], list[str]]:
     from genie_ai import pilot
     from genie_ai.triage.knowledge import get_knowledge
 
-    users_off = pilot.is_shadow() or not pilot.get("user_emails")
+    dev = s.env == "dev"
+    users_off = dev or pilot.is_shadow() or not pilot.get("user_emails")
     out: list[str] = []
     problems: list[str] = []
     for t in targets:
         if t.startswith("user:") and users_off:
-            problems.append("user emails are off (shadow mode or switched off)")
+            problems.append("user emails are off in DEV" if dev else "user emails are off (shadow mode or switched off)")
             continue
         if t.startswith("user:"):
             uid = t[5:]
@@ -78,12 +79,24 @@ def split_addresses(value: str) -> list[str]:
     return [a.strip() for a in value.replace(";", ",").split(",") if a.strip()]
 
 
+def team_addresses() -> list[str]:
+    """The configured Genie team mailbox(es): "Email to recipient" + "Email cc recipient"."""
+    s = get_settings()
+    return split_addresses(s.prod_support_email) + [a.strip() for a in s.prod_support_cc if a.strip()]
+
+
 def apply_allowlist(addresses: list[str]) -> tuple[list[str], int]:
-    """Outside PROD: keep allow-listed addresses, redirect or drop the rest. Returns (addresses, n_changed)."""
+    """Outside PROD: keep allow-listed addresses, redirect or drop the rest. Returns (addresses, n_changed).
+
+    In DEV the configured team addresses (GENIE_PROD_SUPPORT_EMAIL / _CC) always count as allowed,
+    because DEV never emails users (see resolve) and the team mailbox is the developer's own."""
     s = get_settings()
     if s.env == "prod":
         return addresses, 0
-    kept = [a for a in addresses if _allowed(a, s.notify_allowlist)]
+    allow = list(s.notify_allowlist)
+    if s.env == "dev":
+        allow += team_addresses()
+    kept = [a for a in addresses if _allowed(a, allow)]
     changed = len(addresses) - len(kept)
     if changed and s.notify_redirect_to:
         kept.append(s.notify_redirect_to)

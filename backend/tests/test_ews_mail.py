@@ -33,10 +33,38 @@ def test_team_mail_goes_to_and_cc_from_the_shared_mailbox(ews):
     outbox.dispatch()
     to, subject, cc = ews[-1]
     assert to == ["genie.team@allowed.test", "l2@allowed.test"] and subject.startswith("[DEV]")
-    assert cc == ["lead@allowed.test"]  # the allow-list applies to Cc outside PROD as well
+    # DEV: the configured team To/Cc are always delivered, even when not on the allow-list
+    assert cc == ["lead@allowed.test", "boss@other.test"]
     with session_scope() as s:
         n = s.get(Notification, nid)
         assert n.status == "sent" and "cc:lead@allowed.test" in n.recipients
+
+
+def test_uat_allow_list_still_applies_to_team_cc(ews, monkeypatch):
+    from genie_ai.notify import outbox
+
+    monkeypatch.setenv("GENIE_ENV", "uat")
+    get_settings.cache_clear()
+    outbox.enqueue("t", "ews:team-uat", ["prod_support"], "New ticket", "<p>x</p>")
+    outbox.dispatch()
+    assert ews[-1][2] == ["lead@allowed.test"]  # boss@other.test is not allow-listed
+
+
+def test_dev_never_emails_users_but_still_mails_the_team(ews, monkeypatch):
+    from genie_ai import pilot
+    from genie_ai.notify import directory, outbox
+
+    monkeypatch.setattr(pilot, "is_shadow", lambda: False)
+    monkeypatch.setattr(pilot, "get", lambda k, *a: True)
+    monkeypatch.setattr(directory, "lookup", lambda uid: ("user@allowed.test", "User"))
+    nid = outbox.enqueue("t", "ews:dev-user", ["user:90000001"], "Fixed", "<p>x</p>")
+    outbox.dispatch()
+    with session_scope() as s:
+        n = s.get(Notification, nid)
+        assert n.status == "skipped" and "off in DEV" in n.error
+    outbox.enqueue("t", "ews:dev-team", ["prod_support", "user:90000001"], "Raised", "<p>x</p>")
+    outbox.dispatch()
+    assert ews[-1][0] == ["genie.team@allowed.test", "l2@allowed.test"]
 
 
 def test_user_mail_has_no_cc(ews):

@@ -108,3 +108,17 @@ details.fold > summary { cursor: pointer; font-weight: 600; font-size: 15px; pad
 details.fold > summary .muted { font-weight: normal; }
 @media (max-width: 900px) { .decision { grid-template-columns: 1fr; } }
 table.t .fui-Badge { height: auto; min-height: 20px; white-space: normal; text-align: left; line-height: 1.3; padding-top: 2px; padding-bottom: 2px; }
+
+/* Notifications: one card per email, wraps at any width */
+.mail-list { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+.mail-item { border: 1px solid #e6e6e6; border-radius: 8px; padding: 10px 12px; min-width: 0; }
+.mail-head { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; }
+.mail-subject { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.mail-head .fui-Badge { flex-shrink: 0; }
+.mail-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; margin-top: 4px; }
+.mail-addr { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 8px 0 0; font-size: 13px; }
+.mail-addr dt { color: #616161; font-weight: 600; }
+.mail-addr dd { margin: 0; overflow-wrap: anywhere; min-width: 0; }
+.mail-note { font-size: 12px; margin-top: 6px; overflow-wrap: anywhere; }
+.mail-actions { margin-top: 8px; }
+.mail-preview { display: block; width: 100%; height: min(60vh, 480px); margin-top: 8px; border: 1px solid #ddd; border-radius: 6px; background: #fff; }

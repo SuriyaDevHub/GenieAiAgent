@@ -120,7 +120,15 @@ def ticket(run_id: str) -> TicketRequest:
         return t
 
 
-def test_ticket_created_linked_synced_and_users_told(services):
+def as_uat(monkeypatch):
+    """User emails are always off in DEV; these tests check user mail, so they run as UAT."""
+    monkeypatch.setenv("GENIE_ENV", "uat")
+    monkeypatch.setenv("GENIE_AUTH_MODE", "trusted_header")
+    get_settings.cache_clear()
+
+
+def test_ticket_created_linked_synced_and_users_told(services, monkeypatch):
+    as_uat(monkeypatch)
     bot = "BOT_J1"
     first, second = rid(), rid()
     store = get_store(get_settings())
@@ -148,7 +156,7 @@ def test_ticket_created_linked_synced_and_users_told(services):
         assert "US0378331005" not in json.dumps(inc.evidence) + inc.error_message
     assert "https://genie-ai.test/incidents/" in f["description"]
     subjects = [m["subject"] for m in services.mail]
-    assert any(s.startswith("[DEV] Genie support ticket GEN-1") for s in subjects)
+    assert any(s.startswith("[UAT] Genie support ticket GEN-1") for s in subjects)
     assert any("New Genie ticket GEN-1" in s for s in subjects)
     to = {m["subject"]: [r["emailAddress"]["address"] for r in m["toRecipients"]] for m in services.mail}
     assert next(v for k, v in to.items() if "support ticket GEN-1" in k) == ["u1@allowed.test"]
@@ -236,6 +244,7 @@ def test_unattended_failure_and_outage_emails(services):
 def test_allowlist_drops_without_redirect_and_unknown_user_is_skipped(services, monkeypatch):
     from genie_ai.notify import outbox
 
+    as_uat(monkeypatch)
     monkeypatch.setenv("GENIE_NOTIFY_REDIRECT_TO", "")
     get_settings.cache_clear()
     a = outbox.enqueue("t", f"t:{rid()}", ["user:u2"], "s", "<p>x</p>")

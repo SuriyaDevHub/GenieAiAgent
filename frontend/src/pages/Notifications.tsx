@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Dropdown, Option } from "@fluentui/react-components";
@@ -28,7 +28,7 @@ export default function Notifications({ incidentId }: { incidentId?: number }) {
   const total = list.data?.total ?? 0;
   return (
     <div className="card">
-      <div className="row">
+      <div className="row wrap">
         <h2 style={{ margin: 0 }}>{incidentId ? "Emails for this incident" : "Notifications"}</h2>
         {!incidentId && (
           <Dropdown value={status ? NOTE_STATUS[status].label : "All statuses"} selectedOptions={[status]}
@@ -39,34 +39,47 @@ export default function Notifications({ incidentId }: { incidentId?: number }) {
         )}
         <span className="muted">{total} emails</span>
       </div>
-      {!incidentId && <p className="muted">Every email the service sends. Outside PROD only allow-listed addresses receive mail; others are redirected to the test mailbox or blocked.</p>}
+      {!incidentId && <p className="muted">Every email the service sends. In DEV only the Genie team mailbox (GENIE_PROD_SUPPORT_EMAIL / CC) gets mail and users are never emailed. In UAT only allow-listed addresses receive mail; others are redirected to the test mailbox or blocked.</p>}
       <ErrorBar error={list.error} />
-      <table className="t" style={{ marginTop: 8 }}>
-        <thead><tr><th>#</th><th>When</th><th>Type</th><th>Subject</th><th>To</th><th>Status</th><th></th></tr></thead>
-        <tbody>
-          {list.data?.items.map((n) => (
-            <Fragment key={n.id}>
-              <tr>
-                <td>{n.id}</td>
-                <td>{new Date(n.created_at).toLocaleString()}</td>
-                <td>{NOTE_KIND[n.kind] ?? n.kind}{n.incident_id && !incidentId ? <div><Link to={`/incidents/${n.incident_id}`}>incident {n.incident_id}</Link></div> : null}</td>
-                <td>{n.subject}</td>
-                <td>{n.recipients.length ? n.recipients.join(", ") : <span className="muted">{n.targets.join(", ")}</span>}
-                  {n.redirected > 0 && <div className="muted">{n.redirected} redirected / blocked by allow-list</div>}</td>
-                <td style={{ whiteSpace: "nowrap" }}><Badge appearance="tint" color={NOTE_STATUS[n.status]?.color ?? "subtle"}>{NOTE_STATUS[n.status]?.label ?? n.status}</Badge>
-                  {n.error && <div className="muted">{n.error}</div>}</td>
-                <td className="row">
-                  <Button size="small" onClick={() => setOpen(open === n.id ? null : n.id)}>{open === n.id ? "Hide" : "Preview"}</Button>
-                  {["failed", "skipped", "suppressed"].includes(n.status) &&
-                    <Button size="small" disabled={resend.isPending} onClick={() => resend.mutate(n.id)}>Resend</Button>}
-                </td>
-              </tr>
-              {open === n.id && <tr><td colSpan={7}><Preview id={n.id} /></td></tr>}
-            </Fragment>
-          ))}
-          {list.data && list.data.items.length === 0 && <tr><td colSpan={7} className="muted">No emails yet.</td></tr>}
-        </tbody>
-      </table>
+      <div className="mail-list">
+        {list.data?.items.map((n) => {
+          const st = NOTE_STATUS[n.status];
+          const to = n.recipients.filter((r) => !r.startsWith("cc:"));
+          const cc = n.recipients.filter((r) => r.startsWith("cc:")).map((r) => r.slice(3));
+          return (
+            <div key={n.id} className="mail-item">
+              <div className="mail-head">
+                <div className="mail-subject">{n.subject}</div>
+                <Badge appearance="tint" color={st?.color ?? "subtle"}>{st?.label ?? n.status}</Badge>
+              </div>
+              <div className="mail-meta muted">
+                <span>#{n.id}</span>
+                <span>{new Date(n.created_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</span>
+                <span>{NOTE_KIND[n.kind] ?? n.kind}</span>
+                {n.incident_id && !incidentId ? <Link to={`/incidents/${n.incident_id}`}>Incident {n.incident_id}</Link> : null}
+              </div>
+              <dl className="mail-addr">
+                <dt>To</dt>
+                <dd>{to.length ? to.join("; ") : <span className="muted">{n.targets.join(", ")}</span>}</dd>
+                {cc.length > 0 && <><dt>Cc</dt><dd>{cc.join("; ")}</dd></>}
+              </dl>
+              {(n.error || n.redirected > 0) && (
+                <div className="mail-note muted">
+                  {n.redirected > 0 && <div>{n.redirected} address(es) redirected / blocked by the allow-list</div>}
+                  {n.error && <div>{n.error}</div>}
+                </div>
+              )}
+              <div className="row mail-actions">
+                <Button size="small" onClick={() => setOpen(open === n.id ? null : n.id)}>{open === n.id ? "Hide email" : "Preview email"}</Button>
+                {["failed", "skipped", "suppressed"].includes(n.status) &&
+                  <Button size="small" disabled={resend.isPending} onClick={() => resend.mutate(n.id)}>Resend</Button>}
+              </div>
+              {open === n.id && <Preview id={n.id} />}
+            </div>
+          );
+        })}
+        {list.data && list.data.items.length === 0 && <p className="muted">No emails yet. They appear here when a ticket is raised, a known issue changes or an outage is detected.</p>}
+      </div>
       {!incidentId && (
         <div className="row" style={{ marginTop: 8 }}>
           <Button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>Previous</Button>
@@ -81,5 +94,5 @@ function Preview({ id }: { id: number }) {
   const q = useQuery({ queryKey: ["notification", id], queryFn: () => api.get<NotificationItem>(`/notifications/${id}`) });
   if (!q.data) return <ErrorBar error={q.error} />;
   // sandboxed: no scripts, no navigation from the preview
-  return <iframe title="email preview" sandbox="" srcDoc={q.data.body_html} style={{ width: "100%", height: 320, border: "1px solid #ddd", background: "#fff" }} />;
+  return <iframe title="email preview" sandbox="" srcDoc={q.data.body_html} className="mail-preview" />;
 }
