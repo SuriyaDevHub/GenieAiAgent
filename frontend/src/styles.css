@@ -24,7 +24,8 @@ body { font-family: "Segoe UI", system-ui, sans-serif; background: #f5f5f5; colo
 .card-head h2 { font-size: 16px; margin: 0; }
 .filters { align-items: flex-end; margin: 8px 0; }
 table.t td.n, table.t th.n { text-align: right; font-variant-numeric: tabular-nums; }
-table.t td.actions { white-space: nowrap; display: flex; gap: 10px; align-items: center; justify-content: flex-end; }
+table.t td.actions { white-space: nowrap; text-align: right; }
+table.t td.actions > * + * { margin-left: 6px; }
 table.t tfoot th { border-top: 2px solid #e0e0e0; color: #242424; }
 .bad { color: #b10e1c; font-weight: 600; }
 .card { background: #fff; border: 1px solid #e0e0e0; border-radius: 6px; padding: 16px; margin-bottom: 16px; }
@@ -127,3 +128,17 @@ table.t .fui-Badge { height: auto; min-height: 20px; white-space: normal; text-a
 .trace { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; font-size: 12px; margin: 8px 0; }
 .trace-step { background: #f3f2f1; border-radius: 10px; padding: 2px 8px; color: #424242; }
 .trace-step.final { background: #e8f0fe; color: #0f548c; font-weight: 600; }
+
+/* rules & systems */
+table.t tr.off td { opacity: .55; }
+table.t.compact td, table.t.compact th { padding: 4px 6px; font-size: 12px; }
+.card.editor { border-color: #0f6cbd; box-shadow: 0 2px 10px rgba(15,108,189,.12); }
+.card.editor h3 { font-size: 14px; margin: 16px 0 6px; color: #0f6cbd; }
+.match-editor { background: #fafafa; border: 1px solid #eee; border-radius: 6px; padding: 10px 12px; }
+.warn-bar { background: #fff4ce; border: 1px solid #f2d88c; border-radius: 4px; padding: 6px 10px; margin-top: 6px; font-size: 13px; }
+.alert-card { border-color: #d13438; background: #fdf3f4; }
+.alert-card h2 { margin: 0 0 8px; font-size: 16px; color: #b10e1c; }
+.outage-line { padding: 8px 0; border-top: 1px solid #f1c6c8; }
+.outage-line:first-of-type { border-top: 0; }
+.quote { margin-top: 4px; font-style: italic; color: #424242; }
+details.versions { margin-top: 14px; } details.versions summary { cursor: pointer; color: #0f6cbd; font-size: 13px; }

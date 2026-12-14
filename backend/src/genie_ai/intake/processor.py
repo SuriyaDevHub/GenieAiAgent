@@ -145,6 +145,8 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
             ki_match = known_issues.find_for(SimpleNamespace(
                 bot=inp.bot, rule_id=decision.rule_id, exception_type=inp.exception_type, error_message=inp.message[:4000],
                 source=decision.source, dependency_incident_id=decision.dependency_incident_id,
+                known_issue_id=decision.known_issue_id, task=inp.task, error_text=inp.error_text,
+                failure_type=inp.failure_type,
                 decision={"title": decision.title}))
         except Exception as e:  # noqa: BLE001 – never break triage
             log.warning("known-issue match failed: %s", type(e).__name__)
@@ -262,7 +264,9 @@ def publish_dependencies(store: ObjectStore | None = None) -> dict:
             deps.append({
                 "id": dep.id, "name": dep.name, "status": di.state if di else "OK",
                 "since": di.opened_at.isoformat() if di else None, "incident": di.id if di else None,
-                "message": f"Not available – {dep.owner_team or 'owner'} informed" if di else "",
+                "message": ((di.user_message or dep.user_message or f"Not available – {dep.owner_team or 'owner'} informed")
+                            if di else ""),
+                "eta": (di.eta or None) if di else None,
                 "used_by_bots": dep.used_by_bots,
             })
     doc = {"generated_at": datetime.now(UTC).isoformat(), "pilot_mode": pilot.get("pilot_mode"),

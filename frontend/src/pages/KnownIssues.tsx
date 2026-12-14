@@ -5,7 +5,8 @@ import { Badge, Button, Dropdown, Field, Input, MessageBar, MessageBarBody, Opti
 import { useCan } from "../api/auth";
 import { api, KnownIssue, KnownIssueDetail, KnownIssueList, KnownIssueStatus } from "../api/client";
 import { CATEGORY, STATE } from "./catalog";
-import { Empty, ErrorBar, JiraLink, Kpi, Masked } from "./common";
+import { Empty, ErrorBar, Hint, JiraLink, Kpi, Masked } from "./common";
+import { Match, MatchEditor } from "./MatchEditor";
 
 export const KI_STATUS: Record<KnownIssueStatus, { label: string; color: "warning" | "danger" | "success" | "subtle" }> = {
   proposed: { label: "Proposed – L2 to confirm", color: "warning" },
@@ -158,6 +159,7 @@ function KnownIssuePage({ id }: { id: number }) {
         )}
       </div>
       <FixPanel k={k} canAct={canAct} onDone={done} />
+      <Conditions k={k} canAct={canAct} onDone={done} />
       {canAct ? <Actions k={k} jiraEnabled={!!cfg.data?.jira_enabled} others={(cfg.data?.items ?? []).filter((o) => o.id !== k.id && o.bot === k.bot)}
                          onDone={done} onMerged={(into) => { done(); nav(`/incidents/known/${into}`); }} />
               : <div className="card muted">View only – confirming known issues and raising tickets is done by L2 (admin role).</div>}
@@ -346,6 +348,43 @@ function FixPanel({ k, canAct, onDone }: { k: KnownIssueDetail; canAct: boolean;
         <MessageBar intent="info"><MessageBarBody>
           Followed again here and a comment was added. Move <JiraLink k={act.data.jira_key} /> out of Done in Jira as well.
         </MessageBarBody></MessageBar>
+      )}
+    </div>
+  );
+}
+
+/** L2's own "this error belongs here too" conditions – checked before diagnosis, so a match costs no AI tokens. */
+function Conditions({ k, canAct, onDone }: { k: KnownIssueDetail; canAct: boolean; onDone: () => void }) {
+  const [list, setList] = useState<Match[]>(k.conditions ?? []);
+  const [open, setOpen] = useState(false);
+  const save = useMutation({ mutationFn: () => api.put(`/known-issues/${k.id}/conditions`, { conditions: list }),
+    onSuccess: () => { setOpen(false); onDone(); } });
+  const n = (k.conditions ?? []).length;
+  if (!canAct && !n) return null;
+  return (
+    <div className="card">
+      <div className="card-head">
+        <h3 style={{ margin: 0 }}>Match conditions <Hint text="Errors that match any of these join this known issue even when the wording differs. For a confirmed issue the user gets your workaround and the ticket key straight away – no AI cost." /></h3>
+        {canAct && !open && <Button size="small" onClick={() => { setList(k.conditions?.length ? k.conditions : [{ message_contains: [] }]); setOpen(true); }}>{n ? "Edit conditions" : "Add a condition"}</Button>}
+      </div>
+      {!open && (n ? <ul className="muted">{(k.conditions ?? []).map((c, i) => <li key={i}>{[...(c.exception_types ?? []), ...(c.message_contains ?? []).map((x) => `“${x}”`), c.message_regex && `/${c.message_regex}/`].filter(Boolean).join(" · ") || "…"}{c.tasks?.length ? ` (tasks: ${c.tasks.join(", ")})` : ""}</li>)}</ul>
+        : <p className="muted">None – incidents join only when the error is the same as the first one.</p>)}
+      {open && (
+        <>
+          {list.map((c, i) => (
+            <div key={i} style={{ marginBottom: 10 }}>
+              <div className="row"><b>Condition {i + 1}</b>
+                <Button size="small" appearance="subtle" onClick={() => setList(list.filter((_, j) => j !== i))}>Remove</Button></div>
+              <MatchEditor value={c} onChange={(m) => setList(list.map((x, j) => (j === i ? m : x)))} />
+            </div>
+          ))}
+          <div className="row">
+            <Button size="small" onClick={() => setList([...list, { message_contains: [] }])}>Add another</Button>
+            <Button appearance="primary" disabled={save.isPending} onClick={() => save.mutate()}>Save conditions</Button>
+            <Button appearance="subtle" onClick={() => setOpen(false)}>Cancel</Button>
+          </div>
+          <ErrorBar error={save.error} />
+        </>
       )}
     </div>
   );

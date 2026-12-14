@@ -201,7 +201,8 @@ function FollowUp({ detail }: { detail: Detail }) {
               <Button onClick={() => setClosing(false)}>Cancel</Button>
             </div>
           </div>
-        ) : <div style={{ marginTop: 12 }}><Button size="small" appearance="subtle" onClick={() => setClosing(true)}>Close by hand…</Button></div>
+        ) : <div style={{ marginTop: 12 }}><Button size="small" appearance="subtle" onClick={() => setClosing(true)}>Close by hand…</Button>
+          <Link to={`/intake/rules?from_incident=${detail.id}`} style={{ marginLeft: 12, fontSize: 13 }} title="Pre-fills a rule from this error, for the next time it happens">Make a rule from this</Link></div>
       )}
       <ErrorBar error={close.error} />
     </div>

@@ -110,3 +110,8 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
     </div>
   );
 }
+
+/** Callback ref: scroll an editor into view the first time it appears (not on every re-render). */
+export function scrollOnce(el: HTMLElement | null) {
+  if (el && !el.dataset.scrolled) { el.dataset.scrolled = "1"; el.scrollIntoView({ behavior: "smooth", block: "start" }); }
+}

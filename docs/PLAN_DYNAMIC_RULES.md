@@ -105,3 +105,22 @@ still inside Jan 30 if started now.
    (GenieGuard / task list), or only when a run fails? (GenieGuard is not built yet, so for now: only on failure.)
 3. Should a **declared** outage also block the **auto-rerun** of affected tasks until it is marked recovered?
    (Recommendation: yes.)
+
+---
+
+## Status: built (Dec 2026)
+
+| Plan item | Where |
+|---|---|
+| Systems, rules and versions in the database; YAML imported once on first start | `genie_ai/rules_store.py`, tables `systems`, `rules`, `knowledge_versions` |
+| Changes apply without a restart | every save rebuilds the triage engine's rule set (`triage/knowledge.py`) |
+| Safety on save: valid regex, no nested repetition like `(a+)+`, max 20 phrases × 300 chars, a timing test on recent incidents, no personal data (employee numbers, e-mails, ISINs …) | `rules_store.clean_rule / clean_system` |
+| Mark a system down / recovered with a user message and ETA – Genie L2 **and the system's outage contacts** (any console user listed on the system) | `POST /systems/{id}/declare`, `POST /outages/{id}/recover`; Incidents → Systems & outages |
+| A declared outage stops automatic reruns of every task that uses the system until it is marked recovered | `TriageEngine._decide_rerun` |
+| Known issues get L2 match conditions, checked **before** diagnosis: a confirmed issue answers with the workaround and ticket key, no AI cost | `known_issues.match_conditions`, `TriageEngine._known_issue`; Known issue page → Match conditions |
+| Rule builder with test against the last 30 days, order, on/off, history and "go back to this version" | Log intake → Known-error rules |
+| "Make a rule from this" on an incident | incident page, next to "Close by hand" |
+| Export from UAT / import to PROD with a preview of the differences (import: manager) | bottom of the rules page |
+
+Answer order for a failed run: **system outage → known issue (L2 conditions) → approved answer → rule → KB → AI → ticket offer.**
+`config/rules.yaml` and `config/dependencies.yaml` are now only the first-start seed; edit in the console afterwards.

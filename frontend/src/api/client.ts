@@ -209,6 +209,7 @@ export interface KnownIssue {
   fix_text: string; jira_resolution: string; previous_keys: string[]; fix_closed_at: string | null;
 }
 export interface KnownIssueDetail extends KnownIssue {
+  conditions?: import("../pages/MatchEditor").Match[];
   incidents: { id: number; created_at: string; task: string; state: string; source: string; title: string; user: string }[];
   affected_users: { user: string; runs: number; last_seen: string; tasks: string[] }[];
   user_ids_shown: boolean;

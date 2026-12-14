@@ -85,10 +85,80 @@ def _eligible(inc: Incident) -> bool:
 
 
 # ── matching ──────────────────────────────────────────────────────────────────────────
+# ── L2's own match conditions ("this error belongs to KI-12 too") ──────────────────────
+_cond_cache: list | None = None
+
+
+def reset_condition_cache() -> None:
+    global _cond_cache
+    _cond_cache = None
+
+
+def _conditions() -> list:
+    """[(ki_id, bot, status, [compiled conditions])] of the issues that have conditions; cached until a change."""
+    global _cond_cache
+    if _cond_cache is None:
+        from genie_ai.rules_store import compile_match
+
+        with session_scope() as db:
+            rows = db.execute(select(KnownIssue.id, KnownIssue.bot, KnownIssue.status, KnownIssue.conditions)
+                              .where(KnownIssue.status.in_(OPEN + AFTER_FIX))).all()
+        out = []
+        for ki_id, bot, status, conds in rows:
+            compiled = []
+            for c in conds or []:
+                try:
+                    compiled.append(compile_match(c))
+                except Exception:  # noqa: BLE001 – a broken condition never stops the intake
+                    log.error("known issue %s: condition skipped", ki_id)
+            if compiled:
+                out.append((ki_id, bot, status, compiled))
+        _cond_cache = out
+    return _cond_cache
+
+
+def match_conditions(*, bot: str, task: str = "", exception_type: str = "", message: str = "", text: str = "",
+                     failure_type: str = "", confirmed_only: bool = False) -> KnownIssue | None:
+    """The known issue whose L2 conditions match this error (newest first). Read-only."""
+    from genie_ai.rules_store import matches
+
+    if not get_settings().known_issues_enabled:
+        return None
+    for ki_id, ki_bot, status, compiled in sorted(_conditions(), key=lambda t: -t[0]):
+        if confirmed_only and status != "confirmed":
+            continue
+        for c in compiled:
+            if not c["bots"] and ki_bot and ki_bot != bot:
+                continue
+            if matches(c, exception_type=exception_type, message=message, text=text, failure_type=failure_type,
+                       bot=bot, task=task):
+                with session_scope() as db:
+                    ki = db.get(KnownIssue, ki_id)
+                    if ki is not None:
+                        db.expunge(ki)
+                    return ki
+    return None
+
+
 def find_for(inc: Incident) -> KnownIssue | None:
     """The open (or recently resolved) known issue this incident belongs to, if any. Read-only."""
     s = get_settings()
-    if not (s.known_issues_enabled and _eligible(inc)):
+    if not s.known_issues_enabled:
+        return None
+    if getattr(inc, "known_issue_id", None):  # the engine already matched L2's conditions
+        with session_scope() as db:
+            ki = db.get(KnownIssue, inc.known_issue_id)
+            if ki is not None:
+                db.expunge(ki)
+                return ki
+    if getattr(inc, "dependency_incident_id", None) is None:
+        hit = match_conditions(bot=inc.bot, task=getattr(inc, "task", "") or "",
+                               exception_type=inc.exception_type or "", message=inc.error_message or "",
+                               text=getattr(inc, "error_text", "") or inc.error_message or "",
+                               failure_type=getattr(inc, "failure_type", "") or "")
+        if hit is not None:
+            return hit
+    if not _eligible(inc):
         return None
     kind, key = _key(inc)
     since_resolved = utcnow() - timedelta(days=s.known_issue_regression_days)
@@ -651,6 +721,7 @@ def get(ki_id: int, show_users: bool = False) -> dict:
                                        key=lambda e: -e["runs"])
         out["user_ids_shown"] = show_users
         out["fix_check"] = fix_counts(db, ki_id)
+        out["conditions"] = list(k.conditions or [])
 
         jt = db.get(JiraTicket, k.jira_key) if k.jira_key else None
         out["jira"] = {"status": jt.status, "assignee": bool(jt.assignee), "resolution": jt.resolution} if jt else None

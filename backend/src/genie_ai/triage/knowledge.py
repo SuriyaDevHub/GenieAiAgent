@@ -1,15 +1,20 @@
-"""Known-error rules and the dependency registry (config/rules.yaml, config/dependencies.yaml)."""
+"""Known-error rules and the system (dependency) registry.
+
+They live in the database and are edited by L2 in the console (genie_ai.rules_store). config/rules.yaml and
+config/dependencies.yaml are the one-time seed; when the database cannot be read (unit tests without a database),
+the YAML files are used directly.
+"""
 
 from __future__ import annotations
 
+import logging
 import re
 import threading
 from dataclasses import dataclass, field
-from pathlib import Path
-
-import yaml
 
 from genie_ai.config import Settings
+
+log = logging.getLogger(__name__)
 
 CATEGORIES = ("EXTERNAL_DEPENDENCY", "ENVIRONMENT", "ACCESS", "DATA", "BOT_DEFECT", "UNKNOWN")
 
@@ -25,11 +30,20 @@ class Rule:
     dependency: str = ""
     on_correlation: str = ""
     description: str = ""
-    exception_types: list[str] = field(default_factory=list)
-    message_re: re.Pattern | None = None
-    text_re: re.Pattern | None = None
-    failure_type: str = ""
-    bots: list[str] = field(default_factory=list)
+    match: dict = field(default_factory=dict)  # as stored (see rules_store)
+    compiled: dict = field(default_factory=dict)
+
+    @property
+    def exception_types(self) -> list[str]:
+        return list(self.match.get("exception_types") or [])
+
+    @property
+    def failure_type(self) -> str:
+        return self.match.get("failure_type", "")
+
+    @property
+    def bots(self) -> list[str]:
+        return list(self.match.get("bots") or [])
 
 
 @dataclass
@@ -41,9 +55,13 @@ class Dependency:
     used_by_bots: list[str] = field(default_factory=list)
     evidence: list[re.Pattern] = field(default_factory=list)
     also_requires_correlation: bool = False
+    outage_contacts: list[str] = field(default_factory=list)
+    user_message: str = ""
+    user_steps: list[str] = field(default_factory=list)
+    data: dict = field(default_factory=dict)
 
     def used_by(self, bot: str, task: str = "") -> bool:
-        """used_by_bots entries are a bot ("IM") or one task of it ("IM/DMDS Bond Set-up"); empty = every bot."""
+        """used_by entries are a bot ("IM") or one task of it ("IM/DMDS Bond Set-up"); empty = every bot."""
         if not self.used_by_bots:
             return True
         names = {b.lower() for b in self.used_by_bots}
@@ -52,76 +70,84 @@ class Dependency:
     def evidence_in(self, raw_text: str) -> bool:
         return any(p.search(raw_text) for p in self.evidence)
 
-
-def _type_matches(exception_type: str, wanted: str) -> bool:
-    if "." in wanted:
-        return exception_type == wanted
-    return exception_type == wanted or exception_type.endswith("." + wanted)
+    def may_declare(self, user_id: str) -> bool:
+        return bool(user_id) and user_id.lower() in {c.lower() for c in self.outage_contacts}
 
 
-def _load_rules(path: Path) -> list[Rule]:
-    if not path.exists():
-        return []
-    rules: list[Rule] = []
-    seen: set[str] = set()
-    for i, r in enumerate(yaml.safe_load(path.read_text(encoding="utf-8")) or []):
+def make_rule(rid: str, data: dict) -> Rule:
+    from genie_ai.rules_store import compile_match
+
+    cat = str(data.get("category", "")).upper()
+    if cat not in CATEGORIES:
+        raise ValueError(f"rule {rid} has unknown category {cat!r}")
+    m = data.get("match") or {}
+    return Rule(id=rid, category=cat, title=data.get("title", ""), message=data.get("message", ""),
+                user_steps=list(data.get("user_steps") or []), rerun_safe=bool(data.get("rerun_safe")),
+                dependency=data.get("dependency", ""), on_correlation=str(data.get("on_correlation", "")).upper(),
+                description=data.get("description", ""), match=m, compiled=compile_match(m))
+
+
+def make_dependency(did: str, data: dict) -> Dependency:
+    from genie_ai.rules_store import phrases_re
+
+    ev = [p for p in [phrases_re(data.get("contains") or [])] if p] + [re.compile(x) for x in data.get("regex") or []]
+    return Dependency(id=did, name=data.get("name") or did, owner_team=data.get("owner_team", ""),
+                      owner_email=data.get("owner_email", ""), used_by_bots=list(data.get("used_by") or []),
+                      evidence=ev, also_requires_correlation=bool(data.get("needs_correlation")),
+                      outage_contacts=list(data.get("outage_contacts") or []),
+                      user_message=data.get("user_message", ""), user_steps=list(data.get("user_steps") or []),
+                      data=data)
+
+
+class Knowledge:
+    def __init__(self, rules: list[Rule], dependencies: list[Dependency], source: str = "database"):
+        self.rules = rules
+        self.dependencies = {d.id: d for d in dependencies}
+        self.source = source
+
+    def match_rule(self, *, exception_type: str, message: str, text: str, failure_type: str, bot: str,
+                   task: str = "") -> Rule | None:
+        from genie_ai.rules_store import matches
+
+        for r in self.rules:
+            if matches(r.compiled, exception_type=exception_type, message=message, text=text,
+                       failure_type=failure_type, bot=bot, task=task):
+                return r
+        return None
+
+
+def _from_yaml(settings: Settings) -> Knowledge:
+    from genie_ai.rules_store import _rule_from_yaml, _system_from_yaml, _yaml
+
+    rules, seen = [], set()
+    for i, r in enumerate(_yaml(settings.config_dir / "rules.yaml")):
         rid = str(r.get("id") or f"rule_{i}")
         if rid in seen:
             raise ValueError(f"rules.yaml: duplicate id {rid}")
         seen.add(rid)
-        cat = str(r.get("category", "")).upper()
-        if cat not in CATEGORIES:
-            raise ValueError(f"rules.yaml: rule {rid} has unknown category {cat!r}")
-        m = r.get("match") or {}
-        types = m.get("exception_type") or []
-        rules.append(Rule(
-            id=rid, category=cat, title=r.get("title", ""), message=r.get("message", ""),
-            user_steps=list(r.get("user_steps") or []), rerun_safe=bool(r.get("rerun_safe", False)),
-            dependency=r.get("dependency", ""), on_correlation=str(r.get("on_correlation", "")).upper(),
-            description=r.get("description", ""),
-            exception_types=[types] if isinstance(types, str) else list(types),
-            message_re=re.compile(m["message_regex"]) if m.get("message_regex") else None,
-            text_re=re.compile(m["text_regex"]) if m.get("text_regex") else None,
-            failure_type=m.get("failure_type", ""), bots=list(m.get("bots") or []),
-        ))
-    return rules
+        rules.append(make_rule(rid, _rule_from_yaml(r)))
+    deps = [make_dependency(d["id"], _system_from_yaml(d)) for d in _yaml(settings.config_dir / "dependencies.yaml")]
+    return Knowledge(rules, deps, source="yaml")
 
 
-def _load_dependencies(path: Path) -> list[Dependency]:
-    if not path.exists():
-        return []
-    out = []
-    for d in yaml.safe_load(path.read_text(encoding="utf-8")) or []:
-        out.append(Dependency(
-            id=d["id"], name=d.get("name", d["id"]), owner_team=d.get("owner_team", ""),
-            owner_email=d.get("owner_email", ""),
-            used_by_bots=list(d.get("used_by_bots") or []),
-            evidence=[re.compile(e) for e in d.get("evidence") or []],
-            also_requires_correlation=bool(d.get("also_requires_correlation", False)),
-        ))
-    return out
+def _from_db(settings: Settings) -> Knowledge:
+    from genie_ai.rules_store import load_rows, seed_if_needed
 
-
-class Knowledge:
-    def __init__(self, rules: list[Rule], dependencies: list[Dependency]):
-        self.rules = rules
-        self.dependencies = {d.id: d for d in dependencies}
-
-    def match_rule(self, *, exception_type: str, message: str, text: str, failure_type: str, bot: str) -> Rule | None:
-        for r in self.rules:
-            if r.bots and bot not in r.bots:
-                continue
-            if r.failure_type and failure_type.upper() != r.failure_type.upper():
-                continue
-            if r.exception_types and not any(_type_matches(exception_type, t) for t in r.exception_types):
-                continue
-            if r.message_re and not r.message_re.search(message):
-                continue
-            if r.text_re and not r.text_re.search(text):
-                continue
-            if r.exception_types or r.message_re or r.text_re or r.failure_type:
-                return r
-        return None
+    seed_if_needed(settings)
+    rule_rows, system_rows = load_rows()
+    rules = []
+    for rid, data in rule_rows:
+        try:
+            rules.append(make_rule(rid, data))
+        except (ValueError, re.error) as e:  # never let one broken row stop the intake
+            log.error("rule %s skipped: %s", rid, e)
+    deps = []
+    for did, data in system_rows:
+        try:
+            deps.append(make_dependency(did, data))
+        except re.error as e:
+            log.error("system %s skipped: %s", did, e)
+    return Knowledge(rules, deps)
 
 
 _lock = threading.Lock()
@@ -132,6 +158,9 @@ def get_knowledge(settings: Settings, reload: bool = False) -> Knowledge:
     global _knowledge
     with _lock:
         if _knowledge is None or reload:
-            _knowledge = Knowledge(_load_rules(settings.config_dir / "rules.yaml"),
-                                   _load_dependencies(settings.config_dir / "dependencies.yaml"))
+            try:
+                _knowledge = _from_db(settings)
+            except Exception as e:  # noqa: BLE001 – no database yet (unit tests, first start before init_db)
+                log.warning("rules from the database not available (%s) – using the YAML files", type(e).__name__)
+                _knowledge = _from_yaml(settings)
         return _knowledge

@@ -48,12 +48,19 @@ POLICY: list[tuple[set[str], re.Pattern[str], str]] = [
     ({"POST"}, re.compile(r"^/intake/(poll|simulate-submission/\d+)$"), "admin"),
     ({"GET"}, re.compile(r"^/intake/status$"), "admin"),
     ({"GET", "POST"}, re.compile(r"^/intake/fetch/(config|scan|process|job)$"), "admin"),
-    ({"POST"}, re.compile(r"^/(dependencies/[^/]+/declare|dependency-incidents/\d+/recover)$"), "admin"),
+    # marking a system down / recovered: L2 or the system's outage contacts – checked in the handler
+    ({"POST"}, re.compile(r"^/(dependencies/[^/]+/declare|dependency-incidents/\d+/recover)$"), "viewer"),
+    ({"POST"}, re.compile(r"^/(systems/[^/]+/declare|outages/\d+/recover)$"), "viewer"),
+    ({"GET"}, re.compile(r"^/systems(/[^/]+/versions)?$"), "viewer"),
+    ({"PUT", "POST"}, re.compile(r"^/systems/[^/]+(/active|/restore/\d+)?$"), "admin"),
+    ({"GET"}, re.compile(r"^/(rules|rules-export|rules/[^/]+/versions|rules/draft-from-incident/\d+)$"), "admin"),
+    ({"PUT", "POST"}, re.compile(r"^/rules/(reorder|test|[^/]+(/active|/restore/\d+)?)$"), "admin"),
+    ({"PUT"}, re.compile(r"^/known-issues/\d+/conditions$"), "admin"),
     ({"GET"}, re.compile(r"^/triage/rules$"), "admin"),
     ({"GET", "POST"}, re.compile(r"^/(integrations/|notifications)"), "admin"),
     ({"GET"}, re.compile(r"^/jira/tickets$"), "admin"),
     ({"GET"}, re.compile(r"^/audit$"), "admin"),
-    # manager: everything else – /kb/* (imports, Jira, AI extraction, documents, embeddings, index), /pilot/*, /reports/*, /triage/reload
+    # manager: everything else – /rules-import (UAT → PROD), /kb/* (imports, Jira, AI extraction, documents, embeddings, index), /pilot/*, /reports/*, /triage/reload
 ]
 
 

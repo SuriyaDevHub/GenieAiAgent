@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 
 from genie_ai.api.deps import User, current_user, sees_user_ids
+from genie_ai.api.routers.rules import DeclareIn, declare_outage, recover_outage
 from genie_ai.config import get_settings
 from genie_ai.db import (
     DependencyIncident,
@@ -29,7 +30,6 @@ from genie_ai.intake.processor import (
     IntakeError,
     answered_by,
     process_run,
-    publish_dependencies,
 )
 from genie_ai.triage.knowledge import CATEGORIES, get_knowledge
 from genie_ai.triage.llm import tokens_used_today
@@ -447,7 +447,7 @@ def dependencies() -> dict:
     with session_scope() as s:
         dis = [{"id": d.id, "dependency_id": d.dependency_id, "state": d.state, "source": d.source,
                 "opened_at": d.opened_at, "recovered_at": d.recovered_at, "affected_runs": d.affected_runs,
-                "note": d.note, "opened_by": d.opened_by}
+                "note": d.note, "opened_by": d.opened_by, "user_message": d.user_message, "eta": d.eta}
                for d in s.scalars(select(DependencyIncident).order_by(DependencyIncident.id.desc()).limit(50))]
     return {"registry": [{"id": d.id, "name": d.name, "owner_team": d.owner_team, "used_by_bots": d.used_by_bots,
                           "also_requires_correlation": d.also_requires_correlation}
@@ -455,48 +455,14 @@ def dependencies() -> dict:
             "incidents": dis}
 
 
-class DeclareIn(BaseModel):
-    note: str = Field("", max_length=500)
-
-
 @router.post("/dependencies/{dep_id}/declare")
 def declare(dep_id: str, body: DeclareIn, user: User = Depends(current_user)) -> dict:
-    if dep_id not in get_knowledge(get_settings()).dependencies:
-        raise HTTPException(404, "Unknown dependency")
-    with session_scope() as s:
-        di = s.scalar(select(DependencyIncident).where(DependencyIncident.dependency_id == dep_id,
-                                                       DependencyIncident.state.in_(["OPEN", "SUSPECTED"])))
-        new = di is None
-        if di is None:
-            di = DependencyIncident(dependency_id=dep_id, state="OPEN", source="manual", note=body.note,
-                                    opened_by=user.id)
-            s.add(di)
-        else:
-            di.state = "OPEN"
-        s.flush()
-        audit(s, user.id, "dependency.declared", "dependency_incident", di.id, dependency=dep_id)
-        di_id = di.id
-    publish_dependencies()
-    if new:
-        from genie_ai.notify import events
-
-        events.outage_opened(di_id)
-    return {"id": di_id}
+    return declare_outage(dep_id, body, user)
 
 
 @router.post("/dependency-incidents/{di_id}/recover")
 def recover(di_id: int, user: User = Depends(current_user)) -> dict:
-    with session_scope() as s:
-        di = s.get(DependencyIncident, di_id)
-        if di is None:
-            raise HTTPException(404, "Not found")
-        di.state, di.recovered_at = "RECOVERED", utcnow()
-        audit(s, user.id, "dependency.recovered", "dependency_incident", di_id, dependency=di.dependency_id)
-    publish_dependencies()
-    from genie_ai.notify import events
-
-    events.outage_recovered(di_id)
-    return {"id": di_id, "state": "RECOVERED"}
+    return recover_outage(di_id, user)
 
 
 # ── usage & rules ────────────────────────────────────────────────────────────────────
@@ -541,8 +507,8 @@ def rules() -> dict:
     k = get_knowledge(get_settings())
     return {"rules": [{"id": r.id, "category": r.category, "title": r.title, "description": r.description,
                        "exception_types": r.exception_types,
-                       "message_regex": r.message_re.pattern if r.message_re else "",
-                       "text_regex": r.text_re.pattern if r.text_re else "", "failure_type": r.failure_type,
+                       "message_regex": r.match.get("message_regex", ""), "message_contains": r.match.get("message_contains", []),
+                       "text_regex": r.match.get("text_regex", ""), "failure_type": r.failure_type,
                        "rerun_safe": r.rerun_safe, "dependency": r.dependency, "user_steps": r.user_steps}
                       for r in k.rules]}
 

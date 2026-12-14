@@ -243,6 +243,8 @@ class KnownIssue(Base):
     jira_resolution: Mapped[str | None] = mapped_column(String(100), nullable=True)  # Fixed, Done, Won't Do …
     previous_keys: Mapped[list | None] = mapped_column(JSON, nullable=True)  # earlier tickets (regressions)
     fix_closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # verified
+    # extra match conditions added by L2 (same builder as rules): [{"exception_types": [...], "message_contains": [...]}]
+    conditions: Mapped[list] = mapped_column(JSON, default=list)
 
 
 class TicketRequest(Base):
@@ -330,6 +332,49 @@ class DirectoryEntry(Base):
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class SystemDef(Base):
+    """A system the bots depend on (was config/dependencies.yaml). Edited by L2 in the console."""
+
+    __tablename__ = "systems"
+
+    id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    data: Mapped[dict] = mapped_column(JSON)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    updated_by: Mapped[str] = mapped_column(String(100), default="system")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RuleDef(Base):
+    """A known-error rule (was config/rules.yaml). Checked in `position` order; first match wins."""
+
+    __tablename__ = "rules"
+
+    id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    position: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    data: Mapped[dict] = mapped_column(JSON)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    updated_by: Mapped[str] = mapped_column(String(100), default="system")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class KnowledgeVersion(Base):
+    """Every saved version of a rule or system – who, when, what (roll back = save an old version again)."""
+
+    __tablename__ = "knowledge_versions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10), index=True)  # rule | system
+    item_id: Mapped[str] = mapped_column(String(100), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    data: Mapped[dict] = mapped_column(JSON)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    action: Mapped[str] = mapped_column(String(20), default="saved")  # seeded | created | saved | disabled | restored
+    changed_by: Mapped[str] = mapped_column(String(100), default="system")
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class ControlSetting(Base):
     """Runtime switches Prod Support can change without a restart (pilot mode, kill switches)."""
 
@@ -380,6 +425,8 @@ class DependencyIncident(Base):
     affected_runs: Mapped[int] = mapped_column(Integer, default=0)
     note: Mapped[str] = mapped_column(Text, default="")
     opened_by: Mapped[str] = mapped_column(String(100), default="system")
+    user_message: Mapped[str] = mapped_column(Text, default="")  # what users are told while it is down (declared)
+    eta: Mapped[str] = mapped_column(String(100), default="")  # expected back, as typed ("15:00", "end of day")
 
 
 class TokenUsage(Base):

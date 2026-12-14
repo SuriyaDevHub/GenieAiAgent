@@ -12,6 +12,7 @@ The AI only advises: an AI answer never triggers an automatic rerun or ticket on
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import asdict, dataclass, field
 from datetime import timedelta
@@ -21,7 +22,7 @@ from sqlalchemy import func, select
 from genie_ai.config import Settings
 from genie_ai.db import DependencyIncident, Incident, Run, TokenUsage, VerifiedAnswer, session_scope, utcnow
 from genie_ai.masking.masker import LeakBlocked
-from genie_ai.triage.knowledge import Dependency, Knowledge, Rule
+from genie_ai.triage.knowledge import CATEGORIES, Dependency, Knowledge, Rule
 from genie_ai.triage.llm import BudgetExceeded, LlmClient
 
 DEFAULT_TEXT = {
@@ -38,6 +39,7 @@ DEFAULT_TEXT = {
                 "We could not identify the cause automatically. Please review the prepared ticket and submit it."),
 }
 TICKET_CATEGORIES = {"BOT_DEFECT", "UNKNOWN"}
+log = logging.getLogger(__name__)
 
 
 LEAK_NOTE = "leak gate blocked the AI call"
@@ -104,6 +106,7 @@ class Decision:
     owner: str = ""
     dependency: Dependency | None = None
     dependency_incident_id: int | None = None
+    known_issue_id: int | None = None
     rerun_safe: bool = False
     technical_summary: str = ""
     similar: list[dict] = field(default_factory=list)
@@ -129,11 +132,15 @@ class TriageEngine:
     # ── public ───────────────────────────────────────────────────────────────────────
     def triage(self, inp: TriageInput) -> Decision:
         rule = self.k.match_rule(exception_type=inp.exception_type, message=inp.message,
-                                 text=inp.error_text or inp.message, failure_type=inp.failure_type, bot=inp.bot)
+                                 text=inp.error_text or inp.message, failure_type=inp.failure_type, bot=inp.bot,
+                                 task=inp.task)
         trace: list[str] = []
         d = self._dependency(inp, rule)
         if d is None:
             trace.append("no outage of a system this task uses")
+            d = self._known_issue(inp)
+        if d is None:
+            trace.append("no known issue condition matched")
             d = self._verified(inp)
         if d is None:
             trace.append("no L2-approved answer for this exact error")
@@ -145,6 +152,28 @@ class TriageEngine:
         self._decide_rerun(inp, d)
         self._decide_ticket(inp, d)
         return d
+
+    # ── 2. known issue (L2's own conditions, confirmed issues only) ──────────────────────
+    def _known_issue(self, inp: TriageInput) -> Decision | None:
+        from genie_ai import known_issues
+
+        try:
+            ki = known_issues.match_conditions(bot=inp.bot, task=inp.task, exception_type=inp.exception_type,
+                                               message=inp.message, text=inp.error_text or inp.message,
+                                               failure_type=inp.failure_type, confirmed_only=True)
+        except Exception as e:  # noqa: BLE001 – no database (unit tests) or a broken condition: carry on
+            log.debug("known-issue conditions not checked: %s", type(e).__name__)
+            return None
+        if ki is None:
+            return None
+        cat = ki.category if ki.category in CATEGORIES else "UNKNOWN"
+        steps = [ki.workaround] if ki.workaround else []
+        return Decision(
+            category=cat, source="known_issue", verified=True, confidence=1.0,
+            title=ki.title or f"Known issue KI-{ki.id}",
+            message="This error is a known issue that Genie L2 support is already handling.",
+            user_steps=steps, rerun_safe=False, known_issue_id=ki.id,
+            notes=[f"known issue KI-{ki.id} – L2 condition matched"])
 
     # ── 1. dependency ────────────────────────────────────────────────────────────────
     def _dependency(self, inp: TriageInput, rule: Rule | None) -> Decision | None:
@@ -161,7 +190,8 @@ class TriageEngine:
             points_at = di.dependency_id in evidence or di.dependency_id in linked or (
                 rule is not None and rule.category == "EXTERNAL_DEPENDENCY")
             if points_at:
-                return self._dep_decision(self.k.dependencies[di.dependency_id], di.id, rule, "open outage")
+                return self._dep_decision(self.k.dependencies[di.dependency_id], di.id, rule,
+                                         "declared outage" if di.source == "manual" else "open outage", di)
 
         # b) clear evidence in the log for a dependency that does not need correlation
         for dep_id in evidence:
@@ -183,13 +213,20 @@ class TriageEngine:
                 return d
         return None
 
-    def _dep_decision(self, dep: Dependency, di_id: int | None, rule: Rule | None, why: str) -> Decision:
+    def _dep_decision(self, dep: Dependency, di_id: int | None, rule: Rule | None, why: str,
+                      di: DependencyIncident | None = None) -> Decision:
+        # most specific message wins: what L2 / the outage contact wrote when declaring it → the system's own text
+        message = (getattr(di, "user_message", "") or dep.user_message
+                   or (f"The bot stopped because {dep.name} is not working at the moment. This is not a problem with "
+                       f"the bot or your PC. {dep.owner_team or 'The owning team'} is informed."))
+        eta = getattr(di, "eta", None)
+        if eta:
+            message += f" Expected back: {eta}."
         return Decision(
             category="EXTERNAL_DEPENDENCY", source="dependency", verified=True, confidence=1.0,
             title=f"{dep.name} is not available – not a bot problem",
-            message=(f"The bot stopped because {dep.name} is not working at the moment. This is not a problem with "
-                     f"the bot or your PC. {dep.owner_team or 'The owning team'} is informed."),
-            user_steps=["No action needed – we will tell you when it is back"],
+            message=message,
+            user_steps=dep.user_steps or ["No action needed – we will tell you when it is back"],
             rule_id=rule.id if rule else "", owner=dep.owner_team, dependency=dep, dependency_incident_id=di_id,
             rerun_safe=True, notes=[f"dependency: {why}"],
         )
@@ -385,11 +422,20 @@ class TriageEngine:
         if d.category == "EXTERNAL_DEPENDENCY" and d.dependency_incident_id:
             d.rerun = {"allowed": True, "mode": "on_recovery", "delay_s": 60,
                        "reason": "Rerun automatically when the system is back."}
+        elif down := self._down_systems_for(inp):
+            # a declared / detected outage of a system this task uses: an automatic rerun now would fail again
+            d.rerun = {"allowed": False, "mode": "on_recovery", "delay_s": 60,
+                       "reason": f"{', '.join(down)} is down at the moment – rerun when it is back."}
         elif inp.mode == "unattended":
             d.rerun = {"allowed": True, "mode": "auto", "delay_s": 120, "reason": "Safe temporary problem."}
         else:
             d.rerun = {"allowed": True, "mode": "offer", "delay_s": 0,
                        "reason": "Follow the steps, then click Rerun."}
+
+    def _down_systems_for(self, inp: TriageInput) -> list[str]:
+        deps = {d.id: d for d in self.k.dependencies.values() if d.used_by(inp.bot, inp.task)}
+        return sorted({deps[di.dependency_id].name for di in self._open_dependency_incidents(list(deps))
+                       if di.state == "OPEN"})
 
     def _decide_ticket(self, inp: TriageInput, d: Decision) -> None:
         repeat = bool(inp.parent_run_id) and self._parent_same_signature(inp)
