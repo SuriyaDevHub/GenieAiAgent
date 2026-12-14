@@ -23,7 +23,7 @@ from genie_ai.triage.engine import LEAK_NOTE
 router = APIRouter(tags=["dashboard"])
 
 # answer source → dashboard group (≤ 5 groups so the trend chart stays readable)
-SOURCE_GROUP = {"rule": "known", "verified": "known", "dependency": "outage", "history": "history", "ai": "ai",
+SOURCE_GROUP = {"rule": "known", "verified": "known", "dependency": "outage", "history": "history", "kb": "history", "ai": "ai",
                 "none": "none"}
 NON_DEFECT = {"EXTERNAL_DEPENDENCY", "ENVIRONMENT", "ACCESS", "DATA"}
 

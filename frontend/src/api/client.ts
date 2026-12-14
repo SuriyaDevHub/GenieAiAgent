@@ -142,6 +142,8 @@ export interface IncidentSummary {
   rerun: { allowed?: boolean; mode?: string; reason?: string }; ticket: { recommended?: boolean; auto_submit?: boolean };
   tokens: number; cost_usd: number; duration_ms: number;
   review_verdict?: string;
+  answered_by?: string;
+  trace?: string[];
   known_issue_id?: number | null; known_issue?: { id: number; jira_key: string } | null;
 }
 

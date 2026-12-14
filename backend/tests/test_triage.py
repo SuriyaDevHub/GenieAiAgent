@@ -206,3 +206,47 @@ def test_engine_rule_beats_llm():
     d = eng.triage(TriageInput(run_id="x" * 10, bot="B", exception_type="System.IO.FileNotFoundException",
                                message="Could not find file <PATH>"))
     assert d.rule_id == "FILE_NOT_FOUND" and seen == []
+
+
+def _hit(tier: str, score: float = 0.95) -> dict:
+    return {"jira_key": "GIAT-123", "score": score, "tier": tier, "exception_type": "System.ArgumentOutOfRangeException",
+            "text": "Summary: split failed\nRoot cause: empty allocation list\n"
+                    "Resolution: Re-upload the allocation file with at least one row. Then rerun the task."}
+
+
+def test_approved_kb_fix_answers_without_a_rule_and_skips_the_ai():
+    seen: list = []
+    eng = _llm_engine(GOOD, seen=seen)
+    eng.searcher = lambda q, k: [_hit("A")]
+    d = eng.triage(TriageInput(run_id="k" * 10, bot="B", exception_type="System.ArgumentOutOfRangeException",
+                               message="Index was out of range"))
+    assert d.source == "kb" and d.kb_key == "GIAT-123" and seen == []  # no AI call
+    assert d.user_steps[0].startswith("Re-upload the allocation file")
+    assert not d.ticket["recommended"] and d.rerun["mode"] == "offer"
+    assert "no known-error rule matched" in d.trace
+
+
+def test_unapproved_kb_fix_goes_to_the_ai_as_context_and_says_why():
+    seen: list = []
+    eng = _llm_engine(GOOD, seen=seen)
+    eng.searcher = lambda q, k: [_hit("B")]
+    d = eng.triage(TriageInput(run_id="m" * 10, bot="B", exception_type="System.ArgumentOutOfRangeException",
+                               message="Index was out of range"))
+    assert d.source == "ai" and d.kb_key == "GIAT-123" and len(seen) == 1
+    assert any("not approved (Tier B)" in t for t in d.trace)
+    from genie_ai.intake.processor import answered_by
+
+    assert answered_by(d.source, d.kb_key) == "AI + KB" and answered_by("kb", "GIAT-1") == "KB – GIAT-1"
+
+
+def test_kb_not_loaded_is_recorded():
+    from genie_ai.triage.engine import KbUnavailable
+
+    def down(q, k):
+        raise KbUnavailable("index v3 not loaded: no snapshot")
+
+    eng = _llm_engine(GOOD)
+    eng.searcher = down
+    d = eng.triage(TriageInput(run_id="n" * 10, bot="B", exception_type="System.ArgumentOutOfRangeException",
+                               message="Index was out of range"))
+    assert any(t.startswith("KB not available: index v3") for t in d.trace)

@@ -226,6 +226,7 @@ def build_status(run_id: str, d: Decision) -> dict:
         "schema": 1, "run_id": run_id, "state": "DIAGNOSED", "generated_at": datetime.now(UTC).isoformat(),
         "category": d.category, "owner": d.owner or _owner(d.category), "source": d.source,
         "verified": d.verified, "ai_generated": d.source == "ai",
+        "answered_by": answered_by(d.source, d.kb_key), "trace": d.trace[:8], "kb_key": d.kb_key,
         "title": d.title, "message": d.message, "user_steps": d.user_steps[:5],
         "dependency_incident": dep,
         "rerun": d.rerun, "ticket": d.ticket,
@@ -244,7 +245,7 @@ def _owner(category: str) -> str:
 def _initial_state(source: str, status_doc: dict) -> str:
     """A trusted answer (rule, L2-approved, outage, verified past fix) needs no L2 check: it waits for the rerun.
     AI suggestions, unidentified errors and runs that need a ticket wait for L2 (DIAGNOSED)."""
-    trusted = source in ("rule", "verified", "dependency", "history")
+    trusted = source in ("rule", "verified", "dependency", "history", "kb", "known_issue")
     return "AWAITING_RERUN" if trusted and not (status_doc.get("ticket") or {}).get("recommended") else "DIAGNOSED"
 
 
@@ -283,3 +284,16 @@ def _int(v) -> int | None:
         return int(v)
     except (TypeError, ValueError):
         return None
+
+
+ANSWERED_BY = {"dependency": "System outage", "known_issue": "Known issue (L2)", "verified": "Approved answer",
+               "rule": "Known-error rule", "kb": "KB", "history": "KB", "ai": "AI", "none": "No answer"}
+
+
+def answered_by(source: str, kb_key: str = "") -> str:
+    """One readable label for who answered an incident (stored in the status document, shown everywhere)."""
+    if source in ("kb", "history"):
+        return f"KB – {kb_key}" if kb_key else "KB"
+    if source == "ai" and kb_key:
+        return "AI + KB"
+    return ANSWERED_BY.get(source, source)

@@ -25,7 +25,12 @@ from genie_ai.db import (
 )
 from genie_ai.intake import log_scan
 from genie_ai.intake.poller import poller
-from genie_ai.intake.processor import IntakeError, process_run, publish_dependencies
+from genie_ai.intake.processor import (
+    IntakeError,
+    answered_by,
+    process_run,
+    publish_dependencies,
+)
 from genie_ai.triage.knowledge import CATEGORIES, get_knowledge
 from genie_ai.triage.llm import tokens_used_today
 
@@ -46,6 +51,8 @@ def _summary(i: Incident, r: Run | None, show_user: bool = True) -> dict:
         "tokens": i.tokens_in + i.tokens_out, "cost_usd": i.cost_usd, "duration_ms": i.duration_ms,
         "known_issue_id": i.known_issue_id, "known_issue": i.decision.get("known_issue"),
         "review_verdict": i.review_verdict or "",
+        "answered_by": i.decision.get("answered_by") or answered_by(i.source, i.decision.get("kb_key", "")),
+        "trace": i.decision.get("trace", []),
     }
 
 

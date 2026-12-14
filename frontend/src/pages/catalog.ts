@@ -10,8 +10,8 @@ export const CATEGORY: Record<Category, { label: string; color: "danger" | "warn
 };
 
 export const SOURCE: Record<string, string> = {
-  dependency: "Outage", verified: "Verified answer", rule: "Rule", history: "Past ticket", ai: "AI (not verified)",
-  none: "No answer",
+  dependency: "System outage", verified: "Approved answer", rule: "Known-error rule", history: "KB", kb: "KB",
+  ai: "AI (not verified)", none: "No answer", known_issue: "Known issue (L2)",
 };
 
 export const RERUN: Record<string, string> = {
@@ -81,3 +81,12 @@ export const TERMS = {
   proven: "Proven = a user's rerun succeeded after following this answer. Switched off automatically after 3 failed reruns.",
   shadow: "Shadow mode: the AI works on every failure, but users are not shown anything yet.",
 };
+
+/** Colour of the "Answered by" badge: trusted (green), KB (blue), AI (amber), nothing (red). */
+export function answeredColor(label: string): "success" | "brand" | "warning" | "danger" | "informative" {
+  if (label.startsWith("KB")) return "brand";
+  if (label.startsWith("AI")) return "warning";
+  if (label === "No answer") return "danger";
+  if (label.startsWith("System outage")) return "informative";
+  return "success";
+}

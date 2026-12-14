@@ -113,6 +113,9 @@ class Decision:
     notes: list[str] = field(default_factory=list)
     rerun: dict = field(default_factory=dict)
     ticket: dict = field(default_factory=dict)
+    # why the earlier steps did not answer (shown as "Answered by … because …")
+    trace: list[str] = field(default_factory=list)
+    kb_key: str = ""  # Jira key of the past ticket that answered (source "kb") or was given to the AI as context
 
 
 class TriageEngine:
@@ -127,8 +130,18 @@ class TriageEngine:
     def triage(self, inp: TriageInput) -> Decision:
         rule = self.k.match_rule(exception_type=inp.exception_type, message=inp.message,
                                  text=inp.error_text or inp.message, failure_type=inp.failure_type, bot=inp.bot)
-        d = (self._dependency(inp, rule) or self._verified(inp) or self._rule(rule)
-             or self._history_or_ai(inp))
+        trace: list[str] = []
+        d = self._dependency(inp, rule)
+        if d is None:
+            trace.append("no outage of a system this task uses")
+            d = self._verified(inp)
+        if d is None:
+            trace.append("no L2-approved answer for this exact error")
+            d = self._rule(rule)
+        if d is None:
+            trace.append("no known-error rule matched")
+            d = self._history_or_ai(inp, trace)
+        d.trace = trace + d.trace
         self._decide_rerun(inp, d)
         self._decide_ticket(inp, d)
         return d
@@ -253,7 +266,7 @@ class TriageEngine:
                         notes=[f"rule {rule.id}"])
 
     # ── 4/5. history, then AI ────────────────────────────────────────────────────────
-    def _history_or_ai(self, inp: TriageInput) -> Decision:
+    def _history_or_ai(self, inp: TriageInput, trace: list[str]) -> Decision:
         similar: list[dict] = []
         notes: list[str] = []
         if self.searcher is not None:
@@ -269,25 +282,37 @@ class TriageEngine:
                                self.s.task_match_boost)
 
         top = similar[0] if similar else None
-        if top and top["score"] >= self.s.high_confidence_threshold:
+        high = self.s.high_confidence_threshold
+        kb_note = next((n for n in notes if n.startswith("KB not available")), "")
+        if kb_note:
+            trace.append(kb_note)
+        elif top is None:
+            trace.append("KB: no similar past ticket")
+        elif top["score"] < high:
+            trace.append(f"KB: best match {top['jira_key']} scored {top['score']:.2f} (needs {high:.2f})")
+        elif top.get("tier") != "A":
+            trace.append(f"KB: {top['jira_key']} matches ({top['score']:.2f}) but its fix is not approved (Tier B) "
+                         "– given to the AI as context and shown to L2 only")
+        if top and top["score"] >= high and top.get("tier") == "A":
+            # An approved past fix answers by itself – with or without a known-error rule for its category.
+            resolution = _section(top["text"], "Resolution")
+            cause = _section(top["text"], "Root cause")
             cat_rule = self.k.match_rule(exception_type=top.get("exception_type", ""), message=top["text"],
                                          text=top["text"], failure_type="", bot=inp.bot)
-            if cat_rule is not None:
-                # Only a verified fix (Tier A: written fix field or reviewer-approved) is shown to the user.
-                # Comment-derived / AI fixes (Tier B) stay with L2 in the console until approved.
-                verified_fix = top.get("tier") == "A"
-                resolution = (_section(top["text"], "Resolution") or _section(top["text"], "Root cause")
-                              if verified_fix else "")
-                if not verified_fix and _section(top["text"], "Resolution"):
-                    notes.append(f"{top['jira_key']} has an unverified fix (Tier B) – shown to L2 only")
-                title, _ = DEFAULT_TEXT[cat_rule.category]
-                return Decision(
-                    category=cat_rule.category, source="history", verified=False, confidence=float(top["score"]),
-                    title=cat_rule.title or title,
-                    message=(f"This looks like an issue we have seen before ({top['jira_key']}). "
-                             + (f"Last time it was solved by: {resolution}" if resolution else cat_rule.message)),
-                    user_steps=list(cat_rule.user_steps), rule_id=cat_rule.id, rerun_safe=False,
-                    similar=similar, notes=notes + [f"history {top['jira_key']} score {top['score']:.3f}"])
+            category = cat_rule.category if cat_rule else "UNKNOWN"
+            steps = [x.strip() for x in re.split(r"(?<=[.;])\s+|\n", resolution) if x.strip()][:3] if resolution else []
+            if not steps and cat_rule:
+                steps = list(cat_rule.user_steps)
+            return Decision(
+                category=category, source="kb", verified=False, confidence=float(top["score"]),
+                title=f"We have seen this before ({top['jira_key']})",
+                message=("This error matches a problem that was solved before. "
+                         + (f"Cause: {cause}. " if cause else "")
+                         + (f"Last time it was solved by: {resolution}" if resolution else "")).strip(),
+                user_steps=steps or ["Follow the steps from the earlier fix, then rerun the task"],
+                rule_id=cat_rule.id if cat_rule else "", rerun_safe=False, similar=similar, kb_key=top["jira_key"],
+                technical_summary=f"KB match {top['jira_key']} (score {top['score']:.2f}, approved fix)",
+                notes=notes + [f"KB {top['jira_key']} score {top['score']:.3f}"])
 
         context = self._llm_context(inp, similar)
         try:
@@ -303,17 +328,22 @@ class TriageEngine:
                 d.technical_summary = r.answer.technical_summary
             return d
         a = r.answer
+        kb_used = [h["jira_key"] for h in similar[:3]]
         return Decision(
+            kb_key=kb_used[0] if kb_used else "",
             category=a.category, source="ai", verified=False, confidence=a.confidence,
             title=a.title, message=a.user_message, user_steps=a.user_steps[:3], rerun_safe=False,
             technical_summary=(a.technical_summary + (f" Likely cause: {a.likely_cause}" if a.likely_cause else "")).strip(),
             similar=similar, tokens_in=r.tokens_in, tokens_out=r.tokens_out, cost_usd=r.cost_usd,
-            notes=notes + ["AI suggestion – not verified"] + (["AI recommends a rerun"] if a.rerun_recommended else []))
+            notes=notes + ["AI suggestion – not verified"]
+            + ([f"AI was given similar past tickets: {', '.join(kb_used)}"] if kb_used else []) + (["AI recommends a rerun"] if a.rerun_recommended else []))
 
     def _unknown(self, inp: TriageInput, similar: list[dict], notes: list[str]) -> Decision:
         title, msg = DEFAULT_TEXT["UNKNOWN"]
+        last = notes[-1] if notes else ""
         return Decision(category="UNKNOWN", source="none", verified=False, confidence=0.0, title=title, message=msg,
-                        user_steps=["Review the prepared ticket and submit it"], similar=similar, notes=notes)
+                        user_steps=["Review the prepared ticket and submit it"], similar=similar, notes=notes,
+                        trace=[f"AI: {last}"] if last and not last.startswith("KB not available") else ["AI: no answer"])
 
     def _llm_context(self, inp: TriageInput, similar: list[dict]) -> dict:
         return {
@@ -336,6 +366,8 @@ class TriageEngine:
         if inp.write_step_reached:
             return no("The bot had already started creating or changing records – a rerun could create duplicates. "
                       "Prod Support will check first.")
+        if d.source == "kb" and d.category == "UNKNOWN":
+            return no("Follow the steps from the earlier fix, then rerun the task.", mode="offer")
         if d.category in TICKET_CATEGORIES:
             return no("Needs investigation first.")
         if d.category in ("ACCESS", "DATA"):
@@ -361,7 +393,7 @@ class TriageEngine:
 
     def _decide_ticket(self, inp: TriageInput, d: Decision) -> None:
         repeat = bool(inp.parent_run_id) and self._parent_same_signature(inp)
-        recommended = d.category in TICKET_CATEGORIES or (repeat and d.category == "ENVIRONMENT")
+        recommended = (d.category in TICKET_CATEGORIES and d.source != "kb") or (repeat and d.category in ("ENVIRONMENT", "UNKNOWN"))
         if repeat:
             d.notes.append("same error as the previous run")
         d.ticket = {"recommended": recommended, "auto_submit": recommended and inp.mode == "unattended",

@@ -34,7 +34,7 @@ USER_SIDE = {"ENVIRONMENT", "ACCESS", "DATA"}
 OPEN = ("proposed", "confirmed")
 AFTER_FIX = ("fix_released", "regression", "closed_not_fixed")  # Jira closed – new runs still join the issue
 FIXED_RESOLUTIONS = {"", "fixed", "done", "resolved", "complete", "completed", "fixed/completed"}
-SIMILAR_SOURCES = {"ai", "none", "history"}
+SIMILAR_SOURCES = {"ai", "none", "history", "kb"}
 
 
 class KnownIssueError(Exception):
@@ -129,6 +129,8 @@ def apply_to_status(doc: dict, info: dict | None) -> dict:
     if not info:
         return doc
     doc["known_issue"] = info
+    doc["answered_by"] = f"Known issue (L2) – {info['jira_key']}" if info.get("jira_key") else "Known issue (L2)"
+    doc["trace"] = [*doc.get("trace", []), f"matched known issue KI-{info.get('id', '')}".rstrip("-")]
     doc["message"] = (doc.get("message", "") + "\n\n" + info["message"]).strip()
     if info.get("workaround"):
         doc["user_steps"] = [info["workaround"], *doc.get("user_steps", [])][:5]

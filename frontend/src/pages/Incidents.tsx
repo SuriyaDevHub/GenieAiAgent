@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { Badge, Button, Dropdown, Field, Input, Option, Tab, TabList } from "@fluentui/react-components";
 import { api, IncidentSummary, StatusBucket } from "../api/client";
-import { CATEGORY, RERUN, SOURCE, STATE } from "./catalog";
+import { answeredColor, CATEGORY, RERUN, SOURCE, STATE } from "./catalog";
 import { BotTaskPicker, Empty, ErrorBar, JiraLink } from "./common";
 
 const PAGE = 25;
@@ -79,7 +79,7 @@ export default function Incidents() {
         </div>
         <ErrorBar error={list.error} />
         <table className="t" style={{ marginTop: 12 }}>
-          <thead><tr><th>#</th><th>When</th><th>Bot / task</th><th>User</th><th>Status</th><th>Category</th><th>Answer</th><th>Title</th><th>Known issue</th><th>Ticket</th><th>Tokens</th></tr></thead>
+          <thead><tr><th>#</th><th>When</th><th>Bot / task</th><th>User</th><th>Status</th><th>Category</th><th>Answered by</th><th>Title</th><th>Known issue</th><th>Ticket</th><th>Tokens</th></tr></thead>
           <tbody>
             {list.data?.items.map((i) => (
               <tr key={i.id}>
@@ -91,7 +91,8 @@ export default function Incidents() {
                 <td><Badge appearance="tint" color={STATE[i.state]?.color ?? "subtle"}>{STATE[i.state]?.label ?? i.state}</Badge>
                   {i.review_verdict && <div className="muted">L2: {i.review_verdict}</div>}</td>
                 <td><Badge color={CATEGORY[i.category].color} style={{ whiteSpace: "nowrap" }}>{CATEGORY[i.category].label}</Badge></td>
-                <td>{SOURCE[i.source] ?? i.source}{i.rule_id && <div className="muted mono">{i.rule_id}</div>}</td>
+                <td><Badge appearance="tint" color={answeredColor(i.answered_by ?? SOURCE[i.source] ?? i.source)}>
+                  {i.answered_by ?? SOURCE[i.source] ?? i.source}</Badge>{i.rule_id && <div className="muted mono">{i.rule_id}</div>}</td>
                 <td><Link to={`/incidents/${i.id}`}>{i.title}</Link><div className="muted mono">{i.exception_type}</div></td>
                 <td>{i.known_issue_id ? <Link to={`/incidents/known/${i.known_issue_id}`}>KI-{i.known_issue_id}</Link> : "–"}
                   {i.known_issue?.jira_key && <div><JiraLink k={i.known_issue.jira_key} /></div>}</td>

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Field, Input, MessageBar, MessageBarBody } from "@fluentui/react-components";
 import { useCan } from "../api/auth";
 import { api, IncidentDetail as Detail, Meta } from "../api/client";
-import { CATEGORY, NEXT_STEP, RERUN, SOURCE, STATE, TERMS } from "./catalog";
+import { answeredColor, CATEGORY, NEXT_STEP, RERUN, SOURCE, STATE, TERMS } from "./catalog";
 import { AnswerProof, Decision, Progress } from "./IncidentDecision";
 import { CountChips, ErrorBar, Hint, JiraLink, Masked } from "./common";
 import Notifications from "./Notifications";
@@ -19,7 +19,7 @@ export default function IncidentDetail() {
   if (q.error) return <ErrorBar error={q.error} />;
   if (!i) return null;
   const d = i.decision;
-  const answer = i.source === "verified" ? "Approved answer" : SOURCE[i.source] ?? i.source;
+  const answer = i.answered_by ?? SOURCE[i.source] ?? i.source;
   return (
     <>
       <div className="row" style={{ marginBottom: 8 }}><Link to="/incidents">← Incidents</Link></div>
@@ -27,11 +27,16 @@ export default function IncidentDetail() {
         <div className="row">
           <h2 style={{ margin: 0 }}>#{i.id} · {i.bot || "unknown bot"}{i.task ? ` – ${i.task}` : ""}</h2>
           <Badge color={CATEGORY[i.category].color}>{CATEGORY[i.category].label}</Badge>
-          <Badge appearance="outline" color={i.source === "ai" ? "warning" : "brand"}>
-            Answer: {answer}{i.rule_id ? ` · ${i.rule_id}` : ""}</Badge>
+          <Badge appearance="filled" color={answeredColor(answer)}>
+            Answered by: {answer}{i.rule_id ? ` · ${i.rule_id}` : ""}</Badge>
           <Badge appearance="tint" color={STATE[i.state]?.color ?? "subtle"}>{STATE[i.state]?.label ?? i.state}</Badge>
         </div>
         <Progress state={i.state} reviewed={!!i.review.verdict} />
+        {!!i.trace?.length && (
+          <div className="trace"><strong>How it was answered: </strong>
+            {i.trace.map((t, n) => <span key={n} className="trace-step">{t}</span>)}
+            <span className="trace-step final">→ {answer}</span></div>
+        )}
         <div className="next"><strong>What happens next: </strong>{NEXT_STEP[i.state] ?? ""}
           {i.state === "CLOSED" && i.closed_reason ? ` Reason: ${i.closed_reason}.` : ""}</div>
         {i.known_issue_id ? <KnownIssueBox kiId={i.known_issue_id} incidentId={i.id} canAct={canAct} /> : null}
