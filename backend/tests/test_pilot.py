@@ -23,7 +23,7 @@ def _restore_controls():
         pilot.set_control(k, v, "test")
 
 
-def test_shadow_mode_diagnoses_but_tells_genieguard_and_users_nothing():
+def test_shadow_mode_diagnoses_but_tells_genieguard_and_users_nothing(monkeypatch):
     pilot.set_control("pilot_mode", "shadow", "ps.lead")
     store = get_store(get_settings())
     assert json.loads(store.get("status/dependencies.json"))["pilot_mode"] == "shadow"
@@ -31,11 +31,16 @@ def test_shadow_mode_diagnoses_but_tells_genieguard_and_users_nothing():
     inc = process_run(run_id, {"bot": "BOT_SH", "user_id": "u1"}, SAMPLE, origin="guard")
     assert inc.category == "ENVIRONMENT"  # still diagnosed – Prod Support compares this with what L2 did
     assert json.loads(store.get(f"incidents/status/{run_id}.json"))["shadow"] is True
+    monkeypatch.setenv("GENIE_ENV", "uat")  # DEV routes user mail to the team mailbox instead
+    monkeypatch.setenv("GENIE_AUTH_MODE", "trusted_header")
+    get_settings.cache_clear()
     nid = outbox.enqueue("t", f"t:{rid()}", ["user:u1", "prod_support"], "s", "<p>x</p>")
     outbox.dispatch()
     with session_scope() as s:
         n = s.get(Notification, nid)
         assert "user emails are off" in n.error and "user:u1" not in n.recipients
+    monkeypatch.undo()
+    get_settings.cache_clear()
 
 
 def test_kill_switches_stop_auto_rerun_and_ai():
