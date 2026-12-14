@@ -45,16 +45,28 @@ class FakeServices:
                 self.fail_create -= 1
                 key = f"GEN-{self.next_key}"  # created, but the response is lost
                 self.next_key += 1
-                self.issues[key] = {"labels": data["fields"]["labels"]}
+                self.issues[key] = {"labels": data["fields"]["labels"], "description": data["fields"]["description"]}
                 return httpx.Response(500)
             key = f"GEN-{self.next_key}"
             self.next_key += 1
-            self.issues[key] = {"labels": data["fields"]["labels"]}
+            self.issues[key] = {"labels": data["fields"]["labels"], "description": data["fields"]["description"]}
             return httpx.Response(201, json={"key": key})
         if path.endswith("/comment"):
             return httpx.Response(201, json={})
+        if req.method == "PUT" and path.startswith("/rest/api/2/issue/"):
+            self.issues[path.rsplit("/", 1)[1]]["description"] = data["fields"]["description"]
+            return httpx.Response(204)
         if path == "/rest/api/2/search":
             jql = req.url.params["jql"]
+            ref = re.search(r'Genie reference: ([^"\\]+)', jql)
+            if ref:
+                return httpx.Response(200, json={"issues": [{"key": k} for k, v in self.issues.items()
+                                                            if f"Genie reference: {ref.group(1)} " in v.get("description", "")]})
+            one = re.fullmatch(r'key = "([^"]+)"', jql)
+            if one:
+                k = one.group(1)
+                return httpx.Response(200, json={"issues": [{"key": k, "fields": {
+                    "description": self.issues.get(k, {}).get("description", "")}}]})
             if "labels" in jql:
                 label = re.search(r'labels = "([^"]+)"', jql).group(1)
                 return httpx.Response(200, json={"issues": [{"key": k} for k, v in self.issues.items()
@@ -144,13 +156,17 @@ def test_ticket_created_linked_synced_and_users_told(services, monkeypatch):
     assert t1.status == "raised" and t1.jira_key == "GEN-1"
     created = next(d for m, p, d in services.calls if p == "/rest/api/2/issue")
     f = created["fields"]
-    assert f["summary"].startswith(f"[Genie] {bot}:") and f["project"] == {"key": "GEN"}
-    assert f"genie-run-{first}" in f["labels"] and any(x.startswith("genie-sig-") for x in f["labels"])
+    assert f["summary"] == f"{bot} - We could not identify the cause" and f["project"] == {"key": "GEN"}
+    assert f["labels"] == ["GENIE-AI-Support"]
+    for h in ("Problem statement", "AI-RCA", "L1 Resolution Provided", "Users Affected", "Log File Path(s)",
+              "L2 RCA", "L2 Resolution"):
+        assert f"h3. {h}:" in f["description"]
+    assert "*1 user*" in f["description"] and "u1" not in f["description"]  # users as a count only
     # D-16: the failed item's ISIN is real in Jira (log + comments); other personal data stays masked
     assert f["description"].count("US0378331005") >= 2
     assert "jane.doe@example.com" not in f["description"] and "john.roe@example.com" not in f["description"]
     assert "US0378331005" not in f["summary"]
-    assert f"incidents/incoming/{first}/log.txt" in f["description"]
+    assert f"incidents/incoming/{first}/log.txt" not in f["description"]  # S3 names carry employee numbers
     with session_scope() as s:  # nothing unmasked was stored by the service
         inc = s.scalar(select(Incident).where(Incident.run_id == first))
         assert "US0378331005" not in json.dumps(inc.evidence) + inc.error_message
@@ -169,6 +185,15 @@ def test_ticket_created_linked_synced_and_users_told(services, monkeypatch):
     assert sum(1 for m, p, _ in services.calls if p == "/rest/api/2/issue") == 1
     # same root cause → one known issue with one ticket; new runs reach Jira as a daily summary, not one comment per run
     assert not any(p == "/rest/api/2/issue/GEN-1/comment" for _, p, _ in services.calls)
+    # the ticket's Users Affected / Log File Path(s) follow; L2's sections are kept
+    from genie_ai.integrations import jira as jira_mod
+
+    services.issues["GEN-1"]["description"] = services.issues["GEN-1"]["description"].replace(
+        "h3. L2 RCA:\nTo be filled by L2", "h3. L2 RCA:\nLocked file on share")
+    assert any(m == "PUT" and p == "/rest/api/2/issue/GEN-1" for m, p, _ in services.calls)  # done by the worker
+    jira_mod.refresh_descriptions(force_key="GEN-1")  # again, after L2 edited: nothing of L2's is lost
+    d1 = services.issues["GEN-1"]["description"]
+    assert "*2 users* · 2 failed runs" in d1 and "Locked file on share" in d1 and "u2" not in d1
     from genie_ai import known_issues
 
     kis = [k for k in known_issues.listing() if k["jira_key"] == "GEN-1"]
@@ -301,8 +326,9 @@ def test_ticket_preview_stays_masked_and_simulate_requests_it(services):
         inc_id = s.scalar(select(Incident.id).where(Incident.run_id == run_id))
     with TestClient(create_app()) as c:
         p = c.get(f"/api/v1/incidents/{inc_id}/ticket-preview").json()
-        assert p["draft"] is True and p["summary"].startswith("[Genie] BOT_PV")
-        assert "h3. Problem statement:" in p["description"] and "h3. Resolution description:" in p["description"] and f"genie-run-{run_id.lower()}"[:20] in " ".join(p["labels"]).lower()
+        assert p["draft"] is True and p["summary"].startswith("BOT_PV - ")
+        assert "h3. Problem statement:" in p["description"] and "h3. L2 Resolution:" in p["description"]
+        assert p["labels"] == ["GENIE-AI-Support"] and f"Genie reference: R-{run_id}"[:30] in p["description"]
         body = p["summary"] + p["description"]
         assert "US0378331005" not in body and "jane.doe" not in body and "<ISIN_" in body  # preview never unmasks
         assert c.post(f"/api/v1/intake/simulate-submission/{inc_id}").status_code == 200

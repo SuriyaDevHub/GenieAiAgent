@@ -129,6 +129,7 @@ recorded correctly.
 | `.search_page(jql, fields="", start_at=0, max_results=50, expand="")` *(optional)* | one page of `GET /rest/api/2/search` as Jira returns it: `{"issues": [...], "total": n}`. Needed for **Knowledge base → Import from Jira epics** (read in batches) |
 | `.issue_comments(key, start_at=0, max_results=100)` *(optional)* | one page of `GET /rest/api/2/issue/{key}/comment`: `{"comments": [...], "total": n}`. Used when a ticket has more comments than the search returned |
 | `.reopen(key)` *(optional)* | move a closed ticket back to an open status. Used when L2 clicks **Reopen** on a known issue that came back; without it L2 reopens the ticket in Jira |
+| `.update(key, fields)` *(optional)* | `PUT /rest/api/2/issue/{key}` with `{"fields": fields}` (204). Used to refresh **Users Affected** / **Log File Path(s)** of the service's own tickets when more incidents join; L2's sections are never sent back changed. Without it the service adds a comment instead. Built-in version: `self._req("PUT", f"/issue/{key}", ok=(200, 204), json={"fields": fields})` |
 | `.link(new_key, old_key)` *(optional)* | add an issue link (e.g. "relates to") between a regression's new ticket and the earlier one; without it the link is only written in the new ticket |
 
 Without `search_page` the Jira epic import says so and the CSV import still works. Copy both methods from the built-in

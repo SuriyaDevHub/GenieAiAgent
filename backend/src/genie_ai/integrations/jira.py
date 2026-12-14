@@ -13,6 +13,7 @@ from genie_ai.connectors.jira import JiraClient
 from genie_ai.contracts import IntegrationError
 from genie_ai.db import Incident, JiraTicket, KnownIssue, Run, TicketRequest, audit, session_scope, utcnow
 from genie_ai.intake.log_text import decode_log
+from genie_ai.integrations import jira_format as jf
 from genie_ai.masking.masker import get_masker
 
 log = logging.getLogger(__name__)
@@ -80,10 +81,77 @@ def jira_comments(raw: str) -> str:
     return _unmasker(cm.mapping)(cm.text)
 
 
-# Same layout as the team's own tickets, so the knowledge base finds the fix in the description once L2 fills it in.
-RESOLUTION_NOTE = ("_L2: when resolving, replace \"To be updated\" below with what fixed it – the Genie AI knowledge "
-                   "base learns from this section._")
-RESOLUTION_PLACEHOLDER = "To be updated"
+# The standard layout (jira_format): L2 fills "L2 RCA" / "L2 Resolution"; the knowledge base learns from them.
+RESOLUTION_PLACEHOLDER = jf.L2_PLACEHOLDER
+
+
+def members_for(incident_ids: list[int] | None = None, ki_id: int | None = None,
+                jira_key: str = "") -> list[jf.Member]:
+    """The incidents on a ticket: a known issue's incidents, or the incidents whose ticket requests link to the key."""
+    with session_scope() as db:
+        conds = []
+        if ki_id:
+            conds.append(Incident.known_issue_id == ki_id)
+        if incident_ids:
+            conds.append(Incident.id.in_(incident_ids))
+        if jira_key:
+            conds.append(Incident.id.in_(select(TicketRequest.incident_id).where(TicketRequest.jira_key == jira_key)))
+        if not conds:
+            return []
+        rows = db.execute(select(Incident.id, Incident.created_at, Run.user_id, Incident.task)
+                          .join(Run, Run.run_id == Incident.run_id).where(or_(*conds))).all()
+    return [jf.Member(i, c, u or "", t or "") for i, c, u, t in rows]
+
+
+def _problem(inc: Incident, run: Run | None, real, comments: str, unmask, preview: bool) -> str:
+    lines = [
+        f"*Bot:* {_inline(inc.bot or 'unknown bot')} {_inline(run.bot_version) if run and run.bot_version else ''}"
+        + (f" | *Task:* {_inline(inc.task)}" if inc.task else "")
+        + f" | *Mode:* {_inline(run.mode if run else '')} | *Run:* {_inline(inc.run_id)}",
+        f"*Error:* {_inline(inc.exception_type)} – {_inline(real(inc.error_message), 800)}",
+        f"*Last step:* {_inline(run.last_step if run else '')} | "
+        f"*Write step reached:* {'yes' if run and run.write_step_reached else 'no'}",
+    ]
+    if inc.outcome and inc.outcome.get("result"):
+        lines.append(f"*Rerun after the L1 advice:* {_inline(inc.outcome['result'])}")
+    if comments:
+        lines += ["*User comments:*", _block(comments)]
+    excerpt = (inc.evidence or {}).get("log_excerpt") or []
+    if excerpt:
+        lines += ["*Log excerpt*" + (" (failed item identifiers shown; other personal data masked):" if unmask
+                                     else " (personal data masked):"),
+                  _block("\n".join(f"{x.get('line')}  {x.get('level', '')}  {real(x.get('text', ''))}" for x in excerpt[-40:]))]
+    return "\n".join(lines)
+
+
+def _ai_rca(inc: Incident) -> str:
+    from genie_ai.intake.processor import answered_by
+
+    d = inc.decision or {}
+    who = d.get("answered_by") or answered_by(inc.source, d.get("kb_key", ""))
+    lines = [f"*Category:* {CATEGORY_LABEL.get(inc.category, inc.category)} | *Answered by:* {_inline(who)}"
+             + (f" | *Rule:* {_inline(inc.rule_id)}" if inc.rule_id else "")
+             + (f" | *Confidence:* {inc.confidence:.2f}" if inc.source in ("ai", "kb", "history") else "")]
+    if d.get("technical_summary"):
+        lines.append(_inline(d["technical_summary"], 1500))
+    if d.get("trace"):
+        lines.append("_How it was answered:_ " + _inline(" → ".join(d["trace"]), 800))
+    if inc.source == "ai":
+        lines.append("_AI suggestion – not verified by L2._")
+    return "\n".join(lines)
+
+
+def _l1(inc: Incident, workaround: str = "") -> str:
+    d = inc.decision or {}
+    lines = []
+    if workaround:
+        lines.append(f"*Workaround from L2:* {_inline(workaround, 800)}")
+    if d.get("title"):
+        lines.append(f"*{_inline(d['title'])}*")
+    if d.get("message"):
+        lines.append(_inline(d["message"], 1200))
+    lines += [f"# {_inline(x)}" for x in d.get("user_steps") or []]
+    return "\n".join(lines) or "–"
 
 
 def build_fields(inc: Incident, run: Run | None, tr: TicketRequest, preview: bool = False) -> dict:
@@ -94,51 +162,16 @@ def build_fields(inc: Incident, run: Run | None, tr: TicketRequest, preview: boo
     real = unmask or (lambda x: str(x or ""))
     comments = tr.comments_masked if preview else jira_comments(tr.comments_raw)
     title = d.get("title") or inc.exception_type or "Bot failure"
-    bot = inc.bot or "unknown bot"
-    task = inc.task or ""
-    lines = [
-        "h3. Problem statement:",
-        f"*Bot:* {_inline(bot)} {_inline(run.bot_version) if run and run.bot_version else ''} | "
-        + (f"*Task:* {_inline(task)} | " if task else "") +
-        f"*Mode:* {_inline(run.mode if run else '')} | *Run:* {_inline(inc.run_id)}",
-        f"*Reported by (employee no.):* {_inline(tr.user_id or (run.user_id if run else ''))} | *Requested by:* "
-        f"{'unattended run (automatic)' if tr.source == 'auto' else 'the user, after reviewing the template'}",
-        f"*AI service diagnosis:* {CATEGORY_LABEL.get(inc.category, inc.category)} "
-        f"(source: {_inline(inc.source)}{', rule ' + _inline(inc.rule_id) if inc.rule_id else ''})",
-        f"*Error:* {_inline(inc.exception_type)} – {_inline(real(inc.error_message), 800)}",
-        f"*Last step:* {_inline(run.last_step if run else '')} | "
-        f"*Write step reached:* {'yes' if run and run.write_step_reached else 'no'}",
-    ]
-    if d.get("user_steps"):
-        lines += ["h3. Advice already given to the user"] + [f"# {_inline(x)}" for x in d["user_steps"]]
-    if inc.outcome and inc.outcome.get("result"):
-        lines += ["h3. Fix check", f"Rerun after the advice: *{_inline(inc.outcome['result'])}*"]
-    if comments:
-        lines += ["h3. User comments", _block(comments)]
-    excerpt = (inc.evidence or {}).get("log_excerpt") or []
-    if excerpt:
-        lines += ["h3. Log excerpt" + (" (failed item identifiers shown; other personal data masked)" if unmask
-                                       else " (personal data masked)" if preview
-                                       else " (personal data masked – raw log not available)"),
-                  _block("\n".join(f"{x.get('line')}  {x.get('level', '')}  {real(x.get('text', ''))}" for x in excerpt[-40:]))]
-    lines += ["h3. Links"]
-    if s.console_base_url:
-        lines.append(f"Genie AI console: {s.console_base_url.rstrip('/')}/incidents/{inc.id}")
-    if raw_log_key(run):
-        lines.append(f"Full log (unmasked, S3): {_inline(raw_log_key(run))}")
-    lines.append(RESOLUTION_NOTE)
-    lines += ["h3. Resolution description:", RESOLUTION_PLACEHOLDER]
-    labels = [*s.jira_labels, f"genie-run-{_label(inc.run_id)}", f"genie-bot-{_label(bot)}"]
-    if task:
-        labels.append(f"genie-task-{_label(task)}")
-    if inc.signature:
-        labels.append(f"genie-sig-{inc.signature[:12]}")
+    members = members_for([inc.id]) or [jf.Member(inc.id or 0, inc.created_at or utcnow(),
+                                                  getattr(tr, "user_id", "") or (run.user_id if run else ""), inc.task or "")]
+    sections = {"problem": _problem(inc, run, real, comments, unmask, preview), "ai_rca": _ai_rca(inc),
+                "l1": _l1(inc), "users": jf.users_section(members), "logs": jf.logs_section(members)}
     fields: dict = {
         "project": {"key": s.jira_project_key},
         "issuetype": {"name": s.jira_issue_type},
-        "summary": " ".join(f"[Genie] {bot}{' – ' + task if task else ''}: {title}".split())[:250],
-        "description": "\n".join(lines),
-        "labels": [x for x in labels if x],
+        "summary": jf.summary(inc.bot, inc.task or "", title),
+        "description": jf.render(sections, jf.reference(run_id=inc.run_id)),
+        "labels": jf.labels(),
     }
     for k, v in s.jira_extra_fields.items():
         fields.setdefault(k, v)
@@ -231,16 +264,14 @@ def process_request(tr_id: int, actor: str = "system") -> dict:
             key, status = ki_key, "linked"
         elif dup:
             client.comment(dup, f"Another occurrence reported by the Genie AI Support Service: run "
-                                f"{_inline(inc.run_id)}, user {_inline(tr.user_id)}, "
-                                f"{'unattended' if tr.source == 'auto' else 'attended'}"
+                                f"{_inline(inc.run_id)}, {'unattended' if tr.source == 'auto' else 'attended'} "
+                                "(the user is shown in the Genie AI console)"
                                 + (f"\nUser comments:\n{_block(jira_comments(tr.comments_raw))}" if tr.comments_raw else ""))
             key, status = dup, "linked"
         else:
             key = ""
             if tr.jira_attempts:  # a previous attempt may have created it before failing – never create twice
-                found = client.search(f'project = "{s.jira_project_key}" AND labels = "genie-run-{_label(inc.run_id)}"',
-                                      fields="status", limit=1)
-                key = found[0]["key"] if found else ""
+                key = find_by_reference(client, jf.reference(run_id=inc.run_id)) or ""
             key = key or client.create(build_fields(inc, run, tr))
             status = "raised"
             if s.jira_attach_raw_log and raw_log_key(run):
@@ -272,9 +303,11 @@ def process_request(tr_id: int, actor: str = "system") -> dict:
         jt = db.get(JiraTicket, key)
         if jt is None:
             db.add(JiraTicket(key=key, bot=inc.bot, task=inc.task or "", signature=inc.signature,
-                              summary=(inc.decision or {}).get("title", "")[:255], status="Open"))
+                              summary=(inc.decision or {}).get("title", "")[:255], status="Open",
+                              layout=jf.LAYOUT if status == "raised" else ""))
         else:
             jt.occurrences += 1
+            jt.desc_dirty = True
         audit(db, actor, f"jira.{status}", "ticket_request", tr_id, jira_key=key)
     if status == "raised" and inc.known_issue_id:
         from genie_ai import known_issues
@@ -388,10 +421,8 @@ def track_ticket(db, key: str, ki: KnownIssue) -> None:
                           status="Open", created_by_service=False))
 
 
-def build_known_issue_fields(ki_id: int) -> dict:
-    """The ticket for a known issue: the pattern (runs, users, tasks) + one example run (same format as single tickets)."""
-    from types import SimpleNamespace
-
+def known_issue_sections(ki_id: int) -> tuple[dict, dict, Incident, Run | None]:
+    """(sections, info, example incident, its run) for a known issue's ticket – used to create and to refresh it."""
     from genie_ai import known_issues
 
     info = known_issues.get(ki_id)
@@ -403,29 +434,46 @@ def build_known_issue_fields(ki_id: int) -> dict:
         db.expunge(ex)
         if run is not None:
             db.expunge(run)
-    example_tr = SimpleNamespace(comments_masked="", comments_raw="", source="user", user_id="", urgency="normal")
-    example = build_fields(ex, run, example_tr)
-    head = [
-        "h3. Problem statement:",
-        "_Known issue, grouped by the Genie AI Support Service._",
-        f"*Bot:* {_inline(info['bot'])} | *Diagnosis:* {CATEGORY_LABEL.get(info['category'], info['category'])} | "
-        f"*Matched by:* {_inline(info['match_kind'])}",
-        f"*Failed runs:* {info['runs']} | *Users affected:* {info['users']} | "
-        f"*Tasks:* {_inline(', '.join(info['tasks']) or '–')}",
-        f"*First seen:* {info['first_seen']:%Y-%m-%d %H:%M} | *Last seen:* {info['last_seen']:%Y-%m-%d %H:%M}",
+        workaround = (db.get(KnownIssue, ki_id).workaround or "")
+    unmask = log_unmasker(run)
+    real = unmask or (lambda x: str(x or ""))
+    members = members_for(ki_id=ki_id)
+    problem = "\n".join([
+        f"_Known issue KI-{ki_id}, grouped by the Genie AI Support Service (matched by {_inline(info['match_kind'])})._",
+        f"*Bot:* {_inline(info['bot'])} | *Tasks:* {_inline(', '.join(info['tasks']) or '–')}",
         f"*Error:* {_inline(info['exception_type'])} – {_inline(info['error_message'], 800)}",
-    ]
-    if info["workaround"]:
-        head += ["*Workaround given to users:* " + _inline(info["workaround"], 800)]
-    head += ["Users who hit this issue are told it is known and that L2 is working on it; new runs are added to this "
-             "ticket as one summary comment per day.", "h3. Example run"]
-    labels = [x for x in example["labels"] if not x.startswith(("genie-run-", "genie-task-"))] + [f"genie-ki-{ki_id}"]
-    example.update(
-        summary=" ".join(f"[Genie] {info['bot']}: {info['title']} (known issue – {info['runs']} runs, "
-                         f"{info['users']} users)".split())[:250],
-        description="\n".join(head) + "\n" + example["description"].split("\n", 1)[1],
-        labels=labels)
-    return example
+        "*Latest run:*", _problem(ex, run, real, "", unmask, False)])
+    sections = {"problem": problem, "ai_rca": _ai_rca(ex), "l1": _l1(ex, workaround),
+                "users": jf.users_section(members), "logs": jf.logs_section(members)}
+    return sections, info, ex, run
+
+
+def build_known_issue_fields(ki_id: int, regression_of: str = "") -> dict:
+    """The ticket for a known issue: one ticket for every run, user and task that hit the same root cause."""
+    s = get_settings()
+    sections, info, ex, _run = known_issue_sections(ki_id)
+    if regression_of:
+        sections["problem"] = (f"*Regression:* the same error came back after {regression_of} was closed.\n"
+                               + sections["problem"])
+    tasks = info["tasks"]
+    fields: dict = {
+        "project": {"key": s.jira_project_key},
+        "issuetype": {"name": s.jira_issue_type},
+        "summary": jf.summary(info["bot"], tasks[0] if len(tasks) == 1 else "", info["title"] or ex.exception_type,
+                              suffix=f"(regression of {regression_of})" if regression_of else ""),
+        "description": jf.render(sections, jf.reference(ki_id=ki_id)),
+        "labels": jf.labels(ki_id),
+    }
+    for k, v in s.jira_extra_fields.items():
+        fields.setdefault(k, v)
+    if s.jira_components:
+        fields["components"] = [{"name": c} for c in s.jira_components]
+    if s.jira_epic_key:
+        if s.jira_epic_link_field:
+            fields[s.jira_epic_link_field] = s.jira_epic_key
+        else:
+            fields["parent"] = {"key": s.jira_epic_key}
+    return fields
 
 
 def create_known_issue_ticket(ki_id: int, actor: str, regression_of: str = "") -> str:
@@ -439,16 +487,79 @@ def create_known_issue_ticket(ki_id: int, actor: str, regression_of: str = "") -
         attempts = ki.jira_attempts
         ki.jira_attempts += 1
     if attempts:  # an earlier attempt may have created it before failing – never create twice
-        found = client.search(f'project = "{s.jira_project_key}" AND labels = "genie-ki-{ki_id}"', fields="status", limit=1)
+        found = find_by_reference(client, jf.reference(ki_id=ki_id))
         if found:
-            return found[0]["key"]
-    fields = build_known_issue_fields(ki_id)
-    if regression_of:  # a new ticket after a regression names the closed one
-        fields["summary"] = f"[Regression of {regression_of}] {fields['summary']}"[:250]
-        fields["description"] = (f"h3. Regression\nThe same error came back after {regression_of} was closed. "
-                                 f"Earlier ticket: {regression_of}\n" + fields["description"])
-        fields["labels"] = [*fields.get("labels", []), f"genie-regression-of-{_label(regression_of)}"]
+            return found
+    fields = build_known_issue_fields(ki_id, regression_of)
     key = client.create(fields)
     with session_scope() as db:
+        mark_layout(db, key, bot=fields["summary"].split(" - ")[0], signature=f"ki-{ki_id}", summary=fields["summary"])
         audit(db, actor, "jira.raised", "known_issue", ki_id, jira_key=key)
     return key
+
+
+# ── finding and refreshing our own tickets ────────────────────────────────────────────
+def find_by_reference(client, ref: str) -> str:
+    """Our ticket for a reference (KI-12 / R-<run>), found by the description footer – no extra labels needed."""
+    s = get_settings()
+    found = client.search(f'project = "{s.jira_project_key}" AND text ~ "\\"Genie reference: {ref}\\""',
+                          fields="status", limit=1)
+    return found[0]["key"] if found else ""
+
+
+def mark_layout(db, key: str, **kw) -> None:
+    jt = db.get(JiraTicket, key)
+    if jt is None:
+        jt = JiraTicket(key=key, status="Open", **{k: v for k, v in kw.items() if v is not None})
+        db.add(jt)
+    jt.layout = jf.LAYOUT
+
+
+REFRESH_EVERY_MIN = 15
+
+
+def refresh_descriptions(force_key: str = "") -> dict:
+    """Rewrite Users Affected / Log File Path(s) of our v2 tickets that got new incidents (at most every 15 min).
+    L2's sections and anything else L2 typed are kept. Tickets created before the standard layout are never touched."""
+    s = get_settings()
+    if not s.jira_enabled:
+        return {"updated": 0}
+    cutoff = utcnow() - timedelta(minutes=REFRESH_EVERY_MIN)
+    with session_scope() as db:
+        q = select(JiraTicket).where(JiraTicket.layout == jf.LAYOUT, JiraTicket.status_category != "done")
+        q = q.where(JiraTicket.key == force_key) if force_key else q.where(JiraTicket.desc_dirty.is_(True))
+        due = [(t.key, t.signature) for t in db.scalars(q)
+               if force_key or t.desc_updated_at is None or _aware(t.desc_updated_at) <= cutoff]
+    if not due:
+        return {"updated": 0}
+    client = JiraClient()
+    updated, commented = 0, 0
+    for key, sig in due:
+        try:
+            ki_id = int(sig[3:]) if sig.startswith("ki-") and sig[3:].isdigit() else None
+            if ki_id:
+                sections = known_issue_sections(ki_id)[0]
+            else:
+                members = members_for(jira_key=key)
+                sections = {"users": jf.users_section(members), "logs": jf.logs_section(members)}
+            current = client.search(f'key = "{key}"', fields="description", limit=1)
+            desc = ((current[0].get("fields") or {}).get("description") or "") if current else ""
+            merged = jf.merge(desc, sections)
+            if merged is not None and merged != desc and hasattr(client, "update"):
+                client.update(key, {"description": merged})
+                updated += 1
+            elif merged is None or not hasattr(client, "update"):  # L2 changed the layout / connector cannot edit
+                client.comment(key, "Genie AI Support – ticket updated:\n" + sections["users"])
+                commented += 1
+            with session_scope() as db:
+                t = db.get(JiraTicket, key)
+                t.desc_dirty, t.desc_updated_at = False, utcnow()
+        except IntegrationError as e:
+            log.warning("description refresh for %s failed: %s", key, e)
+    return {"updated": updated, "commented": commented}
+
+
+def _aware(dt):
+    from datetime import UTC
+
+    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)

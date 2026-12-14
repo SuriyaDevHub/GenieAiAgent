@@ -166,6 +166,10 @@ def attach(inc_id: int, ki_id: int, actor: str = "system") -> None:
             ki.status, ki.regression, regression = "regression", True, True
             audit(db, actor, "known_issue.regression", "known_issue", ki.id, incident=inc_id, jira_key=ki.jira_key)
         notify_user = ki.status == "confirmed" and bool(ki.jira_key)
+        if ki.jira_key:  # the ticket's Users Affected / Log File Path(s) are refreshed by the worker
+            jt = db.get(JiraTicket, ki.jira_key)
+            if jt is not None:
+                jt.desc_dirty = True
         # a user who asks for a ticket on a confirmed issue is added to it – no second ticket
         tr = db.scalar(select(TicketRequest).where(TicketRequest.incident_id == inc_id))
         if tr is not None and ki.jira_key and tr.status == "pending":

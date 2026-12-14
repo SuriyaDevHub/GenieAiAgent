@@ -289,6 +289,9 @@ class JiraTicket(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # to spot reopens
+    layout: Mapped[str] = mapped_column(String(10), default="")  # "v2" = standard Genie layout (refreshed by us)
+    desc_dirty: Mapped[bool] = mapped_column(Boolean, default=False)  # new incidents since the last refresh
+    desc_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Notification(Base):

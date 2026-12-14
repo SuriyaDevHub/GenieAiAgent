@@ -103,6 +103,10 @@ class JiraClient:
     def comment(self, key: str, body: str) -> None:
         self._req("POST", f"/issue/{key}/comment", ok=(200, 201), json={"body": body})
 
+    def update(self, key: str, fields: dict) -> None:
+        """Edit fields of an issue (the service only rewrites its own description sections)."""
+        self._req("PUT", f"/issue/{key}", ok=(200, 204), json={"fields": fields})
+
     def add_watcher(self, key: str, username: str) -> None:
         self._req("POST", f"/issue/{key}/watchers", ok=(200, 204), json=username)
 

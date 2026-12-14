@@ -1,0 +1,55 @@
+"""The standard Genie Jira layout: summary, labels, 7 sections, and updates that never touch L2's text."""
+
+from datetime import UTC, datetime, timedelta
+
+from genie_ai.integrations import jira_format as jf
+from genie_ai.kb.description_sections import split_sections
+from genie_ai.kb.preprocess import clean_jira_markup
+
+
+def _members(n: int, users: int) -> list[jf.Member]:
+    t = datetime(2026, 12, 14, 9, 0, tzinfo=UTC)
+    return [jf.Member(i + 1, t + timedelta(minutes=i), f"9000000{i % users}", "DMDS Bond Set-up") for i in range(n)]
+
+
+def test_summary_and_labels():
+    assert jf.summary("IM", "DMDS Bond Set-up", "Bot failed to click\n a button") == \
+        "IM - DMDS Bond Set-up - Bot failed to click a button"
+    assert jf.summary("IM", "", "x") == "IM - x"
+    assert jf.labels() == ["GENIE-AI-Support"] and jf.labels(12) == ["GENIE-AI-Support", "KI-12"]
+
+
+def test_users_are_counts_and_logs_are_links():
+    m = _members(4, 2)
+    u, logs = jf.users_section(m), jf.logs_section(m)
+    assert "*2 users* · 4 failed runs" in u and "90000000" not in u and "90000000" not in logs
+    assert logs.count("* Incident") == 4
+    many = jf.logs_section(_members(60, 3))
+    assert many.count("* Incident") == jf.MAX_LOG_LINES and "… and 10 more" in many
+
+
+def test_merge_keeps_l2_sections_and_everything_l2_typed():
+    desc = jf.render({"problem": "P", "ai_rca": "A", "l1": "L", "users": jf.users_section(_members(1, 1)),
+                      "logs": jf.logs_section(_members(1, 1))}, jf.reference(ki_id=7))
+    # L2 fills its sections and adds a note to the problem statement
+    edited = (desc.replace("h3. L2 RCA:\nTo be filled by L2", "h3. L2 RCA:\nRace condition in split")
+                  .replace("h3. L2 Resolution:\nTo be filled by L2", "h3. L2 Resolution:\nBot 2.4.1 deployed")
+                  .replace("h3. Problem statement:\nP", "h3. Problem statement:\nP\nL2 note: seen on Citrix only"))
+    merged = jf.merge(edited, {"problem": "NEW", "users": jf.users_section(_members(5, 3)),
+                               "logs": jf.logs_section(_members(5, 3))})
+    assert "*3 users* · 5 failed runs" in merged and merged.count("* Incident") == 5
+    assert "L2 note: seen on Citrix only" in merged and "NEW" not in merged  # filled section untouched
+    assert "Race condition in split" in merged and "Bot 2.4.1 deployed" in merged
+    assert merged.rstrip().endswith("created by the Genie AI Support Service")
+    # the knowledge base reads only L2's sections as cause / fix – never the AI-RCA or the L1 advice
+    sec = split_sections(clean_jira_markup(merged))
+    assert sec.cause == "Race condition in split" and sec.resolution == "Bot 2.4.1 deployed"
+    assert "P" in sec.problem
+    # unfilled L2 sections count as empty
+    assert split_sections(clean_jira_markup(desc)).resolution == ""
+
+
+def test_changed_layout_is_never_overwritten():
+    desc = jf.render({"problem": "P"}, "R-1")
+    assert jf.merge(desc.replace("h3. Users Affected:", "Users:"), {"users": "x"}) is None
+    assert jf.merge("free text written by L2", {"users": "x"}) is None

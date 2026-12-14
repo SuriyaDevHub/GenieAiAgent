@@ -27,18 +27,21 @@ PROBLEM = [
     "symptom", "problem", "issue", "description", "details",
 ]
 CAUSE = [
-    "root cause analysis", "root cause", "rca", "cause of the issue", "cause of issue", "reason for failure",
+    "l2 rca", "l2 root cause", "root cause analysis", "root cause", "rca", "cause of the issue", "cause of issue", "reason for failure",
     "reason for the failure", "reason for the issue", "failure reason", "cause", "reason", "analysis", "findings",
     "investigation",
 ]
 RESOLUTION = [
-    "resolution description", "resolution details", "resolution steps", "resolution provided", "resolution summary",
+    "l2 resolution", "resolution description", "resolution details", "resolution steps", "resolution provided", "resolution summary",
     "resolution notes", "resolution comments", "fix description", "fix details", "fix applied", "fix provided",
     "steps to resolve", "steps taken", "steps followed", "action taken", "actions taken", "action performed",
     "how it was fixed", "how it was resolved", "corrective action", "corrective actions", "remediation",
     "permanent fix", "temporary fix", "workaround", "solution", "resolution", "fix",
 ]
 OTHER = [  # end the previous section; never used
+    # Genie AI tickets: the AI's own guess and the L1 advice must never come back as a fix / root cause
+    "ai-rca", "ai rca", "l1 resolution provided", "l1 resolution", "log or logs file path", "log file paths",
+    "log file path", "logs file path", "genie reference",
     "steps to reproduce", "steps to replicate", "reproduction steps", "business impact", "impact", "environment",
     "expected result", "expected behaviour", "expected behavior", "actual result", "attachments", "attachment",
     "priority", "severity", "affected users", "users affected", "reported by", "resolution date", "resolved date",
@@ -61,7 +64,7 @@ _LINE = re.compile(rf"(?im)^[ \t]*{_LEAD}(?P<h>{_LABELS})(?:\s*\([^)\n]{{0,40}}\
 _INLINE = re.compile(rf"(?i)(?<![\w/])(?P<h>{_LABELS})(?:\s*\([^)\n]{{0,40}}\))?\s*:\s*")
 
 _PLACEHOLDER = re.compile(
-    r"^\W*(n/?a|na|none|nil|tbd|tbc|tbu|to be (updated|filled|added|provided|confirmed|decided)|will (update|be updated)|"
+    r"^\W*(n/?a|na|none|nil|tbd|tbc|tbu|to be (updated|filled|added|provided|confirmed|decided)( (in )?by \w+)?|will (update|be updated)|"
     r"pending|in progress|under (analysis|investigation)|yet to (be )?(updated|identified|confirmed)|not (yet )?known|"
     r"unknown|-+|\.+|\?+|same as above|see (below|above|comments?)|refer comments?|<[^>]*>|\[[^\]]*\])\W*$", re.I)
 

@@ -1,0 +1,146 @@
+"""The standard Genie AI Jira ticket (agreed with the Genie team, Dec 2026).
+
+    Summary:  <Bot> - <Task> - <one-line issue>
+    Labels:   GENIE-AI-Support (+ KI-<n> when the ticket belongs to a known issue)
+    Description, in this order:
+        Problem statement / AI-RCA / L1 Resolution Provided / Users Affected / Log File Path(s) / L2 RCA / L2 Resolution
+        ----
+        Genie reference: KI-12 | R-<run>      (lets the service find its own ticket again without extra labels)
+
+The service owns the first five sections. L2 owns "L2 RCA" and "L2 Resolution" – the service never writes them after
+creation. When more incidents join a ticket, merge() rewrites only Users Affected and Log File Path(s) (and the first
+three while they are still empty) and keeps every other character of the description as it is in Jira.
+
+Users are shown as counts only (user IDs stay in the console); log paths are console links because the S3 file names
+start with the employee number.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import datetime
+
+from genie_ai.config import get_settings
+
+LAYOUT = "v2"
+DEFAULT_LABEL = "GENIE-AI-Support"
+L2_PLACEHOLDER = "To be filled by L2"
+MAX_LOG_LINES = 50
+
+SECTIONS: list[tuple[str, str]] = [
+    ("problem", "Problem statement"),
+    ("ai_rca", "AI-RCA"),
+    ("l1", "L1 Resolution Provided"),
+    ("users", "Users Affected"),
+    ("logs", "Log File Path(s)"),
+    ("l2_rca", "L2 RCA"),
+    ("l2_fix", "L2 Resolution"),
+]
+ALWAYS = {"users", "logs"}  # rewritten on every update
+IF_EMPTY = {"problem", "ai_rca", "l1"}  # filled only while still empty
+L2_OWNED = {"l2_rca", "l2_fix"}  # never written after creation
+_HEAD = re.compile(r"(?im)^h3\.\s*(" + "|".join(re.escape(t) for _, t in SECTIONS) + r")\s*:\s*$")
+_TITLE_TO_ID = {t.lower(): i for i, t in SECTIONS}
+FOOTER_RE = re.compile(r"\n-{4,}\s*\nGenie reference:[^\n]*\s*$")
+
+
+def _one_line(text: str, limit: int) -> str:
+    return " ".join(str(text or "").split())[:limit]
+
+
+def summary(bot: str, task: str, issue: str, suffix: str = "") -> str:
+    parts = [p for p in (_one_line(bot, 80) or "unknown bot", _one_line(task, 100), _one_line(issue, 200)) if p]
+    return (" - ".join(parts) + (f" {suffix}" if suffix else ""))[:255]
+
+
+def labels(ki_id: int | None = None) -> list[str]:
+    base = [x for x in (get_settings().jira_labels or [DEFAULT_LABEL]) if x]
+    return base + ([f"KI-{ki_id}"] if ki_id else [])
+
+
+def reference(ki_id: int | None = None, run_id: str = "") -> str:
+    return f"KI-{ki_id}" if ki_id else f"R-{run_id[:24]}"
+
+
+def render(sections: dict[str, str], ref: str) -> str:
+    out = []
+    for sid, title in SECTIONS:
+        body = (sections.get(sid) or "").strip() or (L2_PLACEHOLDER if sid in L2_OWNED else "–")
+        out += [f"h3. {title}:", body, ""]
+    out += ["----", f"Genie reference: {ref} · created by the Genie AI Support Service"]
+    return "\n".join(out)
+
+
+def parse(description: str) -> dict[str, str] | None:
+    """Section bodies of a v2 description; None when L2 changed the layout (then the service only comments)."""
+    text = description or ""
+    heads = list(_HEAD.finditer(text))
+    found = [_TITLE_TO_ID[m.group(1).lower()] for m in heads]
+    if [s for s, _ in SECTIONS if s in found] != [s for s, _ in SECTIONS] or len(found) != len(SECTIONS):
+        return None
+    bodies: dict[str, str] = {"_lead": text[: heads[0].start()]}
+    for n, m in enumerate(heads):
+        stop = heads[n + 1].start() if n + 1 < len(heads) else len(text)
+        bodies[_TITLE_TO_ID[m.group(1).lower()]] = text[m.end():stop]
+    return bodies
+
+
+def _empty(body: str) -> bool:
+    b = FOOTER_RE.sub("", body or "").strip()
+    return not b or b in ("–", "-", L2_PLACEHOLDER)
+
+
+def merge(current: str, new: dict[str, str]) -> str | None:
+    """New description = the current one with only the service's sections replaced. None = do not touch it."""
+    bodies = parse(current)
+    if bodies is None:
+        return None
+    out = [bodies["_lead"]]
+    for sid, title in SECTIONS:
+        body = bodies[sid]
+        footer = FOOTER_RE.search(body)
+        tail = footer.group(0) if footer else ""
+        core = body[: footer.start()] if footer else body
+        if sid in ALWAYS or (sid in IF_EMPTY and _empty(core)):
+            if new.get(sid):
+                core = "\n" + new[sid].strip() + "\n\n"
+        out.append(f"h3. {title}:" + core + tail)
+    merged = "".join(out)
+    return merged if merged != current else current
+
+
+@dataclass
+class Member:
+    """One incident on a ticket (for the Users Affected / Log File Path(s) sections)."""
+
+    incident_id: int
+    created_at: datetime
+    user_id: str
+    task: str
+
+
+def users_section(members: list[Member]) -> str:
+    if not members:
+        return "–"
+    users = {m.user_id for m in members if m.user_id}
+    tasks = sorted({m.task for m in members if m.task})
+    first, last = min(m.created_at for m in members), max(m.created_at for m in members)
+    link = get_settings().console_base_url.rstrip("/")
+    return (f"*{len(users)} user{'s' if len(users) != 1 else ''}* · {len(members)} failed run"
+            f"{'s' if len(members) != 1 else ''} · first {first:%d %b %Y %H:%M} · last {last:%d %b %Y %H:%M}"
+            + (f"\nTasks: {', '.join(tasks)}" if tasks else "")
+            + "\n_User IDs are shown to L2 in the Genie AI console"
+            + (f": {link}/incidents" if link else "") + "_")
+
+
+def logs_section(members: list[Member]) -> str:
+    if not members:
+        return "–"
+    link = get_settings().console_base_url.rstrip("/")
+    latest = sorted(members, key=lambda m: m.created_at, reverse=True)
+    lines = [f"* Incident {m.incident_id} – {m.created_at:%d %b %Y %H:%M}" + (f" – {m.task}" if m.task else "")
+             + (f" – {link}/incidents/{m.incident_id}" if link else "") for m in latest[:MAX_LOG_LINES]]
+    if len(latest) > MAX_LOG_LINES:
+        lines.append(f"… and {len(latest) - MAX_LOG_LINES} more (see the console)")
+    return "\n".join(lines) + "\n_The full log (S3 path) is on each incident page in the console._"

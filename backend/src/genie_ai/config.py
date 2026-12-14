@@ -192,7 +192,7 @@ class Settings(BaseSettings):
     jira_password: SecretStr | None = None
     jira_project_key: str = ""
     jira_issue_type: str = "Bug"
-    jira_labels: list[str] = ["genie-ai"]
+    jira_labels: list[str] = ["GENIE-AI-Support"]
     jira_components: list[str] = []
     # Extra fields your project requires on create, as Jira REST JSON, e.g. {"priority":{"name":"Medium"},
     # "customfield_12345":{"value":"Prod Support"}}. Merged into every new ticket (never overrides our own fields).
