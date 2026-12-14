@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import logging
 
 from sqlalchemy import select
 
@@ -16,6 +17,7 @@ from genie_ai.db import Incident, TicketRequest, audit, session_scope, utcnow
 from genie_ai.intake.processor import IntakeError, validate_run_id
 from genie_ai.masking.masker import get_masker
 
+log = logging.getLogger(__name__)
 MAX_DOC_BYTES = 64 * 1024
 OUTCOME_RESULTS = {"success", "failed", "not_rerun"}
 
@@ -42,6 +44,14 @@ def apply_outcome(doc: dict, actor: str = "guard") -> int | None:
         elif result == "failed" and lifecycle.reopen_allowed(inc):  # closed by hand too early: the advice did not work
             inc.state, inc.closed_reason, inc.closed_at = "FIX_FAILED", "", None
         lifecycle.track_answer(s, inc, result)
+        if result == "success":
+            from genie_ai import learning
+
+            try:
+                with s.begin_nested():
+                    learning.suggest_from_success(s, inc)
+            except Exception as e:  # noqa: BLE001 – learning must never block the fix check
+                log.warning("AI suggestion failed: %s", type(e).__name__)
         audit(s, actor, "incident.outcome", "incident", inc.id, result=result, trigger=inc.outcome["trigger"])
         return inc.id
 

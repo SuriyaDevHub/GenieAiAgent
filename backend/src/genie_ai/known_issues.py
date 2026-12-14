@@ -34,7 +34,7 @@ USER_SIDE = {"ENVIRONMENT", "ACCESS", "DATA"}
 OPEN = ("proposed", "confirmed")
 AFTER_FIX = ("fix_released", "regression", "closed_not_fixed")  # Jira closed – new runs still join the issue
 FIXED_RESOLUTIONS = {"", "fixed", "done", "resolved", "complete", "completed", "fixed/completed"}
-SIMILAR_SOURCES = {"ai", "none", "history", "kb"}
+SIMILAR_SOURCES = {"ai", "ai_reuse", "none", "history", "kb"}
 
 
 class KnownIssueError(Exception):

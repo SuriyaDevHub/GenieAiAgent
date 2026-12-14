@@ -131,12 +131,12 @@ def _ai_rca(inc: Incident) -> str:
     who = d.get("answered_by") or answered_by(inc.source, d.get("kb_key", ""))
     lines = [f"*Category:* {CATEGORY_LABEL.get(inc.category, inc.category)} | *Answered by:* {_inline(who)}"
              + (f" | *Rule:* {_inline(inc.rule_id)}" if inc.rule_id else "")
-             + (f" | *Confidence:* {inc.confidence:.2f}" if inc.source in ("ai", "kb", "history") else "")]
+             + (f" | *Confidence:* {inc.confidence:.2f}" if inc.source in ("ai", "ai_reuse", "kb", "history") else "")]
     if d.get("technical_summary"):
         lines.append(_inline(d["technical_summary"], 1500))
     if d.get("trace"):
         lines.append("_How it was answered:_ " + _inline(" → ".join(d["trace"]), 800))
-    if inc.source == "ai":
+    if inc.source in ("ai", "ai_reuse"):
         lines.append("_AI suggestion – not verified by L2._")
     return "\n".join(lines)
 

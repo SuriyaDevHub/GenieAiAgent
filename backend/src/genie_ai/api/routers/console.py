@@ -72,10 +72,17 @@ def summary(user: User = Depends(current_user)) -> dict:
          "detail": f"{mail_failed} failed" if mail_failed else s.notify_provider},
         {"name": "Systems", "state": "down" if down else "ok", "detail": f"{len(down)} down" if down else "all up"},
     ]
+    from genie_ai import learning
+
+    try:
+        suggestions = learning.pending_count()
+    except Exception:  # noqa: BLE001
+        suggestions = 0
     bell = [x for x in [
         {"label": "Answers to check", "count": needs_triage, "to": "/incidents/review", "min": "admin"},
         {"label": "Advice did not fix it", "count": by_state.get("FIX_FAILED", 0), "to": "/incidents?status=open", "min": "admin"},
         {"label": "Tickets to raise", "count": tickets_pending, "to": "/incidents/review", "min": "admin"},
+        {"label": "AI answers that worked – approve", "count": suggestions, "to": "/incidents/suggestions", "min": "admin"},
         {"label": "Known issues to confirm", "count": ki_to_confirm, "to": "/incidents/known", "min": "admin"},
         {"label": "Systems down", "count": len(down), "to": "/incidents/outages", "min": "viewer"},
         {"label": "E-mails failed (7 days)", "count": mail_failed, "to": "/incidents/notifications", "min": "admin"},
@@ -84,6 +91,6 @@ def summary(user: User = Depends(current_user)) -> dict:
         "kpis": {"open": open_, "needs_triage": needs_triage, "in_progress": n(WAITING) + by_state.get("TICKET_RAISED", 0),
                  "resolved_24h": resolved_24h,
                  "avg_hours_to_resolve": round(sum(times) / len(times), 1) if times else None},
-        "counts": {"incidents_open": open_, "known_to_confirm": ki_to_confirm, "tickets_pending": tickets_pending},
+        "counts": {"incidents_open": open_, "known_to_confirm": ki_to_confirm, "ai_suggestions": suggestions, "tickets_pending": tickets_pending},
         "health": health, "bell": bell, "pilot_mode": pilot.get("pilot_mode"), "env": s.env,
     }

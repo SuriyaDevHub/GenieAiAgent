@@ -46,6 +46,8 @@ Rules:
   and what to do next. Put technical detail only in technical_summary.
 - Only recommend a rerun if the cause is temporary or the user can fix it first.
 - If unsure, use UNKNOWN with low confidence.
+- <genie_glossary>, when present, is written by the Genie bot team: what their own (custom) exception types mean and
+  how they are usually fixed. Prefer it over guessing, but the log evidence still decides.
 
 Reply with ONE JSON object only:
 {"category": one of the categories, "confidence": number 0..1, "title": "max 80 chars",
@@ -102,7 +104,11 @@ def tokens_used_today(model: str | None = None) -> int:
 def build_prompt(context: dict, max_input_tokens: int) -> str:
     """Serialise the masked context, dropping the least important parts until it fits the budget."""
     ctx = json.loads(json.dumps(context))  # deep copy
-    budget_chars = (max_input_tokens - estimate_tokens(SYSTEM_PROMPT) - 50) * 4
+    glossary = ctx.pop("genie_exceptions", None) or []
+    head = ""
+    if glossary:  # reviewed text from the Genie team (not log data) – kept outside <incident>
+        head = "<genie_glossary>\n" + json.dumps(glossary[:5], ensure_ascii=False)[:2000] + "\n</genie_glossary>\n"
+    budget_chars = (max_input_tokens - estimate_tokens(SYSTEM_PROMPT) - 50) * 4 - len(head)
     trimmers = [
         lambda c: c.get("similar_tickets") and c["similar_tickets"].pop(),
         lambda c: c.get("breadcrumbs") and c["breadcrumbs"].pop(0),
@@ -115,7 +121,7 @@ def build_prompt(context: dict, max_input_tokens: int) -> str:
             text = text[:budget_chars]
             break
         text = json.dumps(ctx, ensure_ascii=False, indent=None)
-    return f"<incident>\n{text}\n</incident>"
+    return f"{head}<incident>\n{text}\n</incident>"
 
 
 class LlmClient:

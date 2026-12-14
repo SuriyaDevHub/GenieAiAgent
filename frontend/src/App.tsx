@@ -25,6 +25,8 @@ import Bots from "./pages/Bots";
 import FetchLogs from "./pages/FetchLogs";
 import UsageCost from "./pages/UsageCost";
 import Rules from "./pages/Rules";
+import AiSuggestions from "./pages/AiSuggestions";
+import Glossary from "./pages/Glossary";
 import { SectionHeader, SubPage } from "./pages/Section";
 import { Alert20Regular, ArrowDownload24Regular, BookDatabase24Regular, Bot24Regular, ChevronDown16Regular, DocumentBulletList24Regular, Home24Regular,
   Navigation24Regular, Search20Regular, Settings24Regular, TaskListLtr24Regular, Warning24Regular } from "@fluentui/react-icons";
@@ -37,16 +39,17 @@ const SECTIONS: Section[] = [
     tabs: [{ path: "/home", label: "Overview", min: "viewer" }] },
   { path: "/incidents", label: "Incidents", icon: <Warning24Regular />, purpose: "Every failed bot run, its diagnosis and what happened next.", count: "incidents_open",
     tabs: [{ path: "/incidents", label: "All incidents", min: "viewer" }, { path: "/incidents/known", label: "Known issues", min: "viewer" }] },
-  { path: "/requests", label: "Requests", icon: <TaskListLtr24Regular />, purpose: "Answers L2 should check, tickets users asked for, and the e-mails sent.", count: "tickets_pending",
-    tabs: [{ path: "/incidents/review", label: "Needs review", min: "admin" }, { path: "/incidents/notifications", label: "Notifications", min: "admin" }] },
+  { path: "/requests", label: "Requests", icon: <TaskListLtr24Regular />, purpose: "Answers L2 should check, AI answers that worked and can be made permanent, tickets users asked for, and the e-mails sent.", count: "tickets_pending",
+    tabs: [{ path: "/incidents/review", label: "Needs review", min: "admin" }, { path: "/incidents/suggestions", label: "AI suggestions", min: "admin" }, { path: "/incidents/notifications", label: "Notifications", min: "admin" }] },
   { path: "/intake", label: "Log intake", icon: <ArrowDownload24Regular />, purpose: "Fetch bot logs from S3, try a single log, and manage bots and tasks.",
     tabs: [{ path: "/intake/fetch", label: "Fetch logs", min: "admin" }, { path: "/intake/lab", label: "Try a log", min: "admin" },
            { path: "/intake/bots", label: "Bots & tasks", min: "admin" }] },
   { path: "/kb", label: "Knowledge base", icon: <BookDatabase24Regular />, purpose: "Past Jira tickets the AI learns from: import → review → build index → test.",
     tabs: [{ path: "/kb/imports", label: "1 · Import Jira", min: "manager" }, { path: "/kb/review", label: "2 · Review fixes", min: "admin" },
            { path: "/kb/index", label: "3 · Build index", min: "manager" }, { path: "/kb/search", label: "4 · Test search", min: "admin" }] },
-  { path: "/runbooks", label: "Runbooks", icon: <DocumentBulletList24Regular />, purpose: "What the service answers without AI: system outages and known-error rules. Changes apply immediately.",
-    tabs: [{ path: "/incidents/outages", label: "Systems & outages", min: "viewer" }, { path: "/intake/rules", label: "Known-error rules", min: "admin" }] },
+  { path: "/runbooks", label: "Runbooks", icon: <DocumentBulletList24Regular />, purpose: "What the service answers without AI (outages, known-error rules) and what it tells the AI about the bot's own exceptions. Changes apply immediately.",
+    tabs: [{ path: "/incidents/outages", label: "Systems & outages", min: "viewer" }, { path: "/intake/rules", label: "Known-error rules", min: "admin" },
+           { path: "/intake/glossary", label: "Exception glossary", min: "admin" }] },
   { path: "/automation", label: "Automation", icon: <Bot24Regular />, purpose: "Pilot switches (shadow / live, auto-rerun, e-mails) and what the AI costs.",
     tabs: [{ path: "/admin/pilot", label: "Pilot control", min: "manager" }, { path: "/admin/usage", label: "AI usage & cost", min: "admin" }] },
   { path: "/admin", label: "Admin", icon: <Settings24Regular />, purpose: "Connections, users and the audit trail.",
@@ -176,6 +179,7 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
           <Route path="/incidents/known/:id" element={page("/incidents/known", <KnownIssues />)} />
           <Route element={<SectionPage section={sec("/requests")} />}>
             <Route path="/incidents/review" element={page("/incidents/review", <ReviewQueue />)} />
+            <Route path="/incidents/suggestions" element={page("/incidents/suggestions", <AiSuggestions />)} />
             <Route path="/incidents/notifications" element={page("/incidents/notifications", <Notifications />)} />
           </Route>
           <Route element={<SectionPage section={sec("/intake")} />}>
@@ -190,6 +194,7 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
             <Route path="/kb/search" element={page("/kb/search", <KbSearch />)} />
           </Route>
           <Route element={<SectionPage section={sec("/runbooks")} />}>
+            <Route path="/intake/glossary" element={page("/intake/glossary", <Glossary />)} />
             <Route path="/incidents/outages" element={page("/incidents/outages", <Outages />)} />
             <Route path="/intake/rules" element={page("/intake/rules", <Rules />)} />
           </Route>

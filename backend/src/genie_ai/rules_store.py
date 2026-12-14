@@ -404,3 +404,21 @@ def import_all(doc: dict, actor: str, apply: bool = False) -> dict:
                     save(kind, it["id"], clean, actor, active=bool(it.get("active", True)),
                          position=it.get("position"), action="imported")
     return {"applied": apply, "changes": changes}
+
+
+def draft_rule(inc, answer: dict | None = None) -> dict:
+    """A rule draft from an incident: its error type and the stable part of its (masked) message. L2 edits it."""
+    d = answer or inc.decision or {}
+    msg = re.sub(r"<[A-Z_]+_\d+>|\d+", " ", inc.error_message or "")
+    phrase = max(re.split(r"\s{2,}|[:;'\"()\[\]]", msg), key=len, default="").strip()[:120]
+    etype = (inc.exception_type or "").rsplit(".", 1)[-1]
+    draft = {"category": inc.category if inc.category in CATEGORIES else "UNKNOWN",
+             "title": d.get("title", ""), "message": d.get("message", ""),
+             "user_steps": list(d.get("user_steps") or [])[:5], "rerun_safe": bool(d.get("rerun_safe")),
+             "description": f"Created from incident #{inc.id}",
+             "match": {"exception_types": [etype] if etype else [],
+                       "message_contains": [phrase] if len(phrase) >= 8 else [], "message_regex": "",
+                       "text_contains": [], "text_regex": "", "failure_type": "", "bots": [inc.bot],
+                       "tasks": [inc.task] if inc.task else []}}
+    rid = re.sub(r"[^A-Za-z0-9_]+", "_", f"{etype or 'rule'}_{inc.id}").strip("_").upper()[:60]
+    return {"id": rid, "data": draft}

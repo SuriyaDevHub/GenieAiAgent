@@ -239,3 +239,13 @@ ol.timeline li b { margin-right: 8px; color: var(--muted); font-weight: 600; }
   .assistant { grid-template-columns: 1fr; } .mode-pill { display: none; } }
 
 .assistant details.fold summary { font-size: 12px; font-weight: 600; }
+
+/* AI suggestions and the exception glossary */
+.explain p { margin: 0 0 6px; } .explain p:last-child { margin-bottom: 0; }
+.sugg-list { margin-top: 12px; }
+.sugg-err { background: #f6f6f8; border-radius: 4px; padding: 6px 8px; overflow-wrap: anywhere; margin: 8px 0; }
+.sugg-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.sugg-grid h3 { font-size: 14px; margin: 0 0 6px; }
+.sugg-grid section { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.sugg-edit { border-left: 3px solid #e0daf5; padding-left: 10px; display: flex; flex-direction: column; gap: 8px; }
+@media (max-width: 900px) { .sugg-grid { grid-template-columns: 1fr; } }

@@ -249,7 +249,7 @@ def _queue_filter(kind: str):
     if kind == "fix_failed":
         return [open_, Incident.state == "FIX_FAILED"]
     if kind == "ai":
-        return [open_, Incident.source == "ai", Incident.review_verdict == ""]
+        return [open_, Incident.source.in_(["ai", "ai_reuse"]), Incident.review_verdict == ""]
     if kind == "unknown":
         return [open_, Incident.category == "UNKNOWN", Incident.review_verdict == ""]
     raise HTTPException(400, "unknown queue")

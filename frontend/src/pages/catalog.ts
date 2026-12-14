@@ -11,7 +11,7 @@ export const CATEGORY: Record<Category, { label: string; color: "danger" | "warn
 
 export const SOURCE: Record<string, string> = {
   dependency: "System outage", verified: "Approved answer", rule: "Known-error rule", history: "KB", kb: "KB",
-  ai: "AI (not verified)", none: "No answer", known_issue: "Known issue (L2)",
+  ai: "AI (not verified)", ai_reuse: "AI, reused (no cost)", none: "No answer", known_issue: "Known issue (L2)",
 };
 
 export const RERUN: Record<string, string> = {

@@ -351,6 +351,9 @@ class TriageEngine:
                 technical_summary=f"KB match {top['jira_key']} (score {top['score']:.2f}, approved fix)",
                 notes=notes + [f"KB {top['jira_key']} score {top['score']:.3f}"])
 
+        reused = self._reuse(inp, similar, notes)
+        if reused is not None:
+            return reused
         context = self._llm_context(inp, similar)
         try:
             r = self.llm.diagnose(context)
@@ -375,6 +378,26 @@ class TriageEngine:
             notes=notes + ["AI suggestion – not verified"]
             + ([f"AI was given similar past tickets: {', '.join(kb_used)}"] if kb_used else []) + (["AI recommends a rerun"] if a.rerun_recommended else []))
 
+    def _reuse(self, inp: TriageInput, similar: list[dict], notes: list[str]) -> Decision | None:
+        """Same error as an AI answer of the last days that nobody found wrong: give it again, at no AI cost."""
+        from genie_ai import learning
+
+        try:
+            a = learning.reusable_answer(inp.signature)
+        except Exception as e:  # noqa: BLE001 – fall back to asking the AI
+            log.warning("AI answer reuse failed: %s", type(e).__name__)
+            return None
+        if a is None or a["category"] not in CATEGORIES:
+            return None
+        proven = f", {a['proven']} rerun(s) worked after it" if a["proven"] else ""
+        return Decision(
+            kb_key=a.get("kb_key", ""), category=a["category"], source="ai_reuse", verified=False,
+            confidence=a.get("confidence") or 0.0, title=a["title"], message=a["message"], user_steps=a["user_steps"],
+            rerun_safe=False, technical_summary=a["technical_summary"], similar=similar,
+            notes=notes + [f"AI answer of incident #{a['incident_id']} reused – no AI cost{proven}",
+                           "AI suggestion – not verified"],
+            trace=[f"AI: same error as incident #{a['incident_id']} – its AI answer was reused (no AI cost)"])
+
     def _unknown(self, inp: TriageInput, similar: list[dict], notes: list[str]) -> Decision:
         title, msg = DEFAULT_TEXT["UNKNOWN"]
         last = notes[-1] if notes else ""
@@ -393,6 +416,7 @@ class TriageEngine:
             "breadcrumbs": inp.breadcrumbs[-10:],
             "similar_tickets": [{"key": h["jira_key"], "score": round(h["score"], 2),
                                  "ticket": _verified_only(h)[:700]} for h in similar[:3]],
+            "genie_exceptions": _glossary(inp),
         }
 
     # ── rerun and ticket decisions (rules decide, AI only advises) ───────────────────
@@ -409,7 +433,7 @@ class TriageEngine:
             return no("Needs investigation first.")
         if d.category in ("ACCESS", "DATA"):
             return no("Fix the problem first, then rerun the task.", mode="after_user_fix")
-        if d.source == "ai":
+        if d.source in ("ai", "ai_reuse"):
             return no("Suggested by AI – rerun yourself after following the steps.", mode="offer")
         from genie_ai import pilot
 
@@ -477,3 +501,10 @@ def decision_to_dict(d: Decision) -> dict:
 def _section(text: str, name: str) -> str:
     m = re.search(rf"^{name}:\s*(.+)$", text, re.MULTILINE)
     return m.group(1).strip() if m else ""
+
+
+def _glossary(inp: TriageInput) -> list[dict]:
+    from genie_ai import learning
+
+    text = " ".join([inp.message or "", *[str(f) for f in inp.frames[:6]], *[str(o) for o in inp.other_errors[:3]]])
+    return learning.glossary_for(inp.exception_type, text)

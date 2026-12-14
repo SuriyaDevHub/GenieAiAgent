@@ -227,7 +227,7 @@ def build_status(run_id: str, d: Decision) -> dict:
     return {
         "schema": 1, "run_id": run_id, "state": "DIAGNOSED", "generated_at": datetime.now(UTC).isoformat(),
         "category": d.category, "owner": d.owner or _owner(d.category), "source": d.source,
-        "verified": d.verified, "ai_generated": d.source == "ai",
+        "verified": d.verified, "ai_generated": d.source in ("ai", "ai_reuse"),
         "answered_by": answered_by(d.source, d.kb_key), "trace": d.trace[:8], "kb_key": d.kb_key,
         "title": d.title, "message": d.message, "user_steps": d.user_steps[:5],
         "dependency_incident": dep,
@@ -291,7 +291,7 @@ def _int(v) -> int | None:
 
 
 ANSWERED_BY = {"dependency": "System outage", "known_issue": "Known issue (L2)", "verified": "Approved answer",
-               "rule": "Known-error rule", "kb": "KB", "history": "KB", "ai": "AI", "none": "No answer"}
+               "rule": "Known-error rule", "kb": "KB", "history": "KB", "ai": "AI", "ai_reuse": "AI (reused, no cost)", "none": "No answer"}
 
 
 def answered_by(source: str, kb_key: str = "") -> str:

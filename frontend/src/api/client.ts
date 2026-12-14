@@ -230,7 +230,7 @@ export type StatusBucket = "open" | "waiting" | "resolved" | "closed" | "all";
 
 export interface ConsoleSummary {
   kpis: { open: number; needs_triage: number; in_progress: number; resolved_24h: number; avg_hours_to_resolve: number | null };
-  counts: { incidents_open: number; known_to_confirm: number; tickets_pending: number };
+  counts: { incidents_open: number; known_to_confirm: number; tickets_pending: number; ai_suggestions?: number };
   health: { name: string; state: "ok" | "warn" | "down" | "off"; detail: string }[];
   bell: { label: string; count: number; to: string; min: Role }[];
   pilot_mode: string; env: string;

@@ -20,6 +20,7 @@ from genie_ai.api.routers import (
     kb,
     known,
     lab,
+    learning,
     ops,
     pilot,
     rules,
@@ -69,7 +70,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_router.router, prefix="/api/v1")  # login page; /auth/me and logout check the session
     signed_in = [Depends(authorize)]  # every console endpoint: signed-in user (+ role check in login mode)
     for r in (system.router, lab.router, kb.router, ops.router, integrations.router, dashboard.router, pilot.router,
-              users.router, bots.router, known.router, rules.router, console.router):
+              users.router, bots.router, known.router, rules.router, console.router, learning.router):
         app.include_router(r, prefix="/api/v1", dependencies=signed_in)
 
     static = settings.static_dir

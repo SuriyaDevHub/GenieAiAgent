@@ -413,6 +413,48 @@ class VerifiedAnswer(Base):
     failed_count: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)  # reruns that failed again
 
 
+class AiSuggestion(Base):
+    """An AI answer that a successful rerun proved: a KB entry and a rule draft waiting for one L2 click."""
+
+    __tablename__ = "ai_suggestions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    signature: Mapped[str] = mapped_column(String(40), index=True)
+    incident_id: Mapped[int] = mapped_column(Integer)  # the incident whose rerun succeeded first
+    bot: Mapped[str] = mapped_column(String(100), default="")
+    task: Mapped[str | None] = mapped_column(String(150), nullable=True, default="")
+    exception_type: Mapped[str] = mapped_column(String(255), default="")
+    error_message: Mapped[str] = mapped_column(Text, default="")  # masked
+    answer: Mapped[dict] = mapped_column(JSON, default=dict)  # category, title, message, user_steps, technical_summary
+    rule_id: Mapped[str] = mapped_column(String(100), default="")
+    rule: Mapped[dict] = mapped_column(JSON, default=dict)  # rule draft (rules_store format)
+    kb_doc_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    proven_count: Mapped[int] = mapped_column(Integer, default=1)
+    incident_ids: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)  # pending | approved | rejected
+    decided_by: Mapped[str] = mapped_column(String(100), default="")
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class GlossaryEntry(Base):
+    """The Genie team's own exception types with a one-line meaning – given to the AI when the error matches."""
+
+    __tablename__ = "exception_glossary"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(255), unique=True)
+    meaning: Mapped[str] = mapped_column(Text, default="")
+    usual_fix: Mapped[str] = mapped_column(Text, default="")
+    category: Mapped[str] = mapped_column(String(30), default="")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    used_count: Mapped[int] = mapped_column(Integer, default=0)
+    updated_by: Mapped[str] = mapped_column(String(100), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class DependencyIncident(Base):
     __tablename__ = "dependency_incidents"
 

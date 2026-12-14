@@ -14,3 +14,11 @@ def _env(tmp_path_factory):
     from genie_ai.config import get_settings
     get_settings.cache_clear()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _no_ai_reuse(monkeypatch):
+    """Tests share one database: switch off reuse of earlier AI answers unless a test turns it on."""
+    from genie_ai import learning
+
+    monkeypatch.setattr(learning, "REUSE_DAYS", 0)
