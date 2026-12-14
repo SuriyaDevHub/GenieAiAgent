@@ -26,12 +26,14 @@ import numpy as np
 from sqlalchemy import func, select
 
 from genie_ai.config import get_settings
-from genie_ai.db import Incident, KnownIssue, Run, TicketRequest, audit, session_scope, utcnow
+from genie_ai.db import Incident, JiraTicket, KnownIssue, Run, TicketRequest, audit, session_scope, utcnow
 from genie_ai.masking.masker import get_masker
 
 log = logging.getLogger(__name__)
 USER_SIDE = {"ENVIRONMENT", "ACCESS", "DATA"}
 OPEN = ("proposed", "confirmed")
+AFTER_FIX = ("fix_released", "regression", "closed_not_fixed")  # Jira closed – new runs still join the issue
+FIXED_RESOLUTIONS = {"", "fixed", "done", "resolved", "complete", "completed", "fixed/completed"}
 SIMILAR_SOURCES = {"ai", "none", "history"}
 
 
@@ -93,8 +95,8 @@ def find_for(inc: Incident) -> KnownIssue | None:
     with session_scope() as db:
         cands = list(db.scalars(select(KnownIssue).where(KnownIssue.bot == inc.bot, KnownIssue.status != "dismissed")
                                 .order_by(KnownIssue.id.desc())))
-        cands = [k for k in cands if k.status in OPEN or (k.status == "resolved" and k.resolved_at
-                                                          and _aware(k.resolved_at) >= since_resolved)]
+        cands = [k for k in cands if k.status in OPEN + AFTER_FIX or (k.status == "resolved" and k.resolved_at
+                                                                      and _aware(k.resolved_at) >= since_resolved)]
         hit = next((k for k in cands if key and k.match_kind == kind and k.match_key == key), None)
         if hit is None and kind == "error":  # an issue first found via a rule may also hold the same error
             hit = next((k for k in cands if k.match_kind == "error" and k.match_key == key), None)
@@ -156,8 +158,10 @@ def attach(inc_id: int, ki_id: int, actor: str = "system") -> None:
             return
         inc.known_issue_id = ki.id
         ki.last_seen = max(_aware(ki.last_seen), _aware(inc.created_at))
-        if ki.status == "resolved" and _aware(inc.created_at) > _aware(ki.resolved_at or inc.created_at):
-            ki.status, ki.regression, regression = "confirmed", True, True
+        if ki.status in ("fix_released", "resolved") and _aware(inc.created_at) > _aware(ki.resolved_at or inc.created_at):
+            # Same error after the fix: L2 decides (reopen the ticket or raise a new linked one) – users are not
+            # told "known issue" until then.
+            ki.status, ki.regression, regression = "regression", True, True
             audit(db, actor, "known_issue.regression", "known_issue", ki.id, incident=inc_id, jira_key=ki.jira_key)
         notify_user = ki.status == "confirmed" and bool(ki.jira_key)
         # a user who asks for a ticket on a confirmed issue is added to it – no second ticket
@@ -306,13 +310,15 @@ def update(ki_id: int, actor: str, *, title: str | None = None, workaround: str 
 
 
 def set_status(ki_id: int, status: str, actor: str) -> dict:
-    if status not in ("dismissed", "resolved", "proposed"):
+    if status not in ("dismissed", "resolved", "proposed", "confirmed"):
         raise KnownIssueError(f"unknown status '{status}'")
     with session_scope() as db:
         ki = _get(db, ki_id)
+        if status == "confirmed" and not ki.jira_key:
+            raise KnownIssueError("Confirm it with a Jira ticket first")
         ki.status = status
         if status == "resolved":
-            ki.resolved_at = utcnow()
+            ki.resolved_at = ki.fix_closed_at = utcnow()
         if status == "dismissed":  # not one issue after all: the incidents go back to being separate
             for inc in db.scalars(select(Incident).where(Incident.known_issue_id == ki_id)):
                 inc.known_issue_id = None
@@ -382,17 +388,179 @@ def on_ticket_created(inc_id: int, key: str, actor: str) -> None:
         audit(db, actor, "known_issue.confirmed", "known_issue", ki.id, jira_key=key, via="ticket request")
 
 
-def on_jira_done(key: str, resolution: str = "") -> None:
+def on_jira_done(key: str, resolution: str = "", description: str = "") -> list[int]:
+    """The known issue's ticket reached Done. Fixed → every open incident waits for its user's rerun and each user
+    gets one email (L2's Resolution description, then "fixed, please rerun"). Won't Do / Duplicate … → L2 only."""
+    from genie_ai.kb.description_sections import split_sections
+    from genie_ai.kb.preprocess import clean_jira_markup
     from genie_ai.notify import events
 
+    fixed = resolution.strip().lower() in FIXED_RESOLUTIONS
+    fix_text = split_sections(clean_jira_markup(description or "")).resolution if description else ""
+    fix_text = get_masker().mask(fix_text).text[:2000] if fix_text else ""
+    now = utcnow()
     with session_scope() as db:
-        ids = list(db.scalars(select(KnownIssue.id).where(KnownIssue.jira_key == key, KnownIssue.status == "confirmed")))
+        ids = list(db.scalars(select(KnownIssue.id).where(KnownIssue.jira_key == key,
+                                                          KnownIssue.status.in_(["confirmed", "regression"]))))
         for ki_id in ids:
             ki = db.get(KnownIssue, ki_id)
-            ki.status, ki.resolved_at = "resolved", utcnow()
-            audit(db, "system", "known_issue.resolved", "known_issue", ki_id, jira_key=key, resolution=resolution)
+            ki.jira_resolution, ki.resolved_at, ki.regression = resolution[:100], now, False
+            if fix_text:
+                ki.fix_text = fix_text
+            if fixed:
+                ki.status = "fix_released"
+                for inc in db.scalars(select(Incident).where(Incident.known_issue_id == ki_id,
+                                                             Incident.state.notin_(["RESOLVED", "CLOSED"]))):
+                    inc.state, inc.wait_from = "TICKET_RESOLVED", now
+            else:
+                ki.status = "closed_not_fixed"
+            audit(db, "system", "known_issue.jira_done", "known_issue", ki_id, jira_key=key, resolution=resolution,
+                  fixed=fixed, fix_text=bool(fix_text))
     for ki_id in ids:
-        events.known_issue_resolved(ki_id, resolution)
+        if fixed:
+            events.known_issue_resolved(ki_id, resolution)
+        else:
+            events.known_issue_not_fixed(ki_id, resolution)
+    return ids
+
+
+def on_jira_reopened(key: str) -> list[int]:
+    """Someone moved the ticket back from Done in Jira: the known issue is open again (no user emails)."""
+    with session_scope() as db:
+        ids = list(db.scalars(select(KnownIssue.id).where(KnownIssue.jira_key == key,
+                                                          KnownIssue.status.in_(AFTER_FIX + ("resolved",)))))
+        for ki_id in ids:
+            ki = db.get(KnownIssue, ki_id)
+            ki.status, ki.regression, ki.fix_closed_at = "confirmed", False, None
+            for inc in db.scalars(select(Incident).where(Incident.known_issue_id == ki_id,
+                                                         Incident.state == "TICKET_RESOLVED")):
+                inc.state, inc.wait_from = "TICKET_RAISED", None
+            audit(db, "system", "known_issue.jira_reopened", "known_issue", ki_id, jira_key=key)
+    return ids
+
+
+def finalize(client=None) -> dict:
+    """Fix released and every user has rerun (or 2 days passed) → resolved, with one counts-only Jira comment."""
+    from genie_ai.intake import lifecycle
+
+    lifecycle.expire_waiting()
+    s = get_settings()
+    done = []
+    with session_scope() as db:
+        for ki in db.scalars(select(KnownIssue).where(KnownIssue.status == "fix_released")):
+            states = [st for st in db.scalars(select(Incident.state).where(Incident.known_issue_id == ki.id))]
+            if "TICKET_RESOLVED" in states:
+                continue
+            ki.status, ki.fix_closed_at = "resolved", utcnow()
+            c = fix_counts(db, ki.id)
+            audit(db, "system", "known_issue.fix_verified", "known_issue", ki.id, **c)
+            done.append((ki.id, ki.jira_key, c))
+    if s.jira_enabled and done:
+        from genie_ai.connectors.jira import JiraClient
+
+        for _ki_id, key, c in done:
+            if not key:
+                continue
+            try:
+                client = client or JiraClient()
+                client.comment(key, f"Genie AI Support Service – fix check finished: {c['rerun_ok']} successful "
+                                    f"reruns, {c['rerun_failed']} failed, {c['no_rerun']} users did not rerun "
+                                    "within 2 days. (Counts only.)")
+            except Exception as e:  # noqa: BLE001 – the comment is informational
+                log.warning("fix-check comment on %s failed: %s", key, type(e).__name__)
+    return {"verified": len(done)}
+
+
+def fix_counts(db, ki_id: int) -> dict:
+    rows = list(db.execute(select(Incident.state, Incident.outcome, Incident.wait_from)
+                           .where(Incident.known_issue_id == ki_id)).all())
+    after = [(st, o or {}) for st, o, w in rows if w]
+    return {"waiting": sum(1 for st, _ in after if st == "TICKET_RESOLVED"),
+            "rerun_ok": sum(1 for st, o in after if o.get("result") == "success"),
+            "rerun_failed": sum(1 for st, o in after if o.get("result") == "failed"),
+            "no_rerun": sum(1 for st, o in after if o.get("result") == "not_rerun")}
+
+
+def after_fix(ki_id: int, actor: str, *, action: str, jira_key: str = "") -> dict:
+    """L2's decision on a regression (or a ticket closed as not fixed):
+    reopen  – the same ticket is followed again (reopened in Jira when the connector can, else L2 does it there);
+    new     – a new ticket that names the earlier one (or a key L2 raised by hand)."""
+    from genie_ai.connectors.jira import JiraClient
+    from genie_ai.integrations import jira
+    from genie_ai.notify import events
+
+    if action not in ("reopen", "new"):
+        raise KnownIssueError(f"unknown action '{action}'")
+    jira_key = jira_key.strip().upper()
+    if jira_key and not jira.KEY_RE.match(jira_key):
+        raise KnownIssueError(f"'{jira_key}' is not a Jira key")
+    with session_scope() as db:
+        ki = _get(db, ki_id)
+        if ki.status not in AFTER_FIX + ("resolved",):
+            raise KnownIssueError("Only a regression or a ticket closed in Jira can be reopened or replaced")
+        old, since = ki.jira_key, ki.resolved_at
+    s = get_settings()
+    reopened_in_jira, jira_note = False, ""
+    if action == "reopen":
+        if not old:
+            raise KnownIssueError("This known issue has no ticket to reopen")
+        if s.jira_enabled:
+            try:
+                client = JiraClient()
+                reopen = getattr(client, "reopen", None)  # optional connector method
+                if callable(reopen):
+                    reopen(old)
+                    reopened_in_jira = True
+                client.comment(old, "Genie AI Support Service: the same error came back after this ticket was closed. "
+                                    "Reopened by L2 from the Genie AI console – new runs are added here as a daily "
+                                    "summary.")
+            except Exception as e:  # noqa: BLE001 – the console still follows the ticket; L2 reopens it in Jira
+                log.warning("reopening %s in Jira failed: %s", old, type(e).__name__)
+                jira_note = f"Could not update {old} in Jira ({type(e).__name__}) – reopen it there by hand."
+        new_key = old
+    else:
+        new_key = jira_key or (jira.create_known_issue_ticket(ki_id, actor, regression_of=old) if s.jira_enabled else "")
+        if not new_key:
+            raise KnownIssueError("Jira integration is off – raise the ticket by hand and enter its key")
+        if s.jira_enabled and old:
+            try:
+                client = JiraClient()
+                link = getattr(client, "link", None)  # optional connector method
+                if callable(link):
+                    link(new_key, old)
+                client.comment(old, f"Genie AI Support Service: the error came back after this ticket was "
+                                          f"closed – followed up in {new_key}.")
+            except Exception as e:  # noqa: BLE001 – the new ticket already names the old one
+                log.warning("linking %s to %s failed: %s", new_key, old, type(e).__name__)
+    with session_scope() as db:
+        ki = _get(db, ki_id)
+        if new_key != old and old:
+            ki.previous_keys = [*(ki.previous_keys or []), old]
+        ki.jira_key = new_key
+        jira.track_ticket(db, new_key, ki)
+        jt = db.get(JiraTicket, new_key)
+        if jt is not None and action == "reopen":
+            jt.status_category, jt.done_at = "indeterminate", None  # follow it again
+        ki.status, ki.regression, ki.fix_closed_at = "confirmed", False, None
+        ki.confirmed_by, ki.confirmed_at, ki.last_digest_at = actor, utcnow(), utcnow()
+        for inc in db.scalars(select(Incident).where(Incident.known_issue_id == ki_id,
+                                                     Incident.state.in_(["DIAGNOSED", "AWAITING_RERUN", "FIX_FAILED",
+                                                                         "TICKET_REQUESTED", "TICKET_RESOLVED"]))):
+            inc.state, inc.wait_from = "TICKET_RAISED", None
+        for tr in db.scalars(select(TicketRequest).join(Incident, Incident.id == TicketRequest.incident_id)
+                             .where(Incident.known_issue_id == ki_id, TicketRequest.status == "pending")):
+            tr.status, tr.jira_key, tr.handled_by = "linked", new_key, actor
+        audit(db, actor, f"known_issue.{'reopened' if action == 'reopen' else 'new_ticket'}", "known_issue", ki_id,
+              jira_key=new_key, previous=old, reopened_in_jira=reopened_in_jira)
+        # users who failed since the fix hear it is known again (users before the fix were already told)
+        recent = list(db.scalars(select(Incident.id).where(Incident.known_issue_id == ki_id,
+                                                           Incident.created_at >= since))) if since else []
+    for i in recent:
+        events.known_issue_matched(i, ki_id)
+    out = get(ki_id)
+    out["reopened_in_jira"] = reopened_in_jira
+    out["jira_note"] = jira_note
+    return out
 
 
 def digest(client=None) -> dict:
@@ -444,7 +612,9 @@ def _row(db, k: KnownIssue) -> dict:
             "match_kind": k.match_kind, "exception_type": k.exception_type, "error_message": k.error_message,
             "jira_key": k.jira_key, "workaround": k.workaround, "l2_note": k.l2_note, "regression": k.regression,
             "first_seen": k.first_seen, "last_seen": k.last_seen, "confirmed_by": k.confirmed_by,
-            "confirmed_at": k.confirmed_at, "resolved_at": k.resolved_at, **st}
+            "confirmed_at": k.confirmed_at, "resolved_at": k.resolved_at, "fix_text": k.fix_text or "",
+            "jira_resolution": k.jira_resolution or "", "previous_keys": k.previous_keys or [],
+            "fix_closed_at": k.fix_closed_at, **st}
 
 
 def get(ki_id: int, show_users: bool = False) -> dict:
@@ -474,7 +644,7 @@ def get(ki_id: int, show_users: bool = False) -> dict:
         out["affected_users"] = sorted(({**e, "tasks": sorted(e["tasks"])} for e in per_user.values()),
                                        key=lambda e: -e["runs"])
         out["user_ids_shown"] = show_users
-        from genie_ai.db import JiraTicket
+        out["fix_check"] = fix_counts(db, ki_id)
 
         jt = db.get(JiraTicket, k.jira_key) if k.jira_key else None
         out["jira"] = {"status": jt.status, "assignee": bool(jt.assignee), "resolution": jt.resolution} if jt else None
@@ -485,13 +655,14 @@ def listing(status: str = "", bot: str = "") -> list[dict]:
     with session_scope() as db:
         q = select(KnownIssue)
         if status == "open":
-            q = q.where(KnownIssue.status.in_(OPEN))
+            q = q.where(KnownIssue.status.in_(OPEN + AFTER_FIX))
         elif status:
             q = q.where(KnownIssue.status == status)
         else:
             q = q.where(KnownIssue.status != "dismissed")
         if bot:
             q = q.where(KnownIssue.bot == bot)
-        order = {"proposed": 0, "confirmed": 1, "resolved": 2, "dismissed": 3}
+        order = {"regression": 0, "closed_not_fixed": 1, "proposed": 2, "confirmed": 3, "fix_released": 4,
+                 "resolved": 5, "dismissed": 6}
         rows = [_row(db, k) for k in db.scalars(q.order_by(KnownIssue.last_seen.desc()))]
     return sorted(rows, key=lambda r: (not r["regression"], order.get(r["status"], 9)))

@@ -59,7 +59,32 @@ For a confirmed issue, the GenieGuard answer (and the email) contains:
   "Affected users" list on the known issue; clicking an ID lists all incidents of that user. Viewers see
   "User 1, User 2…" / "hidden". User IDs never go to Jira or the AI.
 
-## 6. When it comes back
+## 6. When the Jira ticket is closed
 
-If a resolved issue is seen again within 30 days (`GENIE_KNOWN_ISSUE_REGRESSION_DAYS`), it reopens as **regression**,
-stays on the same ticket, and Prod Support is alerted. No new ticket is created.
+The service checks Jira every few minutes (**Check Jira now** on the known issue does it at once).
+
+| Jira resolution | What happens |
+|---|---|
+| Fixed / Done (or none) | Known issue → **Fixed – waiting for reruns**. Every open incident in the group → *Waiting for rerun*. Each affected user gets **one** email: the ticket's **Resolution description** (masked), then "fixed – please run the task again", with their tasks listed. |
+| Won't Do, Duplicate, Cannot Reproduce … | Known issue → **Closed in Jira – not fixed**. Users are **not** told it is fixed; Prod Support is alerted to decide. |
+
+Each user's next run of the task is the check: success → incident *Resolved*; same error → *Advice did not fix it*;
+no run within 2 days → *Closed – no rerun*. When nobody is waiting any more the known issue becomes
+**Resolved – fix checked** and one counts-only comment goes on the ticket ("3 successful reruns, 0 failed, 1 did not
+rerun").
+
+If the ticket is moved out of Done in Jira within 14 days, the known issue is open again (no user emails).
+
+## 7. When it comes back
+
+If the same error is seen after the fix (within 30 days, `GENIE_KNOWN_ISSUE_REGRESSION_DAYS`), the known issue becomes
+**Came back – L2 to decide** and Prod Support is alerted. Users are **not** told "known issue" until L2 chooses, on
+the known issue page:
+
+- **Reopen GEN-n** – the same ticket is followed again and gets a comment. If your `connectors/jira.py` has an optional
+  `reopen(key)` method it is also moved out of Done; otherwise L2 moves it in Jira.
+- **Raise new linked ticket** (or enter a key raised by hand) – the new ticket's summary and description name the
+  earlier one (label `genie-regression-of-<key>`), the earlier ticket gets a "followed up in …" comment, and an
+  optional `link(new_key, old_key)` connector method adds a Jira issue link. Earlier tickets are listed on the page.
+
+Either way the issue is *Confirmed* again and the users who failed since the fix are told the (new) ticket key.

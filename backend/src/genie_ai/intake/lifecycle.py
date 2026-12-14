@@ -140,8 +140,10 @@ def expire_waiting(now: datetime | None = None) -> int:
     cutoff = now - timedelta(days=WAIT_DAYS)
     n = 0
     with session_scope() as s:
-        for i in s.scalars(select(Incident).where(Incident.state == "AWAITING_RERUN")):
-            since = _aware(i.reviewed_at) or _aware(i.created_at)
+        for i in s.scalars(select(Incident).where(Incident.state.in_(["AWAITING_RERUN", "TICKET_RESOLVED"]))):
+            if i.state == "TICKET_RESOLVED" and not i.wait_from:
+                continue  # a single ticket resolved before fix tracking existed – L2 closes it
+            since = _aware(i.wait_from) or _aware(i.reviewed_at) or _aware(i.created_at)
             if since and since < cutoff and not (i.outcome or {}).get("result"):
                 i.state, i.closed_reason, i.closed_at = "CLOSED", NO_RERUN, now
                 i.outcome = {**(i.outcome or {}), "result": "not_rerun", "trigger": "timeout", "at": now.isoformat()}
@@ -170,7 +172,10 @@ def settle_from_next_log(bot: str, task: str, user_id: str, run_id: str, started
             st = run_time(r.started_at, r.source_key or "")
             if not st or st >= started_at:
                 continue  # a later run (logs can be processed out of order)
-            if started_at - st <= timedelta(days=WAIT_DAYS) and not (i.outcome or {}).get("result") \
+            anchor = max(st, _aware(i.wait_from)) if i.wait_from else st  # a released fix restarts the clock
+            if i.wait_from and started_at < _aware(i.wait_from):
+                break  # this run happened before the fix – it says nothing about the fix
+            if started_at - anchor <= timedelta(days=WAIT_DAYS) and not (i.outcome or {}).get("result") \
                     and (i.state != "CLOSED" or reopen_allowed(i)):
                 prev = (i.run_id, i.signature)
             break

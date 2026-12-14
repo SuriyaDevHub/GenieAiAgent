@@ -196,17 +196,19 @@ export interface BotList {
   items: BotTask[]; days: number; default_write_step_markers: string[]; log_prefix: string; log_key_pattern: string;
 }
 
-export type KnownIssueStatus = "proposed" | "confirmed" | "resolved" | "dismissed";
+export type KnownIssueStatus = "proposed" | "confirmed" | "fix_released" | "resolved" | "closed_not_fixed" | "regression" | "dismissed";
 export interface KnownIssue {
   id: number; bot: string; title: string; category: Category; status: KnownIssueStatus; match_kind: "rule" | "error" | "similar";
   exception_type: string; error_message: string; jira_key: string; workaround: string; l2_note: string; regression: boolean;
   first_seen: string; last_seen: string; confirmed_by: string; confirmed_at: string | null; resolved_at: string | null;
   runs: number; users: number; tasks: string[];
+  fix_text: string; jira_resolution: string; previous_keys: string[]; fix_closed_at: string | null;
 }
 export interface KnownIssueDetail extends KnownIssue {
   incidents: { id: number; created_at: string; task: string; state: string; source: string; title: string; user: string }[];
   affected_users: { user: string; runs: number; last_seen: string; tasks: string[] }[];
   user_ids_shown: boolean;
+  fix_check: { waiting: number; rerun_ok: number; rerun_failed: number; no_rerun: number };
   jira: { status: string; assignee: boolean; resolution: string } | null;
 }
 export interface KnownIssueList {

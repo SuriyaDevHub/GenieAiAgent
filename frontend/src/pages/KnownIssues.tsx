@@ -10,7 +10,10 @@ import { Empty, ErrorBar, JiraLink, Kpi, Masked } from "./common";
 export const KI_STATUS: Record<KnownIssueStatus, { label: string; color: "warning" | "danger" | "success" | "subtle" }> = {
   proposed: { label: "Proposed – L2 to confirm", color: "warning" },
   confirmed: { label: "Confirmed – L2 working", color: "danger" },
-  resolved: { label: "Resolved", color: "success" },
+  fix_released: { label: "Fixed – waiting for reruns", color: "warning" },
+  resolved: { label: "Resolved – fix checked", color: "success" },
+  closed_not_fixed: { label: "Closed in Jira – not fixed", color: "danger" },
+  regression: { label: "Came back – L2 to decide", color: "danger" },
   dismissed: { label: "Dismissed", color: "subtle" },
 };
 const MATCH: Record<string, string> = { rule: "same known-error rule", error: "same error", similar: "similar error" };
@@ -130,7 +133,7 @@ function KnownIssuePage({ id }: { id: number }) {
           <Badge color={KI_STATUS[k.status].color}>{KI_STATUS[k.status].label}</Badge>
           <Badge color={CATEGORY[k.category]?.color}>{CATEGORY[k.category]?.label ?? k.category}</Badge>
           <Badge appearance="outline">{MATCH[k.match_kind] ?? k.match_kind}</Badge>
-          {k.regression && <Badge color="danger">regression – came back after the fix</Badge>}
+          {k.regression && k.status !== "regression" && <Badge color="danger">regression – came back after the fix</Badge>}
         </div>
         <h3>{k.title}</h3>
         <p className="mono"><Masked text={`${k.exception_type}${k.error_message ? `: ${k.error_message}` : ""}`} /></p>
@@ -139,9 +142,12 @@ function KnownIssuePage({ id }: { id: number }) {
           <Kpi label="Jira ticket" value={<JiraLink k={k.jira_key} className="" />} />
           {k.jira && <Kpi label="Jira status" value={k.jira.status || "–"} />}
         </div>
+        {k.previous_keys.length > 0 && (
+          <p className="muted">Earlier tickets: {k.previous_keys.map((p, n) => <span key={p}>{n ? ", " : ""}<JiraLink k={p} /></span>)}</p>
+        )}
         <p className="muted">
           First seen {ago(k.first_seen)} · last seen {ago(k.last_seen)}
-          {k.confirmed_by && ` · confirmed by ${k.confirmed_by}`}{k.resolved_at && ` · resolved ${ago(k.resolved_at)}`}
+          {k.confirmed_by && ` · confirmed by ${k.confirmed_by}`}{k.resolved_at && ["fix_released", "resolved", "closed_not_fixed", "regression"].includes(k.status) && ` · Jira closed ${ago(k.resolved_at)}`}
           {k.tasks.length > 0 && ` · tasks: ${k.tasks.join(", ")}`}
         </p>
         {k.status === "confirmed" && k.jira_key && (
@@ -151,6 +157,7 @@ function KnownIssuePage({ id }: { id: number }) {
           </MessageBarBody></MessageBar>
         )}
       </div>
+      <FixPanel k={k} canAct={canAct} onDone={done} />
       {canAct ? <Actions k={k} jiraEnabled={!!cfg.data?.jira_enabled} others={(cfg.data?.items ?? []).filter((o) => o.id !== k.id && o.bot === k.bot)}
                          onDone={done} onMerged={(into) => { done(); nav(`/incidents/known/${into}`); }} />
               : <div className="card muted">View only – confirming known issues and raising tickets is done by L2 (admin role).</div>}
@@ -242,10 +249,11 @@ function Actions({ k, jiraEnabled, others, onDone, onMerged }:
         <div>
           <p><b>Status</b></p>
           <div className="row">
-            {k.status === "confirmed" && <Button onClick={() => status.mutate("resolved")}>Mark resolved (emails users to rerun)</Button>}
+            {k.status === "confirmed" && <Button onClick={() => status.mutate("resolved")}>Mark resolved by hand (emails users to rerun)</Button>}
             {(k.status === "resolved" || k.status === "dismissed") && <Button onClick={() => status.mutate("proposed")}>Reopen</Button>}
           </div>
-          <p className="muted">When the Jira ticket is resolved this happens automatically. If the error comes back later it is flagged as a regression.</p>
+          <p className="muted">Normally this happens by itself: when the Jira ticket is moved to Done, every affected user gets
+            L2's Resolution description and “fixed, please rerun”, and each user's rerun is checked.</p>
           <p><b>Merge into another known issue of {k.bot}</b></p>
           <div className="row">
             <Dropdown placeholder={others.length ? "Choose…" : "no other open issue"} disabled={!others.length}
@@ -263,4 +271,82 @@ function Actions({ k, jiraEnabled, others, onDone, onMerged }:
 export function MoveOut({ incidentId, onDone }: { incidentId: number; onDone: () => void }) {
   const m = useMutation({ mutationFn: () => api.post(`/incidents/${incidentId}/known-issue`, { known_issue_id: null }), onSuccess: onDone });
   return <Button size="small" disabled={m.isPending} onClick={() => m.mutate()} title="This run has a different cause">Remove</Button>;
+}
+
+/** After the Jira ticket is closed: the fix text users got, the rerun check, and L2's choice on a regression. */
+function FixPanel({ k, canAct, onDone }: { k: KnownIssueDetail; canAct: boolean; onDone: () => void }) {
+  const [key, setKey] = useState("");
+  const jira = useQuery({ queryKey: ["known-issues", "open"], queryFn: () => api.get<KnownIssueList>("/known-issues?status=open") });
+  const jiraEnabled = !!jira.data?.jira_enabled;
+  const act = useMutation({
+    mutationFn: (body: { action: "reopen" | "new"; jira_key?: string }) =>
+      api.post<KnownIssueDetail & { jira_note: string; reopened_in_jira: boolean }>(`/known-issues/${k.id}/after-fix`, body),
+    onSuccess: onDone,
+  });
+  const check = useMutation({ mutationFn: () => api.post("/integrations/run"), onSuccess: onDone });
+  const c = k.fix_check;
+  const after = ["fix_released", "resolved", "closed_not_fixed", "regression"].includes(k.status);
+  if (!after && k.status !== "confirmed") return null;
+  return (
+    <div className="card">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <h3 style={{ margin: 0 }}>Fix and rerun check</h3>
+        {canAct && k.jira_key && jiraEnabled && (
+          <Button size="small" disabled={check.isPending} onClick={() => check.mutate()}
+                  title="The service checks Jira every few minutes; this checks now">
+            {check.isPending ? "Checking Jira…" : "Check Jira now"}</Button>
+        )}
+      </div>
+      <ErrorBar error={check.error ?? act.error} />
+      {!after && (
+        <p className="muted">When L2 moves <JiraLink k={k.jira_key} /> to Done, every affected user is emailed once: the ticket's
+          “Resolution description”, then “fixed – please run the task again”. Their next run of the task shows whether the fix worked.</p>
+      )}
+      {after && (
+        <>
+          <p className="muted" style={{ marginTop: 4 }}>
+            Jira closed {k.resolved_at ? ago(k.resolved_at) : ""}{k.jira_resolution ? ` as “${k.jira_resolution}”` : ""}.
+            {k.status === "closed_not_fixed" && " Users were NOT told it is fixed."}
+          </p>
+          {k.status !== "closed_not_fixed" && (
+            <div className="mono" style={{ padding: "6px 8px", borderLeft: "3px solid #107c10", background: "#f1faf1", marginBottom: 8 }}>
+              <span className="muted">Sent to users</span>{"\n"}
+              {k.fix_text ? <>Resolution: <Masked text={k.fix_text} />{"\n"}</> : <span className="muted">(no Resolution description in the ticket){"\n"}</span>}
+              Fixed – please run the task again.
+            </div>
+          )}
+          <div className="row">
+            <Kpi label="Waiting for rerun" value={c.waiting} /><Kpi label="Rerun OK" value={c.rerun_ok} />
+            <Kpi label="Rerun failed" value={c.rerun_failed} /><Kpi label="Did not rerun (2 days)" value={c.no_rerun} />
+          </div>
+        </>
+      )}
+      {canAct && (k.status === "regression" || k.status === "closed_not_fixed") && (
+        <MessageBar intent="error" style={{ marginTop: 8 }}><MessageBarBody>
+          <b>{k.status === "regression" ? "The same error came back after the fix." : "The ticket was closed without a fix."}</b>{" "}
+          Users are not told it is a known issue until you decide:
+          <div className="row" style={{ marginTop: 8 }}>
+            <Button appearance="primary" disabled={act.isPending || !k.jira_key} onClick={() => act.mutate({ action: "reopen" })}>
+              Reopen {k.jira_key}
+            </Button>
+            <Field label={jiraEnabled ? "…or raise a new ticket linked to it" : "…or link a new ticket raised by hand"}>
+              <div className="row">
+                <Input placeholder={jiraEnabled ? "leave empty to raise it" : "GEN-124"} value={key} onChange={(_, d) => setKey(d.value)} />
+                <Button disabled={act.isPending || (!jiraEnabled && !key.trim())}
+                        onClick={() => act.mutate({ action: "new", jira_key: key.trim() })}>
+                  {key.trim() ? `Use ${key.trim()}` : "Raise new linked ticket"}
+                </Button>
+              </div>
+            </Field>
+          </div>
+        </MessageBarBody></MessageBar>
+      )}
+      {act.data?.jira_note && <MessageBar intent="warning"><MessageBarBody>{act.data.jira_note}</MessageBarBody></MessageBar>}
+      {act.data && !act.data.jira_note && act.variables?.action === "reopen" && !act.data.reopened_in_jira && jiraEnabled && (
+        <MessageBar intent="info"><MessageBarBody>
+          Followed again here and a comment was added. Move <JiraLink k={act.data.jira_key} /> out of Done in Jira as well.
+        </MessageBarBody></MessageBar>
+      )}
+    </div>
+  );
 }

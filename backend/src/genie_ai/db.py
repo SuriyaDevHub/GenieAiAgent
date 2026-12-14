@@ -200,6 +200,7 @@ class Incident(Base):
     review_note: Mapped[str] = mapped_column(Text, default="")
     closed_reason: Mapped[str] = mapped_column(String(200), default="")
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    wait_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # fix released at
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -222,7 +223,9 @@ class KnownIssue(Base):
     exception_type: Mapped[str] = mapped_column(String(255), default="")
     error_message: Mapped[str] = mapped_column(Text, default="")  # masked sample
     vector: Mapped[list | None] = mapped_column(JSON, nullable=True)  # embedding of the masked error (similar match)
-    # proposed (waiting for L2) | confirmed (L2 owns it; users are told) | resolved | dismissed (not one issue)
+    # proposed (waiting for L2) | confirmed (L2 owns it; users are told) | fix_released (Jira Done – waiting for the
+    # users' reruns) | resolved (fix verified) | closed_not_fixed (Jira closed as Won't Do / Duplicate …) |
+    # regression (same error after the fix – waiting for L2) | dismissed (not one issue)
     status: Mapped[str] = mapped_column(String(20), default="proposed", index=True)
     jira_key: Mapped[str] = mapped_column(String(50), default="", index=True)
     workaround: Mapped[str] = mapped_column(Text, default="")  # masked; shown to every affected user
@@ -236,6 +239,10 @@ class KnownIssue(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_digest_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     jira_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    fix_text: Mapped[str | None] = mapped_column(Text, nullable=True)  # masked "Resolution description" from Jira
+    jira_resolution: Mapped[str | None] = mapped_column(String(100), nullable=True)  # Fixed, Done, Won't Do …
+    previous_keys: Mapped[list | None] = mapped_column(JSON, nullable=True)  # earlier tickets (regressions)
+    fix_closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # verified
 
 
 class TicketRequest(Base):
@@ -281,6 +288,7 @@ class JiraTicket(Base):
     created_by_service: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # to spot reopens
 
 
 class Notification(Base):

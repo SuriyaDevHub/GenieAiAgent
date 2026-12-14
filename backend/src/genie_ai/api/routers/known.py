@@ -78,6 +78,17 @@ def update(ki_id: int, body: UpdateIn, user: User = Depends(current_user)) -> di
     return _wrap(ki.update, ki_id, user.id, title=body.title, workaround=body.workaround, l2_note=body.l2_note)
 
 
+class AfterFixIn(BaseModel):
+    action: str  # reopen | new
+    jira_key: str = ""
+
+
+@router.post("/known-issues/{ki_id}/after-fix")
+def after_fix(ki_id: int, body: AfterFixIn, user: User = Depends(current_user)) -> dict:
+    """Regression or ticket closed without a fix: L2 reopens the ticket or raises a new one linked to it."""
+    return _wrap(ki.after_fix, ki_id, user.id, action=body.action, jira_key=body.jira_key)
+
+
 @router.post("/known-issues/{ki_id}/status")
 def set_status(ki_id: int, body: StatusIn, user: User = Depends(current_user)) -> dict:
     return _wrap(ki.set_status, ki_id, body.status, user.id)

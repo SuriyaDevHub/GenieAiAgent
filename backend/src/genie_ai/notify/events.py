@@ -166,7 +166,7 @@ def known_issue_matched(inc_id: int, ki_id: int) -> None:
         advice = (inc.decision or {}).get("user_steps") or []
     subject = f"Known issue {key}: {bot}{' – ' + task if task else ''} – {title}"
     steps = ([workaround] if workaround else []) + [x for x in advice if x != workaround][:3]
-    enqueue("known_issue_user", f"known_issue:{ki_id}:user:{uid}", [f"user:{uid}"], subject,
+    enqueue("known_issue_user", f"known_issue:{ki_id}:{key}:user:{uid}", [f"user:{uid}"], subject,
             page(subject, "info", [f"The failure of your {bot} run is a known issue. Genie L2 support is already working "
                                    f"on it as ticket {key} – you do not need to raise a ticket or email support.",
                                    "You will get an email when it is fixed."],
@@ -187,21 +187,45 @@ def _known_issue_users(ki_id: int) -> tuple[KnownIssue | None, list[str]]:
 
 @_safe
 def known_issue_resolved(ki_id: int, resolution: str = "") -> None:
+    """Jira Done (fixed): one email per affected user – L2's Resolution description, then "fixed, please rerun"."""
+    with session_scope() as db:
+        ki = db.get(KnownIssue, ki_id)
+        if ki is None:
+            return
+        per_user: dict[str, set[str]] = {}
+        for uid, task in db.execute(select(Run.user_id, Incident.task).join(Incident, Incident.run_id == Run.run_id)
+                                    .where(Incident.known_issue_id == ki_id)):
+            if uid:
+                per_user.setdefault(uid, set()).update({task} if task else set())
+        db.expunge(ki)
+    ref = ki.jira_key or f"known issue {ki.id}"
+    stamp = f"{(ki.resolved_at or ki.last_seen):%Y%m%d%H%M}"
+    for uid, tasks in per_user.items():
+        subject = f"Fixed: {ki.bot} – {ki.title}"
+        paras = []
+        if ki.fix_text:
+            paras.append(f"Resolution: {ki.fix_text}")
+        paras.append(f"Genie L2 support has fixed the known issue {ref}" + (f" ({resolution})" if resolution else "")
+                     + " – please run the task again.")
+        steps = [f"Run {ki.bot}{' – ' + t if t else ''} again from your Bot task list." for t in (sorted(tasks) or [""])]
+        steps.append("If it fails again, GenieGuard reports it automatically – no need to email support.")
+        enqueue("known_issue_resolved", f"known_issue_resolved:{ki_id}:{stamp}:{uid}", [f"user:{uid}"], subject,
+                page(subject, "ok", paras, steps=steps, raw_html=jira_link(ki.jira_key) if ki.jira_key else ""),
+                ref=ref)
+
+
+@_safe
+def known_issue_not_fixed(ki_id: int, resolution: str = "") -> None:
     ki, users = _known_issue_users(ki_id)
     if ki is None:
         return
-    already = {u for u, _ in _users_for_key(ki.jira_key)} if ki.jira_key else set()  # they get ticket_resolved
-    ref = ki.jira_key or f"known issue {ki.id}"
-    for uid in users:
-        if uid in already:
-            continue
-        subject = f"Fixed: {ki.bot} – {ki.title}"
-        enqueue("known_issue_resolved", f"known_issue_resolved:{ki_id}:{(ki.resolved_at or ki.last_seen):%Y%m%d%H%M}:{uid}", [f"user:{uid}"],
-                subject, page(subject, "ok", [f"Genie L2 support has fixed the known issue {ref}"
-                                              + (f" ({resolution})." if resolution else ".")],
-                              steps=[f"Run {ki.bot} again from your Bot task list.",
-                                     "If it fails again, GenieGuard reports it automatically."],
-                              raw_html=jira_link(ki.jira_key) if ki.jira_key else ""), ref=ref)
+    subject = f"Known issue {ki.jira_key or ki.id} closed as '{resolution}' – not fixed: {ki.bot}: {ki.title}"
+    enqueue("known_issue_not_fixed", f"known_issue_not_fixed:{ki_id}:{(ki.resolved_at or ki.last_seen):%Y%m%d%H%M}",
+            ["prod_support"], subject,
+            page(subject, "warn", ["The Jira ticket was closed without a fix, so users were NOT told it is fixed. "
+                                   "Decide in the Genie AI console: reopen the ticket or raise a new one."],
+                 facts={"Bot": ki.bot, "Ticket": ki.jira_key, "Resolution": resolution, "Users affected": str(len(users))},
+                 raw_html=_link(f"/incidents/known/{ki_id}", "Open in the Genie AI console")), ref=ki.jira_key)
 
 
 @_safe
@@ -211,7 +235,8 @@ def known_issue_regression(ki_id: int) -> None:
         return
     subject = f"Regression: known issue {ki.jira_key or ki.id} is back – {ki.bot}: {ki.title}"
     enqueue("known_issue_regression", f"known_issue_regression:{ki_id}:{(ki.resolved_at or ki.last_seen):%Y%m%d%H%M}", ["prod_support"],
-            subject, page(subject, "bad", ["A known issue that was marked fixed has failed again. It is reopened in the "
-                                           "Genie AI console; users are told it is known."],
+            subject, page(subject, "bad", ["A known issue that was marked fixed has failed again. Users are NOT told it "
+                                           "is known yet – decide in the Genie AI console: reopen the ticket or raise "
+                                           "a new one linked to it."],
                           facts={"Bot": ki.bot, "Ticket": ki.jira_key, "Users affected so far": str(len(users))},
                           raw_html=_link(f"/incidents/known/{ki_id}", "Open in the Genie AI console")), ref=ki.jira_key)

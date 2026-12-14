@@ -35,6 +35,9 @@ class IntegrationWorker:
 
                 result["known_issue_digest"] = known_issues.digest()
                 self.status.update(last_sync=datetime.now(UTC).isoformat(), last_sync_result=result["sync"])
+            from genie_ai import known_issues as _ki
+
+            result["known_issue_fix_check"] = _ki.finalize()  # fix released + everyone reran → resolved
             from genie_ai.api.routers.pilot import maybe_send_daily_report
 
             result["daily_report"] = maybe_send_daily_report()

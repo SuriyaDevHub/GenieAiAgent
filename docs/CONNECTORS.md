@@ -128,6 +128,8 @@ recorded correctly.
 | `.comment(key, body)`, `.add_watcher(key, username)`, `.attach(key, filename, data)` | nothing |
 | `.search_page(jql, fields="", start_at=0, max_results=50, expand="")` *(optional)* | one page of `GET /rest/api/2/search` as Jira returns it: `{"issues": [...], "total": n}`. Needed for **Knowledge base → Import from Jira epics** (read in batches) |
 | `.issue_comments(key, start_at=0, max_results=100)` *(optional)* | one page of `GET /rest/api/2/issue/{key}/comment`: `{"comments": [...], "total": n}`. Used when a ticket has more comments than the search returned |
+| `.reopen(key)` *(optional)* | move a closed ticket back to an open status. Used when L2 clicks **Reopen** on a known issue that came back; without it L2 reopens the ticket in Jira |
+| `.link(new_key, old_key)` *(optional)* | add an issue link (e.g. "relates to") between a regression's new ticket and the earlier one; without it the link is only written in the new ticket |
 
 Without `search_page` the Jira epic import says so and the CSV import still works. Copy both methods from the built-in
 `jira.py` (they only call `self._req`).

@@ -75,7 +75,7 @@ def test_defect_across_tasks_one_ticket_and_new_users_are_told(monkeypatch):
             tr = s.get(TicketRequest, tr_id)
             assert tr.status == "linked" and tr.jira_key == "GIAT-42"
             sent = [n.dedupe_key for n in s.scalars(select(Notification).where(Notification.kind == "known_issue_user"))]
-        assert {f"known_issue:{ki_id}:user:{u}" for u in ("u1", "u2", "u3")} <= set(sent)  # once per user
+        assert {f"known_issue:{ki_id}:GIAT-42:user:{u}" for u in ("u1", "u2", "u3")} <= set(sent)  # once per user
 
         inc_list = c.get(f"/api/v1/incidents?known_issue={ki_id}").json()
         assert inc_list["total"] == 3 and all(i["known_issue_id"] == ki_id for i in inc_list["items"])
@@ -98,13 +98,16 @@ def test_defect_across_tasks_one_ticket_and_new_users_are_told(monkeypatch):
         assert known_issues.digest(FakeJira())["comments"] == 0  # not again within the period
 
         # Jira resolved → everyone told; the same error again → regression on the same record
-        known_issues.on_jira_done("GIAT-42", "Fixed")
-        assert known_issues.get(ki_id)["status"] == "resolved"
+        known_issues.on_jira_done("GIAT-42", "Fixed", "Problem statement: x\nResolution description: Patched the "
+                                                      "bond parser for user 90000001 and redeployed.")
+        k = known_issues.get(ki_id)
+        assert k["status"] == "fix_released" and k["fix_text"].startswith("Patched the bond parser")
+        assert "90000001" not in k["fix_text"]  # masked before it is stored or emailed
         again = _run(bot, "DMDS Bond Set-up", "u4", DEFECT)
         with session_scope() as s:
             assert s.get(Incident, again.id).known_issue_id == ki_id
             k = s.get(KnownIssue, ki_id)
-            assert k.status == "confirmed" and k.regression is True
+            assert k.status == "regression" and k.regression is True  # L2 decides; users not told yet
             kinds = {n.kind for n in s.scalars(select(Notification))}
         assert {"known_issue_resolved", "known_issue_regression"} <= kinds
 
@@ -129,3 +132,71 @@ def test_rebuild_groups_existing_incidents():
     assert out["grouped"] >= 1
     with session_scope() as s:
         assert s.get(Incident, a.id).known_issue_id and s.get(Incident, a.id).known_issue_id == s.get(Incident, b.id).known_issue_id
+
+
+def _confirmed_issue(bot: str, key: str):
+    a = _run(bot, "Task A", "w1", DEFECT)
+    b = _run(bot, "Task B", "w2", DEFECT)
+    with session_scope() as s:
+        ki_id = s.get(Incident, b.id).known_issue_id
+    known_issues.confirm(ki_id, "l2", jira_key=key)
+    return ki_id, a, b
+
+
+def test_jira_done_fixed_waits_for_reruns_then_verifies():
+    from datetime import timedelta
+
+    from genie_ai.db import utcnow
+    from genie_ai.intake.followup import apply_outcome
+
+    ki_id, a, b = _confirmed_issue("KI_FIX", "GIAT-77")
+    known_issues.on_jira_done("GIAT-77", "Done", "*Problem statement:* index error\n"
+                                                 "*Resolution description:* Bot 2.4.1 deployed with the split fix.")
+    with session_scope() as s:
+        assert {s.get(Incident, i.id).state for i in (a, b)} == {"TICKET_RESOLVED"}
+        mails = [n for n in s.scalars(select(Notification).where(Notification.kind == "known_issue_resolved",
+                                                                  Notification.ref == "GIAT-77"))]
+    assert len(mails) == 2  # one per user, whatever the number of runs
+    body = mails[0].body_html
+    assert body.index("Resolution: Bot 2.4.1 deployed") < body.index("please run the task again")
+
+    apply_outcome({"run_id": a.run_id, "result": "success", "trigger": "next log"}, actor="log")
+    assert known_issues.finalize()["verified"] == 0  # w2 has not rerun yet
+    with session_scope() as s:  # w2 never reruns: after 2 days the wait ends
+        s.get(Incident, b.id).wait_from = utcnow() - timedelta(days=3)
+    assert known_issues.finalize()["verified"] == 1
+    k = known_issues.get(ki_id)
+    assert k["status"] == "resolved" and k["fix_check"] == {"waiting": 0, "rerun_ok": 1, "rerun_failed": 0,
+                                                            "no_rerun": 1}
+
+
+def test_closed_without_fix_regression_and_l2_decisions():
+    ki_id, a, _ = _confirmed_issue("KI_WONT", "GIAT-78")
+    known_issues.on_jira_done("GIAT-78", "Won't Do")
+    with session_scope() as s:
+        assert s.get(KnownIssue, ki_id).status == "closed_not_fixed"
+        assert s.get(Incident, a.id).state == "TICKET_RAISED"  # users are not told "fixed"
+        kinds = [n.kind for n in s.scalars(select(Notification).where(Notification.ref == "GIAT-78"))]
+    assert "known_issue_not_fixed" in kinds and "known_issue_resolved" not in kinds
+
+    # Reopened in Jira → open again, no user emails
+    known_issues.on_jira_reopened("GIAT-78")
+    assert known_issues.get(ki_id)["status"] == "confirmed"
+
+    # Fixed, then the same error again → regression, L2 raises a new ticket linked to the old one
+    known_issues.on_jira_done("GIAT-78", "Fixed")
+    again = _run("KI_WONT", "Task A", "w3", DEFECT)
+    with session_scope() as s:
+        assert s.get(KnownIssue, ki_id).status == "regression"
+    assert "known_issue" not in again.decision  # not "known issue" for users until L2 decides
+    d = known_issues.after_fix(ki_id, "l2", action="new", jira_key="GIAT-90")
+    assert d["status"] == "confirmed" and d["jira_key"] == "GIAT-90" and d["previous_keys"] == ["GIAT-78"]
+    with session_scope() as s:
+        sent = {n.dedupe_key for n in s.scalars(select(Notification).where(Notification.kind == "known_issue_user"))}
+    assert f"known_issue:{ki_id}:GIAT-90:user:w3" in sent  # the user after the fix hears about the new ticket
+
+    # Or: reopen the same ticket
+    known_issues.on_jira_done("GIAT-90", "Fixed")
+    _run("KI_WONT", "Task B", "w4", DEFECT)
+    d = known_issues.after_fix(ki_id, "l2", action="reopen")
+    assert d["status"] == "confirmed" and d["jira_key"] == "GIAT-90" and d["reopened_in_jira"] is False

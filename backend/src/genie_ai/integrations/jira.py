@@ -327,26 +327,34 @@ def sync(actor: str = "system") -> dict:
     s = get_settings()
     if not s.jira_enabled:
         return {"checked": 0}
+    recent = utcnow() - timedelta(days=14)  # closed tickets are re-checked for two weeks, to spot a reopen
     with session_scope() as db:
-        keys = [k for k in db.scalars(select(JiraTicket.key).where(JiraTicket.status_category != "done"))
-                if KEY_RE.match(k)]
+        keys = [k for k in db.scalars(select(JiraTicket.key).where(or_(
+            JiraTicket.status_category != "done", JiraTicket.done_at >= recent))) if KEY_RE.match(k)]
+        ki_keys = set(db.scalars(select(KnownIssue.jira_key).where(KnownIssue.jira_key != "")))
     client = JiraClient()
-    checked = assigned = resolved = 0
+    checked = assigned = resolved = reopened = 0
     for i in range(0, len(keys), 50):
         chunk = keys[i:i + 50]
-        for issue in client.search(f"key in ({','.join(chunk)})", limit=len(chunk)):
+        for issue in client.search(f"key in ({','.join(chunk)})", fields="status,resolution,assignee,description",
+                                   limit=len(chunk)):
             f = issue.get("fields") or {}
             st = f.get("status") or {}
             cat = (st.get("statusCategory") or {}).get("key", "new")
             assignee = (f.get("assignee") or {}).get("displayName", "") if f.get("assignee") else ""
             resolution = (f.get("resolution") or {}).get("name", "") if f.get("resolution") else ""
-            newly_assigned = newly_done = False
+            newly_assigned = newly_done = newly_reopened = False
             with session_scope() as db:
                 jt = db.get(JiraTicket, issue["key"])
                 if jt is None:
                     continue
                 newly_assigned = bool(assignee) and not jt.assignee
                 newly_done = cat == "done" and jt.status_category != "done"
+                newly_reopened = cat != "done" and jt.status_category == "done"
+                if newly_done:
+                    jt.done_at = utcnow()
+                if newly_reopened:
+                    jt.done_at = None
                 jt.status, jt.status_category, jt.resolution, jt.assignee = st.get("name", ""), cat, resolution, assignee
                 jt.synced_at = utcnow()
                 if newly_done:
@@ -359,13 +367,17 @@ def sync(actor: str = "system") -> dict:
             if newly_assigned and not newly_done:
                 events.ticket_assigned(issue["key"])
                 assigned += 1
-            if newly_done:
-                events.ticket_resolved(issue["key"], resolution)
-                from genie_ai import known_issues
+            from genie_ai import known_issues
 
-                known_issues.on_jira_done(issue["key"], resolution)
+            if newly_done:
+                if issue["key"] not in ki_keys:  # a known issue's users get one email with the fix (below)
+                    events.ticket_resolved(issue["key"], resolution)
+                known_issues.on_jira_done(issue["key"], resolution, f.get("description") or "")
                 resolved += 1
-    return {"checked": checked, "assigned": assigned, "resolved": resolved}
+            if newly_reopened:
+                known_issues.on_jira_reopened(issue["key"])
+                reopened += 1
+    return {"checked": checked, "assigned": assigned, "resolved": resolved, "reopened": reopened}
 
 
 # ── known issues: one ticket per root cause ───────────────────────────────────────────
@@ -416,7 +428,7 @@ def build_known_issue_fields(ki_id: int) -> dict:
     return example
 
 
-def create_known_issue_ticket(ki_id: int, actor: str) -> str:
+def create_known_issue_ticket(ki_id: int, actor: str, regression_of: str = "") -> str:
     s = get_settings()
     if not s.jira_enabled:
         raise IntegrationError("Jira integration is switched off (GENIE_JIRA_ENABLED) – enter the key of a ticket "
@@ -430,7 +442,13 @@ def create_known_issue_ticket(ki_id: int, actor: str) -> str:
         found = client.search(f'project = "{s.jira_project_key}" AND labels = "genie-ki-{ki_id}"', fields="status", limit=1)
         if found:
             return found[0]["key"]
-    key = client.create(build_known_issue_fields(ki_id))
+    fields = build_known_issue_fields(ki_id)
+    if regression_of:  # a new ticket after a regression names the closed one
+        fields["summary"] = f"[Regression of {regression_of}] {fields['summary']}"[:250]
+        fields["description"] = (f"h3. Regression\nThe same error came back after {regression_of} was closed. "
+                                 f"Earlier ticket: {regression_of}\n" + fields["description"])
+        fields["labels"] = [*fields.get("labels", []), f"genie-regression-of-{_label(regression_of)}"]
+    key = client.create(fields)
     with session_scope() as db:
         audit(db, actor, "jira.raised", "known_issue", ki_id, jira_key=key)
     return key

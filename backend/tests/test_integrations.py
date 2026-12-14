@@ -176,13 +176,15 @@ def test_ticket_created_linked_synced_and_users_told(services):
     services.issues["GEN-1"]["fields"] = {"status": {"name": "Resolved", "statusCategory": {"key": "done"}},
                                           "assignee": {"displayName": "L2 Engineer"}, "resolution": {"name": "Fixed"}}
     worker.run_once(force_sync=True)
-    resolved = notes(kind="ticket_resolved", ref="GEN-1")
+    # GEN-1 is a known issue's ticket: each user gets ONE email (fix text, then "fixed, please rerun")
+    resolved = notes(kind="known_issue_resolved", ref="GEN-1")
     assert len(resolved) == 2 and all(n.status == "sent" for n in resolved)
+    assert not notes(kind="ticket_resolved", ref="GEN-1")
     with session_scope() as s:
         states = {i.run_id: i.state for i in s.scalars(select(Incident).where(Incident.run_id.in_([first, second])))}
     assert set(states.values()) == {"TICKET_RESOLVED"}
     worker.run_once(force_sync=True)
-    assert len(notes(kind="ticket_resolved", ref="GEN-1")) == 2  # told once
+    assert len(notes(kind="known_issue_resolved", ref="GEN-1")) == 2  # told once
 
 
 def test_lost_create_response_does_not_create_twice(services):
