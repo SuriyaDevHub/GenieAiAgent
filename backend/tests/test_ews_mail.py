@@ -70,3 +70,31 @@ def test_credentials_and_errors(ews, monkeypatch):
 def test_uat_ews_needs_allowlist():
     with pytest.raises(RuntimeError, match="ALLOWLIST"):
         Settings(env="uat", notify_provider="ews", notify_allowlist=[]).safety_check()
+
+
+def test_user_lookup_via_exchange(ews, monkeypatch):
+    from types import SimpleNamespace
+
+    from genie_ai.connectors import ews_mail
+    from genie_ai.notify import directory
+
+    calls = []
+
+    def resolve(names, **kw):
+        calls.append(names[0])
+        if names[0] == "90000001":  # bare login matches one mailbox
+            return [(SimpleNamespace(email_address="first.last@allowed.test", mailbox_type="Mailbox", name="Last, First"),
+                     SimpleNamespace(display_name="First Last"))]
+        if names[0].endswith("90000002"):  # ambiguous → nobody (never mail the wrong person)
+            m = SimpleNamespace(email_address="x@allowed.test", mailbox_type="Mailbox", name="x")
+            return [(m, None), (m, None)]
+        return [RuntimeError("no results")]
+
+    monkeypatch.setattr(ews_mail, "_account", lambda: SimpleNamespace(protocol=SimpleNamespace(resolve_names=resolve)))
+    monkeypatch.setenv("GENIE_DIRECTORY_PROVIDER", "ews")
+    monkeypatch.setenv("GENIE_DIRECTORY_CACHE_HOURS", "0")
+    get_settings.cache_clear()
+    assert directory.lookup("90000001", refresh=True) == ("first.last@allowed.test", "First Last")
+    assert calls[:2] == ["CORP\\90000001", "90000001"]
+    assert directory.lookup("90000002", refresh=True) is None
+    assert directory.lookup("90000009", refresh=True) is None

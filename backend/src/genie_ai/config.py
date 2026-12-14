@@ -254,7 +254,8 @@ class Settings(BaseSettings):
     console_base_url: str = ""  # links in emails, e.g. https://genie-ai-uat.<company>
 
     # ── User directory: employee number (AD login) → email ────────────────────────
-    directory_provider: Literal["none", "static", "graph"] = "none"
+    # ews = look the employee number up in the company directory through the shared-mailbox account (no Graph app)
+    directory_provider: Literal["none", "static", "graph", "ews"] = "none"
     directory_static_file: Path | None = None  # YAML {user_id: {email, name}} – kept outside Git
     directory_graph_filter: str = "onPremisesSamAccountName eq '{user_id}'"
     directory_cache_hours: int = 24

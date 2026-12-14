@@ -146,7 +146,7 @@ If your Jira needs something different, adapt it here.
 
 If your company sends email another way, such as an SMTP relay, implement these three with that.
 
-### `ews_mail.py` (new – only needed with `GENIE_NOTIFY_PROVIDER=ews`)
+### `ews_mail.py` (new – only needed with `GENIE_NOTIFY_PROVIDER=ews` or `GENIE_DIRECTORY_PROVIDER=ews`)
 Sends from the shared Outlook mailbox over Exchange Web Services, the same way the Genie bots' `SendMail` class does
 (`DOMAIN\username` + password + the shared mailbox; endpoint or autodiscover). **Copy this new file into your own
 `connectors/` folder**; nothing else in your folder changes.
@@ -155,6 +155,7 @@ Sends from the shared Outlook mailbox over Exchange Web Services, the same way t
 |---|---|
 | `send_mail(to, subject, html, cc=None)` | Send one email from `GENIE_EWS_MAILBOX`. `to` / `cc` are already filtered by the UAT allow-list. |
 | `check_signin()` | Readiness check: sign in and resolve the shared mailbox. Raise `IntegrationError` on failure. |
+| `find_user(user_id)` | With `GENIE_DIRECTORY_PROVIDER=ews`: employee number (AD login) → `(email, display name)` via EWS ResolveNames, trying `DOMAIN\login` then the login. Only one exact mailbox counts; several matches give `None`. |
 
 It needs the `exchangelib` package (now in `pyproject.toml`). The password never appears in an error message, and TLS
 is always verified (`GENIE_CA_BUNDLE` for the internal CA).

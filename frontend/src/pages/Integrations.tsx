@@ -150,7 +150,7 @@ export default function Integrations() {
           <ErrorBar error={mail.error} />
 
           <h3>User directory</h3>
-          <p className="muted">Employee number → email ({s.directory.provider === "none" ? "off – users get no email" : s.directory.provider}, cached {s.directory.cache_hours} h).</p>
+          <p className="muted">Employee number → email ({s.directory.provider === "none" ? "off – users get no email" : s.directory.provider === "ews" ? "Exchange directory, via the shared mailbox account" : s.directory.provider}, cached {s.directory.cache_hours} h).</p>
           <div className="row">
             <Input placeholder="Employee number" value={uid} onChange={(_, d) => setUid(d.value)} />
             <Button onClick={() => dir.mutate()} disabled={!uid || dir.isPending}>Look up</Button>

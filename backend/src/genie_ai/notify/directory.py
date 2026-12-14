@@ -43,6 +43,10 @@ def lookup(user_id: str, *, refresh: bool = False) -> tuple[str, str] | None:
                 return (e.email, e.display_name) if e.found else None
     if s.directory_provider == "static":
         found = _static(user_id)
+    elif s.directory_provider == "ews":
+        from genie_ai.connectors.ews_mail import find_user as ews_find
+
+        found = ews_find(user_id)
     else:
         from genie_ai.connectors.graph import find_user
 

@@ -86,3 +86,28 @@ def send_mail(to: list[str], subject: str, html: str, cc: list[str] | None = Non
     except Exception as e:  # noqa: BLE001
         reset()  # a stale session or changed password: sign in again next time
         raise IntegrationError(f"EWS send failed ({type(e).__name__}: {str(e)[:200]})") from None
+
+
+def find_user(user_id: str) -> tuple[str, str] | None:
+    """Employee number (AD login) → (email, display name) via EWS ResolveNames, searching the company directory.
+
+    Tries DOMAIN\\login first, then the bare login. Only an exact, single mailbox counts – several matches or a
+    distribution list give None, so a mail never goes to the wrong person."""
+    s = get_settings()
+    acc = _account()
+    names = ([f"{s.ews_domain}\\{user_id}"] if s.ews_domain else []) + [user_id]
+    for name in names:
+        try:
+            found = acc.protocol.resolve_names([name], return_full_contact_data=True, search_scope="ActiveDirectory")
+        except Exception as e:  # noqa: BLE001
+            raise IntegrationError(f"EWS user lookup failed ({type(e).__name__})") from None
+        hits = [r for r in found if isinstance(r, tuple)]  # errors (e.g. no results) come back as exceptions
+        if len(hits) > 1:
+            return None
+        if hits:
+            mailbox, contact = hits[0]
+            if getattr(mailbox, "mailbox_type", "Mailbox") not in ("Mailbox", None) or not mailbox.email_address:
+                return None
+            name_shown = getattr(contact, "display_name", None) or getattr(mailbox, "name", "") or ""
+            return mailbox.email_address, name_shown
+    return None

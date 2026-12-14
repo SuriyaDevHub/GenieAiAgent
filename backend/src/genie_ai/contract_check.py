@@ -24,7 +24,7 @@ CONTRACT: dict[str, dict[str, list[str]]] = {
 }
 # Needed only when the matching setting uses them (a connectors/ folder without ews_mail.py is fine otherwise).
 WHEN_USED: dict[str, dict[str, list[str]]] = {
-    "ews_mail": {"send_mail": ["to", "subject", "html"], "check_signin": []},
+    "ews_mail": {"send_mail": ["to", "subject", "html"], "check_signin": [], "find_user": ["user_id"]},
 }
 METHODS: dict[tuple[str, str], dict[str, list[str]]] = {
     ("llm", "ChatClient"): {"complete": ["system", "user"]},
@@ -59,7 +59,7 @@ def check() -> list[str]:
 
     problems: list[str] = []
     wanted = dict(CONTRACT)
-    if get_settings().notify_provider == "ews":
+    if "ews" in (get_settings().notify_provider, get_settings().directory_provider):
         wanted["ews_mail"] = WHEN_USED["ews_mail"]
     for module, names in wanted.items():
         try:
