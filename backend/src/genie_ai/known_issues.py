@@ -447,17 +447,33 @@ def _row(db, k: KnownIssue) -> dict:
             "confirmed_at": k.confirmed_at, "resolved_at": k.resolved_at, **st}
 
 
-def get(ki_id: int) -> dict:
+def get(ki_id: int, show_users: bool = False) -> dict:
+    """show_users: real employee numbers for L2 / managers; viewers get "User 1", "User 2"…"""
     with session_scope() as db:
         k = _get(db, ki_id)
         out = _row(db, k)
         rows = db.execute(select(Incident, Run.user_id).join(Run, Run.run_id == Incident.run_id)
                           .where(Incident.known_issue_id == ki_id).order_by(Incident.id.desc()).limit(200)).all()
         labels: dict[str, str] = {}
+
+        def who(u: str | None) -> str:
+            if not u:
+                return "unknown"
+            return u if show_users else labels.setdefault(u, f"User {len(labels) + 1}")
+
         out["incidents"] = [{"id": i.id, "created_at": i.created_at, "task": i.task or "", "state": i.state,
-                             "source": i.source, "title": (i.decision or {}).get("title", ""),
-                             "user": labels.setdefault(u or "?", f"User {len(labels) + 1}") if u else "unknown"}
+                             "source": i.source, "title": (i.decision or {}).get("title", ""), "user": who(u)}
                             for i, u in rows]
+        per_user: dict[str, dict] = {}
+        for i, u in rows:
+            e = per_user.setdefault(who(u), {"user": who(u), "runs": 0, "last_seen": i.created_at, "tasks": set()})
+            e["runs"] += 1
+            e["last_seen"] = max(e["last_seen"], i.created_at)
+            if i.task:
+                e["tasks"].add(i.task)
+        out["affected_users"] = sorted(({**e, "tasks": sorted(e["tasks"])} for e in per_user.values()),
+                                       key=lambda e: -e["runs"])
+        out["user_ids_shown"] = show_users
         from genie_ai.db import JiraTicket
 
         jt = db.get(JiraTicket, k.jira_key) if k.jira_key else None

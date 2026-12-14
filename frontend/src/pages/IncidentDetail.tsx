@@ -36,6 +36,8 @@ export default function IncidentDetail() {
           {i.state === "CLOSED" && i.closed_reason ? ` Reason: ${i.closed_reason}.` : ""}</div>
         {i.known_issue_id ? <KnownIssueBox kiId={i.known_issue_id} incidentId={i.id} canAct={canAct} /> : null}
         <p className="muted">
+          {i.user_id && <>User <strong className="mono">{i.user_id}</strong>{i.user_id !== "hidden" &&
+            <> (<Link to={`/incidents?q=${encodeURIComponent(i.user_id)}`}>all incidents of this user</Link>)</>} · </>}
           Run {i.run_id} · {ORIGIN[i.origin] ?? i.origin} · {new Date(i.created_at).toLocaleString()} ·
           {" "}{i.tokens ? `${i.tokens} AI tokens ($${i.cost_usd.toFixed(4)})` : "no AI cost"}{i.status_written ? " · answer sent to GenieGuard" : ""}
         </p>

@@ -55,6 +55,9 @@ For a confirmed issue, the GenieGuard answer (and the email) contains:
   under the configured epic, with one example run (real business IDs of the failed items only, D-16).
 - New occurrences are **not** one comment each. Every 24 h (`GENIE_KNOWN_ISSUE_DIGEST_HOURS`) one summary comment:
   "N new runs, M users, tasks …". Counts only – never user names or employee numbers.
+- In the console, L2 (admin) and managers see the **user ID** (employee number) of each incident and an
+  "Affected users" list on the known issue; clicking an ID lists all incidents of that user. Viewers see
+  "User 1, User 2…" / "hidden". User IDs never go to Jira or the AI.
 
 ## 6. When it comes back
 

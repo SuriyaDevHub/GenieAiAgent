@@ -156,14 +156,28 @@ function KnownIssuePage({ id }: { id: number }) {
               : <div className="card muted">View only – confirming known issues and raising tickets is done by L2 (admin role).</div>}
       <div className="card">
         <h3 style={{ marginTop: 0 }}>Incidents in this known issue ({k.incidents.length})</h3>
-        <p className="muted">Users are shown as “User 1, User 2…” – employee numbers stay in the database.</p>
+        <p className="muted">{k.user_ids_shown
+          ? "User IDs (employee numbers) are shown to L2 and managers only. They are never sent to Jira – the ticket gets counts."
+          : "Users are shown as “User 1, User 2…” – their IDs are visible to L2 and managers only."}</p>
+        {k.affected_users.length > 0 && (
+          <div className="row" style={{ flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+            <span className="muted">Affected users ({k.affected_users.length}):</span>
+            {k.affected_users.map((u) => (
+              <Badge key={u.user} appearance="outline" title={`${u.runs} runs · tasks: ${u.tasks.join(", ") || "–"} · last ${ago(u.last_seen)}`}>
+                <span className="mono">{u.user}</span> · {u.runs}
+              </Badge>
+            ))}
+          </div>
+        )}
         <table className="t">
           <thead><tr><th>#</th><th>When</th><th>Task</th><th>User</th><th>State</th><th>Title</th>{canAct && <th />}</tr></thead>
           <tbody>
             {k.incidents.map((i) => (
               <tr key={i.id}>
                 <td><Link to={`/incidents/${i.id}`}>{i.id}</Link></td>
-                <td>{ago(i.created_at)}</td><td>{i.task || "–"}</td><td>{i.user}</td>
+                <td>{ago(i.created_at)}</td><td>{i.task || "–"}</td>
+                <td className="mono">{k.user_ids_shown && i.user !== "unknown"
+                  ? <Link to={`/incidents?q=${encodeURIComponent(i.user)}`}>{i.user}</Link> : i.user}</td>
                 <td>{STATE[i.state]?.label ?? i.state}</td><td>{i.title}</td>
                 {canAct && <td><MoveOut incidentId={i.id} onDone={done} /></td>}
               </tr>

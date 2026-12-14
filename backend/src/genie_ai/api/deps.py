@@ -70,3 +70,8 @@ def authorize(request: Request, user: User = Depends(current_user)) -> User:
         raise HTTPException(403, f"Your role ({user.roles[0]}) cannot do this – needs "
                                  f"{auth.required_role(request.method, path)}")
     return user
+
+
+def sees_user_ids(user: User) -> bool:
+    """Employee numbers of bot users are shown to L2 (admin) and managers; viewers see them hidden."""
+    return any(auth.RANK.get(r, -1) >= auth.RANK["admin"] for r in user.roles)

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 
-from genie_ai.api.deps import User, current_user
+from genie_ai.api.deps import User, current_user, sees_user_ids
 from genie_ai.config import get_settings
 from genie_ai.db import (
     DependencyIncident,
@@ -34,11 +34,11 @@ MAX_REPLAY_FILES = 50
 MAX_REPLAY_BYTES = 5 * 1024 * 1024
 
 
-def _summary(i: Incident, r: Run | None) -> dict:
+def _summary(i: Incident, r: Run | None, show_user: bool = True) -> dict:
     return {
         "id": i.id, "run_id": i.run_id, "created_at": i.created_at, "bot": i.bot,
         "task": i.task or "",
-        "origin": r.origin if r else "", "mode": r.mode if r else "", "user_id": r.user_id if r else "",
+        "origin": r.origin if r else "", "mode": r.mode if r else "", "user_id": (r.user_id if show_user else "hidden") if r and r.user_id else "",
         "failure_type": r.failure_type if r else "", "category": i.category, "source": i.source,
         "rule_id": i.rule_id, "verified": i.verified, "confidence": i.confidence, "state": i.state,
         "title": i.decision.get("title", ""), "exception_type": i.exception_type, "signature": i.signature,
@@ -54,7 +54,7 @@ def _summary(i: Incident, r: Run | None) -> dict:
 def list_incidents(category: str | None = None, source: str | None = None, bot: str | None = None,
                    task: str | None = None, origin: str | None = None, known_issue: int | None = None, q: str = "",
                    status: str = "", offset: int = Query(0, ge=0),
-                   limit: int = Query(50, ge=1, le=200)) -> dict:
+                   limit: int = Query(50, ge=1, le=200), user: User = Depends(current_user)) -> dict:
     from genie_ai.intake import lifecycle
 
     lifecycle.expire_waiting()
@@ -76,8 +76,11 @@ def list_incidents(category: str | None = None, source: str | None = None, bot: 
             stmt = stmt.where(Incident.known_issue_id == known_issue)
         if q:
             like = f"%{q}%"
-            stmt = stmt.where(or_(Incident.run_id.ilike(like), Incident.exception_type.ilike(like),
-                                  Incident.error_message.ilike(like), Incident.rule_id.ilike(like)))
+            cond = [Incident.run_id.ilike(like), Incident.exception_type.ilike(like),
+                    Incident.error_message.ilike(like), Incident.rule_id.ilike(like)]
+            if sees_user_ids(user):
+                cond.append(Run.user_id.ilike(like))  # find all incidents of one user
+            stmt = stmt.where(or_(*cond))
         by_state: dict[str, int] = {}
         sub = stmt.subquery()
         for st, n in s.execute(select(sub.c.state, func.count()).group_by(sub.c.state)).all():
@@ -88,17 +91,17 @@ def list_incidents(category: str | None = None, source: str | None = None, bot: 
             stmt = stmt.where(Incident.state.in_(lifecycle.STATUS_BUCKETS[status]))
         total = s.scalar(select(func.count()).select_from(stmt.subquery()))
         rows = s.execute(stmt.order_by(Incident.id.desc()).offset(offset).limit(limit)).all()
-        return {"total": total, "counts": counts, "items": [_summary(i, r) for i, r in rows]}
+        return {"total": total, "counts": counts, "items": [_summary(i, r, sees_user_ids(user)) for i, r in rows]}
 
 
 @router.get("/incidents/{incident_id}")
-def get_incident(incident_id: int) -> dict:
+def get_incident(incident_id: int, user: User = Depends(current_user)) -> dict:
     with session_scope() as s:
         i = s.get(Incident, incident_id)
         if i is None:
             raise HTTPException(404, "Incident not found")
         r = s.get(Run, i.run_id)
-        out = _summary(i, r)
+        out = _summary(i, r, sees_user_ids(user))
         out.update(decision=i.decision, evidence=i.evidence, error_message=i.error_message,
                    status_written=i.status_written,
                    run={"parent_run_id": r.parent_run_id, "bot_version": r.bot_version, "machine": r.machine,
@@ -245,7 +248,8 @@ def _queue_filter(kind: str):
 
 
 @router.get("/review/queue")
-def review_queue(kind: str = "tickets", include_replays: bool = False, limit: int = Query(100, ge=1, le=500)) -> dict:
+def review_queue(kind: str = "tickets", include_replays: bool = False, limit: int = Query(100, ge=1, le=500),
+                 user: User = Depends(current_user)) -> dict:
     from genie_ai.intake import lifecycle
 
     lifecycle.expire_waiting()
@@ -259,7 +263,7 @@ def review_queue(kind: str = "tickets", include_replays: bool = False, limit: in
         rows = s.execute(base(kind).order_by(Incident.id.desc()).limit(limit)).all()
         items = []
         for i, r, t in rows:
-            item = _summary(i, r)
+            item = _summary(i, r, sees_user_ids(user))
             item.update(ticket_request=_ticket(t), outcome=i.outcome or None, review_verdict=i.review_verdict)
             items.append(item)
     return {"kind": kind, "queues": [{"kind": k, "label": v, "count": counts[k]} for k, v in QUEUES.items()],

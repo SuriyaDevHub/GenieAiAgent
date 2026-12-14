@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { Badge, Button, Dropdown, Field, Input, Option, Tab, TabList } from "@fluentui/react-components";
@@ -31,7 +31,9 @@ export default function Incidents() {
   const [task, setTask] = useState(sp.get("task") ?? "");
   const knownIssue = sp.get("known_issue") ?? "";
   const [status, setStatus] = useState<StatusBucket>((sp.get("status") as StatusBucket) ?? "all");
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(sp.get("q") ?? "");
+  const spQ = sp.get("q") ?? "";
+  useEffect(() => { setQ(spQ); setOffset(0); }, [spQ]); // "all incidents of this user" links
   const [offset, setOffset] = useState(0);
   const params = new URLSearchParams({ q, offset: String(offset), limit: String(PAGE) });
   if (category) params.set("category", category);
@@ -60,7 +62,7 @@ export default function Incidents() {
         </TabList>
         <p className="muted">{BUCKETS.find((b) => b.k === status)?.help}</p>
         <div className="row">
-          <Input placeholder="Search run, exception, rule" value={q} onChange={(_, d) => { setQ(d.value); setOffset(0); }} />
+          <Input placeholder="Search run, user ID, exception, rule" value={q} onChange={(_, d) => { setQ(d.value); setOffset(0); }} />
           <Dropdown placeholder="All categories" value={category ? CATEGORY[category as keyof typeof CATEGORY].label : "All categories"}
                     selectedOptions={[category]} onOptionSelect={(_, d) => { setCategory(d.optionValue ?? ""); setOffset(0); }}>
             <Option value="">All categories</Option>
@@ -77,13 +79,15 @@ export default function Incidents() {
         </div>
         <ErrorBar error={list.error} />
         <table className="t" style={{ marginTop: 12 }}>
-          <thead><tr><th>#</th><th>When</th><th>Bot / task</th><th>Status</th><th>Category</th><th>Answer</th><th>Title</th><th>Known issue</th><th>Ticket</th><th>Tokens</th></tr></thead>
+          <thead><tr><th>#</th><th>When</th><th>Bot / task</th><th>User</th><th>Status</th><th>Category</th><th>Answer</th><th>Title</th><th>Known issue</th><th>Ticket</th><th>Tokens</th></tr></thead>
           <tbody>
             {list.data?.items.map((i) => (
               <tr key={i.id}>
                 <td><Link to={`/incidents/${i.id}`}>{i.id}</Link></td>
                 <td>{new Date(i.created_at).toLocaleString()}<div className="muted">{i.origin}{i.mode ? ` · ${i.mode}` : ""}</div></td>
                 <td>{i.bot || "–"}{i.task && <div className="muted">{i.task}</div>}</td>
+                <td className="mono" style={{ whiteSpace: "nowrap" }}>{i.user_id === "hidden" ? <span className="muted">hidden</span>
+                  : i.user_id ? <Link to={`/incidents?q=${encodeURIComponent(i.user_id)}`} title="All incidents of this user">{i.user_id}</Link> : "–"}</td>
                 <td><Badge appearance="tint" color={STATE[i.state]?.color ?? "subtle"}>{STATE[i.state]?.label ?? i.state}</Badge>
                   {i.review_verdict && <div className="muted">L2: {i.review_verdict}</div>}</td>
                 <td><Badge color={CATEGORY[i.category].color} style={{ whiteSpace: "nowrap" }}>{CATEGORY[i.category].label}</Badge></td>

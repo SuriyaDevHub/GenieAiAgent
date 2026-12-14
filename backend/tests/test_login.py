@@ -168,3 +168,22 @@ def test_users_page_shows_sessions_and_manager_can_end_one(client):
         assert other.get("/api/v1/incidents").status_code == 401  # signed out straight away
         events = [e["event"] for e in c.get("/api/v1/users/sessions").json()["events"]]
         assert "signed out by a manager" in events and "signed in" in events
+
+
+def test_user_ids_shown_to_l2_and_managers_only(client):
+    from genie_ai.db import Incident, Run, session_scope
+
+    with session_scope() as s:
+        s.add(Run(run_id="r-uid-1", bot="IM", user_id="90000042"))
+        s.flush()
+        s.add(Incident(run_id="r-uid-1", bot="IM", category="bot_defect", source="ai", decision={"title": "x"}))
+    c = client
+    login(c, "view1")
+    items = c.get("/api/v1/incidents").json()["items"]
+    assert items and all(i["user_id"] in ("hidden", "") for i in items)
+    assert c.get("/api/v1/incidents", params={"q": "90000042"}).json()["total"] == 0  # viewers cannot search by user
+    c.post("/api/v1/auth/logout")
+    login(c, "l2one")
+    found = c.get("/api/v1/incidents", params={"q": "90000042"}).json()["items"]
+    assert [i["user_id"] for i in found] == ["90000042"]
+    assert c.get(f"/api/v1/incidents/{found[0]['id']}").json()["user_id"] == "90000042"

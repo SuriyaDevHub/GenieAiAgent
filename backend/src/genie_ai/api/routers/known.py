@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from genie_ai import known_issues as ki
-from genie_ai.api.deps import User, current_user
+from genie_ai.api.deps import User, current_user, sees_user_ids
 from genie_ai.config import get_settings
 from genie_ai.contracts import IntegrationError
 
@@ -58,8 +58,8 @@ def listing(status: str = "", bot: str = "") -> dict:
 
 
 @router.get("/known-issues/{ki_id}")
-def get_one(ki_id: int) -> dict:
-    return _wrap(ki.get, ki_id)
+def get_one(ki_id: int, user: User = Depends(current_user)) -> dict:
+    return _wrap(ki.get, ki_id, sees_user_ids(user))
 
 
 @router.post("/known-issues/rebuild")
