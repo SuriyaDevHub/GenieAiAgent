@@ -59,9 +59,11 @@ def test_dev_never_emails_users_but_still_mails_the_team(ews, monkeypatch):
     monkeypatch.setattr(directory, "lookup", lambda uid: ("user@allowed.test", "User"))
     nid = outbox.enqueue("t", "ews:dev-user", ["user:90000001"], "Fixed", "<p>x</p>")
     outbox.dispatch()
+    assert ews[-1][0] == ["genie.team@allowed.test", "l2@allowed.test"]  # not user@allowed.test
     with session_scope() as s:
         n = s.get(Notification, nid)
-        assert n.status == "skipped" and "off in DEV" in n.error
+        assert n.status == "sent" and "instead of user 90000001" in n.error
+        assert "user@allowed.test" not in n.recipients
     outbox.enqueue("t", "ews:dev-team", ["prod_support", "user:90000001"], "Raised", "<p>x</p>")
     outbox.dispatch()
     assert ews[-1][0] == ["genie.team@allowed.test", "l2@allowed.test"]

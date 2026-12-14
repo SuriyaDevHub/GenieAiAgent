@@ -50,8 +50,14 @@ def resolve(targets: list[str]) -> tuple[list[str], list[str]]:
     out: list[str] = []
     problems: list[str] = []
     for t in targets:
+        if t.startswith("user:") and dev:
+            # DEV never emails users: the team mailbox gets the user's email instead, so it can be checked
+            team = split_addresses(s.prod_support_email)
+            (out.extend(team) if team else problems.append("prod_support_email not set"))
+            problems.append(f"DEV: sent to the team mailbox instead of user {t[5:]}")
+            continue
         if t.startswith("user:") and users_off:
-            problems.append("user emails are off in DEV" if dev else "user emails are off (shadow mode or switched off)")
+            problems.append("user emails are off (shadow mode or switched off)")
             continue
         if t.startswith("user:"):
             uid = t[5:]

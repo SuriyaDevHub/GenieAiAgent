@@ -39,7 +39,7 @@ export default function Notifications({ incidentId }: { incidentId?: number }) {
         )}
         <span className="muted">{total} emails</span>
       </div>
-      {!incidentId && <p className="muted">Every email the service sends. In DEV only the Genie team mailbox (GENIE_PROD_SUPPORT_EMAIL / CC) gets mail and users are never emailed. In UAT only allow-listed addresses receive mail; others are redirected to the test mailbox or blocked.</p>}
+      {!incidentId && <p className="muted">Every email the service sends. In DEV users are never emailed: their emails go to the Genie team mailbox (GENIE_PROD_SUPPORT_EMAIL) instead, so you can check them. In UAT only allow-listed addresses receive mail; others are redirected to the test mailbox or blocked.</p>}
       <ErrorBar error={list.error} />
       <div className="mail-list">
         {list.data?.items.map((n) => {
