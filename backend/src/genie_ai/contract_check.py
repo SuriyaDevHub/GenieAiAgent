@@ -22,6 +22,10 @@ CONTRACT: dict[str, dict[str, list[str]]] = {
     "sso": {"authenticate": ["username", "password"]},
     "genie_auth": {"get_genie_auth_client": ["settings", "psid"], "clear_genie_auth_cache": []},
 }
+# Needed only when the matching setting uses them (a connectors/ folder without ews_mail.py is fine otherwise).
+WHEN_USED: dict[str, dict[str, list[str]]] = {
+    "ews_mail": {"send_mail": ["to", "subject", "html"], "check_signin": []},
+}
 METHODS: dict[tuple[str, str], dict[str, list[str]]] = {
     ("llm", "ChatClient"): {"complete": ["system", "user"]},
     ("jira", "JiraClient"): {"myself": [], "project": [], "search": ["jql"], "create": ["fields"],
@@ -51,9 +55,13 @@ def _sig_problem(fn, required: list[str], where: str) -> str | None:
 def check() -> list[str]:
     """Return a list of problems (empty = the connectors match the contract)."""
     from genie_ai import contracts
+    from genie_ai.config import get_settings
 
     problems: list[str] = []
-    for module, names in CONTRACT.items():
+    wanted = dict(CONTRACT)
+    if get_settings().notify_provider == "ews":
+        wanted["ews_mail"] = WHEN_USED["ews_mail"]
+    for module, names in wanted.items():
         try:
             mod = importlib.import_module(f"genie_ai.connectors.{module}")
         except Exception as e:  # noqa: BLE001

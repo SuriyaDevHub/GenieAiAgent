@@ -360,6 +360,7 @@ highest matching role is used:
 | UAT server | gojira | 443 | tickets |
 | UAT server | Genie Auth | 443 | secrets by passkey |
 | UAT server (via proxy) | `login.microsoftonline.com`, `graph.microsoft.com` | 443 | email, user lookup |
+| UAT server | Exchange server (`GENIE_EWS_ENDPOINT` host) | 443 | email from the shared Outlook mailbox (`GENIE_NOTIFY_PROVIDER=ews`) |
 | UAT server | IAM Roles Anywhere endpoint `rolesanywhere.<region>.amazonaws.com` | 443 | S3 credentials (if used) |
 
 No inbound traffic is needed besides 443. Port 8000 must **not** be opened in the Windows firewall.

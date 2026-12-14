@@ -64,13 +64,18 @@ def resolve(targets: list[str]) -> tuple[list[str], list[str]]:
             else:
                 problems.append(f"no email for user {uid}")
         elif t == "prod_support":
-            (out.append(s.prod_support_email) if s.prod_support_email else problems.append("prod_support_email not set"))
+            team = split_addresses(s.prod_support_email)
+            (out.extend(team) if team else problems.append("prod_support_email not set"))
         elif t.startswith("owner:"):
             dep = get_knowledge(s).dependencies.get(t[6:])
             (out.append(dep.owner_email) if dep and dep.owner_email else problems.append(f"no owner email for {t[6:]}"))
         elif "@" in t:
             out.append(t)
     return list(dict.fromkeys(a.strip() for a in out if a.strip()))[:MAX_RECIPIENTS], problems
+
+
+def split_addresses(value: str) -> list[str]:
+    return [a.strip() for a in value.replace(";", ",").split(",") if a.strip()]
 
 
 def apply_allowlist(addresses: list[str]) -> tuple[list[str], int]:
@@ -97,13 +102,22 @@ def send_one(n: Notification) -> None:
         n.status = "suppressed" if n.redirected else "skipped"
         return
     subject = n.subject if s.env == "prod" else f"[{s.env.upper()}] {n.subject}"
+    # Genie team / L2 mails also copy the "Email cc recipient" list (same allow-list outside PROD).
+    cc = [a for a in apply_allowlist(list(s.prod_support_cc))[0] if a not in addresses] \
+        if "prod_support" in n.targets else []
+    n.recipients = addresses + [f"cc:{a}" for a in cc]
     if s.notify_provider == "log":
         n.status, n.sent_at = "logged", utcnow()
         return
-    from genie_ai.connectors.graph import send_mail
-
     try:
-        send_mail(addresses, subject, n.body_html)
+        if s.notify_provider == "ews":
+            from genie_ai.connectors.ews_mail import send_mail as ews_send
+
+            ews_send(addresses, subject, n.body_html, cc=cc)
+        else:
+            from genie_ai.connectors.graph import send_mail
+
+            send_mail(addresses + cc, subject, n.body_html)  # Graph connector has no cc: they go in To
         n.status, n.sent_at = "sent", utcnow()
     except IntegrationError as e:
         n.error = str(e)[:1000]

@@ -11,7 +11,7 @@ interface Status {
           link_duplicates: boolean; attach_raw_log: boolean; add_watcher: boolean; sync_interval_s: number;
           tickets: Record<string, number>; failed_requests: number };
   email: { provider: string; sender: string; configured: boolean; allowlist: string[]; allowlist_applies: boolean;
-           redirect_to: string; prod_support_email: string; outbox: Record<string, number> };
+           redirect_to: string; prod_support_email: string; endpoint?: string; cc?: string[]; outbox: Record<string, number> };
   directory: { provider: string; cache_hours: number };
   worker: { running: boolean; last_run: string | null; last_error: string | null; last_sync: string | null };
   secrets: { source: "genie_auth" | "env"; url_set: boolean; psid_mode: "service" | "login_user"; psid_known: boolean;
@@ -128,11 +128,13 @@ export default function Integrations() {
         </div>
 
         <div className="card">
-          <h3 style={{ marginTop: 0 }}>Email (Microsoft 365)</h3>
+          <h3 style={{ marginTop: 0 }}>Email</h3>
           <table className="t"><tbody>
-            <tr><th>Mode</th><td>{{ none: "Off", log: "Log only – emails are shown in Notifications but not sent", graph: "Sending via Microsoft Graph" }[s.email.provider]}</td></tr>
-            <tr><th>Sender mailbox</th><td>{s.email.sender || "–"} {s.email.provider === "graph" && !s.email.configured && <Badge color="danger">incomplete</Badge>}</td></tr>
-            <tr><th>Prod Support</th><td>{s.email.prod_support_email || <Badge color="warning">not set</Badge>}</td></tr>
+            <tr><th>Mode</th><td>{{ none: "Off", log: "Log only – emails are shown in Notifications but not sent", graph: "Sending via Microsoft Graph", ews: "Sending from the shared Outlook mailbox (Exchange Web Services)" }[s.email.provider]}</td></tr>
+            {s.email.provider === "ews" && <tr><th>Exchange endpoint</th><td>{s.email.endpoint}</td></tr>}
+            <tr><th>Sender mailbox</th><td>{s.email.sender || "–"} {["graph", "ews"].includes(s.email.provider) && !s.email.configured && <Badge color="danger">incomplete</Badge>}</td></tr>
+            <tr><th>Genie team / L2 (To)</th><td>{s.email.prod_support_email || <Badge color="warning">not set</Badge>}</td></tr>
+            <tr><th>Genie team / L2 (Cc)</th><td>{s.email.cc?.length ? s.email.cc.join(", ") : "–"}</td></tr>
             <tr><th>Allow-list</th><td>{s.email.allowlist_applies
               ? <>{s.email.allowlist.length ? s.email.allowlist.join(", ") : "empty – nobody receives mail"}<div className="muted">Others → {s.email.redirect_to || "blocked"}</div></>
               : "Not applied in PROD"}</td></tr>

@@ -227,7 +227,15 @@ class Settings(BaseSettings):
 
     # ── Notifications (Microsoft 365 / Graph) ─────────────────────────────────────
     # none = nothing queued · log = queued and shown in the console, never sent · graph = sent via Microsoft Graph
-    notify_provider: Literal["none", "log", "graph"] = "log"
+    # ews = sent from the shared Outlook mailbox over Exchange Web Services (as the Genie bots do)
+    notify_provider: Literal["none", "log", "graph", "ews"] = "log"
+    # ── Exchange Web Services (notify_provider=ews) – username/password normally from Genie Auth passkeys ──
+    ews_endpoint: str = ""  # "Email endpoint", e.g. https://mail.<company>/EWS/Exchange.asmx (blank = autodiscover)
+    ews_mailbox: str = ""  # "Email mail id" – the shared mailbox the mail is sent from
+    ews_domain: str = ""  # "Email domain" – Windows domain of the mailbox account (DOMAIN\username)
+    ews_username: str = ""
+    ews_password: SecretStr | None = None  # never in .env: GENIE_PASSKEYS={"ews_password": "<passkey>"}
+    ews_timeout_s: int = 30
     graph_tenant_id: str = ""
     graph_client_id: str = ""
     graph_client_secret: SecretStr | None = None  # Entra app secret – service env / credential store only
@@ -238,7 +246,8 @@ class Settings(BaseSettings):
     # Outside PROD only these addresses (or "@domain") receive mail; everything else is redirected or dropped.
     notify_allowlist: list[str] = []
     notify_redirect_to: str = ""  # outside PROD: other recipients go here instead (blank = dropped)
-    prod_support_email: str = ""
+    prod_support_email: str = ""  # "Email to recipient" – Genie team / L2 mails; several separated by ; or ,
+    prod_support_cc: list[str] = []  # "Email cc recipient" – copied on Genie team / L2 mails
     notify_l2_on_ticket: bool = True  # also mail Prod Support when a ticket is raised
     notify_max_attempts: int = 5
     ticket_sla_text: str = "Genie L2 support will pick it up within 1 business day."
@@ -329,7 +338,7 @@ class Settings(BaseSettings):
             raise RuntimeError("UAT instance is configured with a PROD database")
         if self.env == "prod" and "uat" in db:
             raise RuntimeError("PROD instance is configured with a UAT database")
-        if self.env != "prod" and self.notify_provider == "graph" and not self.notify_allowlist:
+        if self.env != "prod" and self.notify_provider in ("graph", "ews") and not self.notify_allowlist:
             raise RuntimeError("Outside PROD, real email needs GENIE_NOTIFY_ALLOWLIST (UAT must never email real users)")
         if self.env != "dev" and self.auth_mode == "dev":
             raise RuntimeError("UAT/PROD need GENIE_AUTH_MODE=login or trusted_header (the dev sign-in stub trusts anyone)")
@@ -360,7 +369,8 @@ class Settings(BaseSettings):
 SECRET_FIELDS = {name for name, f in Settings.model_fields.items() if "SecretStr" in str(f.annotation)}
 # Plain settings that may also be kept in the password repository (their values are hidden in the console too).
 PLAIN_PASSKEY_FIELDS = {"s3_bucket", "s3_log_bucket", "s3_region", "s3_endpoint_url", "openam_username", "ai_user", "gateway_fqdn",
-                        "jira_username"}
+                        "jira_username", "ews_username", "ews_mailbox", "ews_domain", "ews_endpoint",
+                        "prod_support_email"}
 PASSKEY_FIELDS = SECRET_FIELDS | PLAIN_PASSKEY_FIELDS
 
 

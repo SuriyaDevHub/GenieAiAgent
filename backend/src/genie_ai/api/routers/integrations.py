@@ -45,11 +45,17 @@ def status() -> dict:
                  "create_mode": s.jira_create_mode, "link_duplicates": s.jira_link_duplicates,
                  "attach_raw_log": s.jira_attach_raw_log, "add_watcher": s.jira_add_watcher,
                  "sync_interval_s": s.jira_sync_interval_s, "tickets": tickets, "failed_requests": failed_requests},
-        "email": {"provider": s.notify_provider, "sender": s.graph_sender, "configured": bool(
+        "email": {"provider": s.notify_provider,
+                  "sender": _shown(s, "ews_mailbox") if s.notify_provider == "ews" else s.graph_sender,
+                  "configured": bool(s.ews_mailbox and s.ews_username and s.ews_password)
+                  if s.notify_provider == "ews" else bool(
                       s.graph_tenant_id and s.graph_client_id and s.graph_client_secret and s.graph_sender),
+                  "endpoint": (_shown(s, "ews_endpoint") if s.ews_endpoint else "autodiscover")
+                  if s.notify_provider == "ews" else "",
+                  "cc": s.prod_support_cc,
                   "allowlist": s.notify_allowlist if s.env != "prod" else [],
                   "allowlist_applies": s.env != "prod", "redirect_to": s.notify_redirect_to if s.env != "prod" else "",
-                  "prod_support_email": s.prod_support_email, "outbox": by_status},
+                  "prod_support_email": _shown(s, "prod_support_email") if s.prod_support_email else "", "outbox": by_status},
         "directory": {"provider": s.directory_provider, "cache_hours": s.directory_cache_hours},
         "worker": worker.status,
         "secrets": secrets.status(),

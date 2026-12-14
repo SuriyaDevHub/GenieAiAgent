@@ -130,11 +130,12 @@ def readiness(live: bool = False) -> list[dict]:
 
     out.append(_c("Jira", "Jira integration", "ok" if s.jira_enabled else "warn",
                   f"{s.jira_base_url} · {s.jira_project_key} · {s.jira_create_mode}" if s.jira_enabled else "off – L2 records keys by hand"))
-    out.append(_c("Email", "Email provider", "ok" if s.notify_provider == "graph" else "warn",
-                  {"graph": f"Microsoft Graph from {s.graph_sender}", "log": "log only – nothing is sent", "none": "off"}[s.notify_provider]))
+    out.append(_c("Email", "Email provider", "ok" if s.notify_provider in ("graph", "ews") else "warn",
+                  {"graph": f"Microsoft Graph from {s.graph_sender}", "ews": "Exchange (EWS) from the shared mailbox",
+                   "log": "log only – nothing is sent", "none": "off"}[s.notify_provider]))
     out.append(_c("Email", "Prod Support mailbox", "ok" if s.prod_support_email else "fail", s.prod_support_email or "GENIE_PROD_SUPPORT_EMAIL not set"))
     if s.env != "prod":
-        out.append(_c("Email", "UAT allow-list", "ok" if s.notify_allowlist or s.notify_provider != "graph" else "fail",
+        out.append(_c("Email", "UAT allow-list", "ok" if s.notify_allowlist or s.notify_provider not in ("graph", "ews") else "fail",
                       ", ".join(s.notify_allowlist) or "empty"))
     out.append(_c("Email", "User directory", "ok" if s.directory_provider != "none" else "warn",
                   s.directory_provider if s.directory_provider != "none" else "off – users get no email"))
@@ -159,6 +160,14 @@ def readiness(live: bool = False) -> list[dict]:
             r = check_embedding_connection()
             out.append(_c("Diagnosis", "AI platform connection", "ok" if r.get("ok") else "fail",
                           r.get("error") or f"{r.get('latency_ms', '?')} ms"))
+        if s.notify_provider == "ews":
+            from genie_ai.connectors import ews_mail
+
+            try:
+                ews_mail.check_signin()
+                out.append(_c("Email", "Exchange (EWS) sign-in", "ok", "shared mailbox resolved"))
+            except IntegrationError as e:
+                out.append(_c("Email", "Exchange (EWS) sign-in", "fail", str(e)))
         if s.notify_provider == "graph":
             from genie_ai.connectors import graph
 
