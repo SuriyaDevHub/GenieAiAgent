@@ -126,3 +126,8 @@ def test_user_lookup_via_exchange(ews, monkeypatch):
     assert calls[:2] == ["CORP\\90000001", "90000001"]
     assert directory.lookup("90000002", refresh=True) is None
     assert directory.lookup("90000009", refresh=True) is None
+
+
+def test_dev_starts_without_allowlist(monkeypatch):
+    monkeypatch.setenv("GENIE_NOTIFY_ALLOWLIST", "[]")
+    Settings(env="dev", notify_provider="ews").safety_check()

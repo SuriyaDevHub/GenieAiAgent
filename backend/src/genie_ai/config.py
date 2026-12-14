@@ -339,7 +339,8 @@ class Settings(BaseSettings):
             raise RuntimeError("UAT instance is configured with a PROD database")
         if self.env == "prod" and "uat" in db:
             raise RuntimeError("PROD instance is configured with a UAT database")
-        if self.env != "prod" and self.notify_provider in ("graph", "ews") and not self.notify_allowlist:
+        # DEV needs no allow-list: users are never emailed there and only the team mailbox gets mail
+        if self.env not in ("prod", "dev") and self.notify_provider in ("graph", "ews") and not self.notify_allowlist:
             raise RuntimeError("Outside PROD, real email needs GENIE_NOTIFY_ALLOWLIST (UAT must never email real users)")
         if self.env != "dev" and self.auth_mode == "dev":
             raise RuntimeError("UAT/PROD need GENIE_AUTH_MODE=login or trusted_header (the dev sign-in stub trusts anyone)")
