@@ -150,13 +150,13 @@ def _doc(d: KbDocument, group_size: int = 1) -> dict:
             "resolved": d.resolved, "summary": d.summary, "exception_type": d.exception_type,
             "tier": d.tier or "", "fix_source": d.fix_source or "", "root_cause": d.root_cause or "",
             "resolution": d.resolution or "", "symptom": d.symptom_text or d.masked_text,
-            "evidence": d.evidence or [], "comments": d.comments or [], "review_status": d.review_status or "",
+            "evidence": d.evidence or [], "comments": d.comments or [], "sections": d.sections, "review_status": d.review_status or "",
             "reviewed_by": d.reviewed_by, "reviewed_at": d.reviewed_at, "ai": d.ai, "included": d.included,
             "exclude_reason": d.exclude_reason, "group_key": d.group_key or "", "group_size": group_size}
 
 
 @router.get("/review")
-def review_list(tier: str = "", review: str = "", q: str = "", import_id: int | None = None,
+def review_list(tier: str = "", review: str = "", q: str = "", import_id: int | None = None, source: str = "",
                 offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100)) -> dict:
     """The newest version of each ticket, most frequent problem first (known-issue groups)."""
     with session_scope() as s:
@@ -174,6 +174,9 @@ def review_list(tier: str = "", review: str = "", q: str = "", import_id: int | 
                 groups[d.group_key] = groups.get(d.group_key, 0) + 1
         counts = {"A": 0, "B": 0, "C": 0, "pending": 0, "approved": 0, "rejected": 0, "total": len(docs),
                   "ai_extracted": sum(1 for d in docs if d.fix_source == "ai")}
+        sources: dict[str, int] = {}
+        for d in docs:
+            sources[d.fix_source or "none"] = sources.get(d.fix_source or "none", 0) + 1
         for d in docs:
             counts[d.tier or "C"] = counts.get(d.tier or "C", 0) + 1
             if d.review_status in ("pending", "approved", "rejected"):
@@ -182,13 +185,15 @@ def review_list(tier: str = "", review: str = "", q: str = "", import_id: int | 
             docs = [d for d in docs if (d.tier or "C") == tier]
         if review:
             docs = [d for d in docs if (d.review_status or "none") == review]
+        if source:
+            docs = [d for d in docs if (d.fix_source or "none") == source]
         if q:
             ql = q.lower()
             docs = [d for d in docs if ql in f"{d.jira_key} {d.summary} {d.exception_type} {d.resolution}".lower()]
         order = {"B": 0, "C": 1, "A": 2}
         docs.sort(key=lambda d: (-groups.get(d.group_key or "", 1), order.get(d.tier or "C", 3),
                                  d.group_key or "", d.jira_key))
-        return {"total": len(docs), "counts": counts,
+        return {"total": len(docs), "counts": counts, "sources": sources,
                 "items": [_doc(d, groups.get(d.group_key or "", 1)) for d in docs[offset:offset + limit]]}
 
 

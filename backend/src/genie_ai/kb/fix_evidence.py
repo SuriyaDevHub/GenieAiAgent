@@ -13,7 +13,8 @@ Many tickets have no "Resolution details": the fix is somewhere in the comments,
   −2 question, −2 very short, −3 "thanks" only
 
 The best comment at or above the threshold becomes the fix (Tier B: L2 only until a reviewer approves it).
-A filled-in root-cause / resolution field is Tier A. No fix found → Tier C (symptom only).
+A filled-in root-cause / resolution field is Tier A. So is the description's "Resolution description" section on a
+resolved ticket (see description_sections.py) – unless a later comment says it did not work. No fix found → Tier C.
 """
 
 from __future__ import annotations
@@ -62,7 +63,7 @@ class Comment:
 @dataclass
 class FixEvidence:
     tier: str  # A | B | C
-    fix_source: str  # field | comment | ""
+    fix_source: str  # field | description | comment | ""
     root_cause: str
     resolution: str
     evidence: list[dict]  # [{"n", "score", "labels"}]
@@ -121,22 +122,40 @@ def score_comment(c: Comment, *, total: int, resolved_at: str = "") -> Comment:
 
 
 def find_fix(comments: list[Comment], *, root_cause_field: str, resolution_field: str, resolved_at: str,
-             min_score: float) -> FixEvidence:
+             min_score: float, sections=None, resolved: bool = False) -> FixEvidence:
+    """Order of trust: a dedicated field (A) → the description's "Resolution description" section (A once the ticket
+    is resolved and no later comment says it did not work, else B) → the best-scored comment (B) → nothing (C)."""
+    from genie_ai.kb.description_sections import contradicted
+
     total = len(comments)
     for c in comments:
         score_comment(c, total=total, resolved_at=resolved_at)
+    desc_cause = getattr(sections, "cause", "") or ""
+    desc_fix = getattr(sections, "resolution", "") or ""
     if useful_field(resolution_field) or useful_field(root_cause_field):
-        return FixEvidence("A", "field", root_cause_field.strip() if useful_field(root_cause_field) else "",
-                           resolution_field.strip() if useful_field(resolution_field) else "", [])
+        cause = root_cause_field.strip() if useful_field(root_cause_field) else desc_cause
+        return FixEvidence("A", "field", cause,
+                           resolution_field.strip() if useful_field(resolution_field) else desc_fix, [])
+    if useful_field(desc_fix):
+        bad = contradicted([c.text for c in comments])
+        tier = "A" if resolved and not bad else "B"
+        labels = ["description"] + (["contradicted"] if bad else []) + ([] if resolved else ["not resolved"])
+        cause = desc_cause
+        if not cause:
+            other = next((c for c in sorted(comments, key=lambda c: (c.score, c.n), reverse=True)
+                          if "cause" in c.labels and c.score >= min_score), None)
+            cause = other.text if other else ""
+        return FixEvidence(tier, "description", cause, desc_fix,
+                           [{"n": 0, "score": None, "labels": labels, "section": "Resolution description"}])
     # A comment must say something about a cause, a fix, an action or a confirmation – bonuses alone never qualify.
     ranked = sorted((c for c in comments if c.score >= min_score and set(c.labels) & _SUBSTANCE),
                     key=lambda c: (c.score, c.n), reverse=True)
     if not ranked:
-        return FixEvidence("C", "", "", "", [])
+        return FixEvidence("C", "", desc_cause, "", [])
     best = ranked[0]
     used = [best]
-    cause = ""
-    if "cause" not in best.labels:
+    cause = desc_cause
+    if not cause and "cause" not in best.labels:
         other = next((c for c in ranked[1:] if "cause" in c.labels), None)
         if other:
             cause = other.text

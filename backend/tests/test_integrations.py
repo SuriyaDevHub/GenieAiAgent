@@ -291,7 +291,7 @@ def test_ticket_preview_stays_masked_and_simulate_requests_it(services):
     with TestClient(create_app()) as c:
         p = c.get(f"/api/v1/incidents/{inc_id}/ticket-preview").json()
         assert p["draft"] is True and p["summary"].startswith("[Genie] BOT_PV")
-        assert "h3. What happened" in p["description"] and f"genie-run-{run_id.lower()}"[:20] in " ".join(p["labels"]).lower()
+        assert "h3. Problem statement:" in p["description"] and "h3. Resolution description:" in p["description"] and f"genie-run-{run_id.lower()}"[:20] in " ".join(p["labels"]).lower()
         body = p["summary"] + p["description"]
         assert "US0378331005" not in body and "jane.doe" not in body and "<ISIN_" in body  # preview never unmasks
         assert c.post(f"/api/v1/intake/simulate-submission/{inc_id}").status_code == 200

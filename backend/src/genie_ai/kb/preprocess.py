@@ -11,6 +11,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 
+from genie_ai.kb.description_sections import is_resolved, split_sections
 from genie_ai.kb.fix_evidence import NO_FIX_REASON, Comment, find_fix, group_key
 from genie_ai.masking.masker import LeakGate, Masker
 from genie_ai.parsing.dotnet_trace import extract_exception
@@ -76,6 +77,7 @@ class PreparedDoc:
     evidence: list[dict] = field(default_factory=list)
     comments: list[dict] = field(default_factory=list)
     group_key: str = ""
+    sections: dict | None = None  # masked Problem / Cause / Resolution parsed from the description
     review_status: str | None = None
 
 
@@ -132,9 +134,12 @@ def prepare_document(
     comments = _comment_list(fields)
     resolved_at = fields.get("resolved", "").strip()
 
-    # Where is the fix? A written field (Tier A) → the best-scored comment (Tier B) → none (Tier C).
+    # The description is "Problem statement: … Resolution description: …" on most tickets.
+    sections = split_sections(description)
+    # Where is the fix? Field (A) → description section (A when resolved) → best comment (B) → none (C).
     fix = find_fix(comments, root_cause_field=root_cause_field, resolution_field=resolution_field,
-                   resolved_at=resolved_at, min_score=min_fix_score)
+                   resolved_at=resolved_at, min_score=min_fix_score, sections=sections,
+                   resolved=is_resolved(status, resolved_at))
 
     exc = extract_exception("\n".join([description] + [c.text for c in comments]), library_namespaces)
     error_line = ""
@@ -149,8 +154,9 @@ def prepare_document(
         parts.append(f"Error: {_first_sentences(error_line, 250)}")
     if where:
         parts.append(f"Where: {_first_sentences(where, 200)}")
-    if not exc and description:
-        parts.append(f"Details: {_first_sentences(description, 300)}")
+    problem = sections.problem if sections.structured else description  # never search on the fix text
+    if not exc and problem:
+        parts.append(f"Details: {_first_sentences(problem, 300)}")
     symptom = masker.mask("\n".join(parts)).text
     m_cause = masker.mask(fix.root_cause) if fix.root_cause else None
     m_fix = masker.mask(fix.resolution) if fix.resolution else None
@@ -165,6 +171,10 @@ def prepare_document(
     masked_comments = [{"n": c.n, "at": c.at[:25], "role": c.role, "score": c.score, "labels": c.labels,
                         "text": _first_sentences(masker.mask(c.text).text, 1000)} for c in comments]
     masked_summary = masker.mask(summary).text
+    masked_sections = {"found": [masker.mask(h).text[:60] for h in sections.found[:12]], **{k: _first_sentences(masker.mask(v).text, 1200) if v else ""
+                                                        for k, v in (("problem", sections.problem),
+                                                                     ("cause", sections.cause),
+                                                                     ("resolution", sections.resolution))}}
 
     reasons: list[str] = []
     if include_statuses and status and status.lower() not in {s.lower() for s in include_statuses}:
@@ -173,7 +183,7 @@ def prepare_document(
         reasons.append(NO_FIX_REASON)
     if not key:
         reasons.append("missing issue key")
-    leaks = leak_gate.scan(text)
+    leaks = leak_gate.scan(text + "\n" + "\n".join(v for k, v in masked_sections.items() if k != "found"))
     if leaks:
         reasons.append("blocked by leak gate: " + ", ".join(sorted({f.type for f in leaks})))
 
@@ -200,5 +210,6 @@ def prepare_document(
         evidence=fix.evidence,
         comments=masked_comments,
         group_key=group_key(signature, masked_summary),
+        sections=masked_sections if sections.structured else None,
         review_status="pending" if fix.tier == "B" else None,
     )

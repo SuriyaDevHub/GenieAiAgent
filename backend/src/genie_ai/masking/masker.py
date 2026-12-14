@@ -58,6 +58,9 @@ def build_recognizers(internal_domains: list[str] | None = None) -> list[Recogni
         Recognizer("EMP_ID", re.compile(
             r"(?i)\b(?:user\s*id|userid|employee\s*(?:id|no|number)|emp\s*(?:id|no)|psid|staff\s*id|user)"
             r"\s*[:=]\s*([A-Za-z0-9._-]{3,40})"), group=1, high_risk=True),
+        # "for user 90000001", "employee 90000001" – a number right after the word, no ":" (common in Jira text).
+        Recognizer("EMP_ID", re.compile(r"(?i)\b(?:user|users|employee|emp|psid|associate)\s+(\d{6,12})\b"),
+                   group=1, high_risk=True),
         Recognizer("EMP_ID", re.compile(r"\b[A-Z][A-Z0-9-]{1,15}\\([A-Za-z0-9._-]{3,30})\b"), group=1),
         Recognizer("PERSON", re.compile(
             r"(?im)\b(?:user\s*name|username|full\s*name|display\s*name|"

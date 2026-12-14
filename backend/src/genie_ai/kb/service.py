@@ -173,7 +173,7 @@ def _carry_over(s: Session, import_id: int, d: PreparedDoc) -> dict:
                                               KbDocument.symptom_text.is_not(None))
                      .order_by(KbDocument.id.desc())).all()
     reviewed = next((p for p in prev if p.review_status in ("approved", "rejected")), None)
-    if reviewed is not None and reviewed.symptom_text == d.symptom_text:
+    if reviewed is not None:  # a reviewer's decision on the same ticket wins, even if the parsing improved
         return {"review_status": reviewed.review_status, "reviewed_by": reviewed.reviewed_by,
                 "reviewed_at": reviewed.reviewed_at, "root_cause": reviewed.root_cause,
                 "resolution": reviewed.resolution, "fix_source": reviewed.fix_source, "tier": reviewed.tier,

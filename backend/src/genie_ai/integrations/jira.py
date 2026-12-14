@@ -80,6 +80,12 @@ def jira_comments(raw: str) -> str:
     return _unmasker(cm.mapping)(cm.text)
 
 
+# Same layout as the team's own tickets, so the knowledge base finds the fix in the description once L2 fills it in.
+RESOLUTION_NOTE = ("_L2: when resolving, replace \"To be updated\" below with what fixed it – the Genie AI knowledge "
+                   "base learns from this section._")
+RESOLUTION_PLACEHOLDER = "To be updated"
+
+
 def build_fields(inc: Incident, run: Run | None, tr: TicketRequest, preview: bool = False) -> dict:
     """The Jira ticket for L2. preview=True keeps every identifier masked (console preview, nothing leaves)."""
     s = get_settings()
@@ -91,7 +97,7 @@ def build_fields(inc: Incident, run: Run | None, tr: TicketRequest, preview: boo
     bot = inc.bot or "unknown bot"
     task = inc.task or ""
     lines = [
-        "h3. What happened",
+        "h3. Problem statement:",
         f"*Bot:* {_inline(bot)} {_inline(run.bot_version) if run and run.bot_version else ''} | "
         + (f"*Task:* {_inline(task)} | " if task else "") +
         f"*Mode:* {_inline(run.mode if run else '')} | *Run:* {_inline(inc.run_id)}",
@@ -120,6 +126,8 @@ def build_fields(inc: Incident, run: Run | None, tr: TicketRequest, preview: boo
         lines.append(f"Genie AI console: {s.console_base_url.rstrip('/')}/incidents/{inc.id}")
     if raw_log_key(run):
         lines.append(f"Full log (unmasked, S3): {_inline(raw_log_key(run))}")
+    lines.append(RESOLUTION_NOTE)
+    lines += ["h3. Resolution description:", RESOLUTION_PLACEHOLDER]
     labels = [*s.jira_labels, f"genie-run-{_label(inc.run_id)}", f"genie-bot-{_label(bot)}"]
     if task:
         labels.append(f"genie-task-{_label(task)}")
@@ -386,7 +394,8 @@ def build_known_issue_fields(ki_id: int) -> dict:
     example_tr = SimpleNamespace(comments_masked="", comments_raw="", source="user", user_id="", urgency="normal")
     example = build_fields(ex, run, example_tr)
     head = [
-        "h3. Known issue (grouped by the Genie AI Support Service)",
+        "h3. Problem statement:",
+        "_Known issue, grouped by the Genie AI Support Service._",
         f"*Bot:* {_inline(info['bot'])} | *Diagnosis:* {CATEGORY_LABEL.get(info['category'], info['category'])} | "
         f"*Matched by:* {_inline(info['match_kind'])}",
         f"*Failed runs:* {info['runs']} | *Users affected:* {info['users']} | "

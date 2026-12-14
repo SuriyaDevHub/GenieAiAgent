@@ -80,12 +80,13 @@ class KbDocument(Base):
     # Fix evidence (all text masked). Tier: A = written fix field or reviewer-approved; B = derived from comments
     # or AI (L2 only until approved); C = symptom only, no fix found.
     tier: Mapped[str | None] = mapped_column(String(2), nullable=True)
-    fix_source: Mapped[str | None] = mapped_column(String(20), nullable=True)  # field | comment | ai | reviewer
+    fix_source: Mapped[str | None] = mapped_column(String(20), nullable=True)  # field | description | comment | ai | reviewer
     symptom_text: Mapped[str | None] = mapped_column(Text, nullable=True)  # masked text without cause / fix
     root_cause: Mapped[str | None] = mapped_column(Text, nullable=True)
     resolution: Mapped[str | None] = mapped_column(Text, nullable=True)
     evidence: Mapped[list | None] = mapped_column(JSON, nullable=True)  # [{"n": comment no., "score", "labels"}]
     comments: Mapped[list | None] = mapped_column(JSON, nullable=True)  # masked: [{"n","at","role","score","labels","text"}]
+    sections: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # masked description sections (problem/cause/resolution)
     group_key: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
     review_status: Mapped[str | None] = mapped_column(String(20), nullable=True)  # pending | approved | rejected
     reviewed_by: Mapped[str | None] = mapped_column(String(100), nullable=True)

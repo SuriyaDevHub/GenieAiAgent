@@ -12,32 +12,37 @@ interface Comment { n: number; at: string; role: string; score: number; labels: 
 interface ReviewDoc {
   id: number; jira_key: string; status: string; created: string; resolved: string; summary: string; exception_type: string;
   tier: string; fix_source: string; root_cause: string; resolution: string; symptom: string;
-  evidence: { n: number; score: number | null; labels: string[] }[]; comments: Comment[];
+  evidence: { n: number; score: number | null; labels: string[]; section?: string }[]; comments: Comment[];
+  sections: { problem: string; cause: string; resolution: string; found: string[] } | null;
   review_status: string; reviewed_by: string | null; reviewed_at: string | null;
   ai: { confidence: number; applied: boolean; resolved: boolean } | null;
   included: boolean; exclude_reason: string; group_key: string; group_size: number;
 }
-interface ReviewList { total: number; counts: Record<string, number>; items: ReviewDoc[] }
+interface ReviewList { total: number; counts: Record<string, number>; sources?: Record<string, number>; items: ReviewDoc[] }
 interface Estimate { tickets: number; max_per_click: number; est_tokens_in: number; est_cost_usd_max: number;
   used_today: number; daily_cap: number; model: string; enabled: boolean }
 
 const TIER: Record<string, { label: string; color: "success" | "warning" | "subtle"; help: string }> = {
-  A: { label: "Tier A · verified", color: "success", help: "Written fix field or approved by a reviewer – may be shown to users." },
+  A: { label: "Tier A · verified", color: "success", help: "Fix field, the description's Resolution section on a resolved ticket, or approved by a reviewer – may be shown to users." },
   B: { label: "Tier B · unverified", color: "warning", help: "Found in the comments or by AI – L2 only until approved." },
   C: { label: "Tier C · no fix", color: "subtle", help: "Only the symptom is known – not in the index unless a fix is added." },
 };
-const SOURCE: Record<string, string> = { field: "fix field", comment: "best comment", ai: "AI extraction", reviewer: "written by reviewer" };
+const SOURCE: Record<string, string> = { field: "fix field", description: "Description · Resolution section", comment: "best comment", ai: "AI extraction", reviewer: "written by reviewer" };
+
+const SOURCE_SHORT: Record<string, string> = { description: "description", comment: "comment", field: "fix field",
+  ai: "AI read", reviewer: "reviewer", none: "no fix found" };
 
 export default function KbReview() {
   const qc = useQueryClient();
   const isManager = useCan("manager");
   const [tier, setTier] = useState("");
   const [review, setReview] = useState("");
+  const [source, setSource] = useState("");
   const [q, setQ] = useState("");
   const [offset, setOffset] = useState(0);
   const [open, setOpen] = useState<number | null>(null);
-  const params = new URLSearchParams({ tier, review, q, offset: String(offset), limit: String(PAGE) });
-  const list = useQuery({ queryKey: ["kb-review", tier, review, q, offset],
+  const params = new URLSearchParams({ tier, review, source, q, offset: String(offset), limit: String(PAGE) });
+  const list = useQuery({ queryKey: ["kb-review", tier, review, source, q, offset],
     queryFn: () => api.get<ReviewList>(`/kb/review?${params}`), placeholderData: keepPreviousData });
   const c = list.data?.counts ?? {};
   const total = list.data?.total ?? 0;
@@ -47,7 +52,7 @@ export default function KbReview() {
       <div className="card">
         <div className="card-head"><h2>Review fixes</h2></div>
         <p className="muted">
-          Jira tickets rarely say how they were fixed, so the fix is taken from a fix field, the best comment, or an optional AI
+          Jira tickets rarely say how they were fixed, so the fix is taken from a fix field, the description's "Resolution description" section, the best comment, or an optional AI
           read of the comments. Unverified fixes (Tier B) are used for L2 only; approving one makes it Tier A, which may be
           shown to users. Start at the top – the most frequent problems come first. Rebuild the index after reviewing.
         </p>
@@ -74,6 +79,13 @@ export default function KbReview() {
                     selectedOptions={[review]} onOptionSelect={(_, d) => { setReview(d.optionValue ?? ""); setOffset(0); }}>
             <Option value="">Any review state</Option><Option value="pending">Waiting for review</Option>
             <Option value="approved">Approved</Option><Option value="rejected">Rejected</Option><Option value="none">Not needed</Option>
+          </Dropdown>
+          <Dropdown value={source ? `Fix from: ${SOURCE_SHORT[source] ?? source}` : "Fix from: any"} selectedOptions={[source]}
+                    onOptionSelect={(_, d) => { setSource(d.optionValue ?? ""); setOffset(0); }}>
+            <Option value="">Fix from: any</Option>
+            {Object.entries(SOURCE_SHORT).map(([k, label]) => (
+              <Option key={k} value={k} text={label}>{label} ({list.data?.sources?.[k] ?? 0})</Option>
+            ))}
           </Dropdown>
           <Input placeholder="Search key, summary, fix" value={q} onChange={(_, d) => { setQ(d.value); setOffset(0); }} />
           <span className="muted">{total} tickets</span>
@@ -147,6 +159,8 @@ function ReviewCard({ d, open, onToggle }: { d: ReviewDoc; open: boolean; onTogg
               <ErrorBar error={act.error} />
             </div>
           </div>
+          {d.sections && <DescriptionSections s={d.sections} usedFix={d.fix_source === "description"}
+                                              flags={d.evidence.find((e) => e.section)?.labels ?? []} />}
           <h4 style={{ margin: "12px 0 4px" }}>Comments ({d.comments.length}) – the ones used as evidence are highlighted</h4>
           {d.comments.length === 0 && <p className="muted">No comments on this ticket.</p>}
           {d.comments.map((cm) => (
@@ -196,5 +210,29 @@ function AiExtract({ onDone }: { onDone: () => void }) {
           blocked by masking check {r.blocked} · {r.tokens} tokens · ${Number(r.cost_usd).toFixed(4)}{r.stopped ? ` · stopped: ${r.stopped}` : ""}</p>
       )}
     </div>
+  );
+}
+
+function DescriptionSections({ s, usedFix, flags }: {
+  s: NonNullable<ReviewDoc["sections"]>; usedFix: boolean; flags: string[] }) {
+  const part = (title: string, text: string, used: boolean) => (
+    <div className="mono" style={{ padding: "6px 8px", marginBottom: 4, borderLeft: `3px solid ${used ? "#107c10" : "#e0e0e0"}`,
+                                   background: used ? "#f1faf1" : undefined }}>
+      <span className="muted">{title}{used ? " · used as the fix" : ""}</span>
+      {"\n"}{text ? <Masked text={text} /> : <span className="muted">(empty)</span>}
+    </div>
+  );
+  return (
+    <>
+      <h4 style={{ margin: "12px 0 4px" }}>Description, split by its headings</h4>
+      <p className="muted" style={{ margin: "0 0 6px" }}>
+        Headings found: {s.found.join(" · ") || "none"}.
+        {flags.includes("contradicted") && " A later comment says this fix did not work, so it needs review."}
+        {flags.includes("not resolved") && " The ticket is not resolved yet, so this fix needs review."}
+      </p>
+      {part("Problem statement", s.problem, false)}
+      {s.cause && part("Root cause", s.cause, false)}
+      {part("Resolution description", s.resolution, usedFix)}
+    </>
   );
 }
