@@ -57,6 +57,9 @@ def test_types_allowed_values_read_only_and_dependents(client):
         iid = imp.id
     r = client.post(f"/api/v1/admin/db/tables/kb_imports/rows/{iid}/delete", json={"reason": "cleanup test"})
     assert r.status_code == 400 and "kb_documents.import_id" in r.json()["detail"]
+    with session_scope() as s:  # tests share one database: leave nothing for the index tests
+        s.query(KbDocument).filter_by(jira_key="DEP-1").delete()
+        s.query(KbImport).filter_by(id=iid).delete()
 
 
 def test_prod_is_view_only(client, monkeypatch):
