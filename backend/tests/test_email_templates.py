@@ -12,7 +12,7 @@ def test_every_sample_renders_safely():
     assert {"known_issue_user", "known_issue_resolved", "ticket_l2", "known_issue_regression"} <= kinds
     for s in samples:
         html = s["html"]
-        assert html.startswith("<!doctype html>") and "Genie AI" in html and "AI L1 Production Support" in html
+        assert html.startswith("<!doctype html>") and "Genie Pulse" in html and "AI L1 Production Support" in html
         assert len(html) < 40_000 and "<script" not in html.lower() and "<img" not in html.lower()
         assert "class=" not in html  # inline styles only – Outlook drops stylesheets
         if s["audience"] == "user":

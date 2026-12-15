@@ -74,7 +74,8 @@ def overview() -> dict:
                                    .where(Incident.created_at >= day).group_by(Incident.source)).all())
         states = dict(s.execute(select(Incident.state, func.count(Incident.id))
                                 .where(Incident.state.in_(OPEN_STATES)).group_by(Incident.state)).all())
-        resolved_24h = n(inc.where(Incident.state.in_(("RESOLVED", "CLOSED")), Incident.closed_at >= day))
+        resolved_24h = n(inc.where(Incident.state == "RESOLVED",
+                                   func.coalesce(Incident.closed_at, Incident.updated_at) >= day))
         outages = n(select(func.count(DependencyIncident.id)).where(DependencyIncident.state.in_(("OPEN", "SUSPECTED"))))
         ki_open = n(select(func.count(KnownIssue.id)).where(KnownIssue.status.in_(("proposed", "confirmed"))))
         pending_suggestions = n(select(func.count(AiSuggestion.id)).where(AiSuggestion.status == "pending"))
@@ -133,8 +134,10 @@ def _who(actor: str, show_ids: bool) -> str:
 def _next_action(inc: Incident, tr: TicketRequest | None, jt: JiraTicket | None) -> dict:
     st = inc.state
     if st == "DIAGNOSED":
-        if inc.source == "none" or inc.category in ("BOT_DEFECT", "UNKNOWN"):
+        if inc.source == "none":
             return {"who": "L2", "text": "No confident answer – review the evidence and decide (advice, known issue or ticket)."}
+        if inc.category in ("BOT_DEFECT", "UNKNOWN"):
+            return {"who": "L2", "text": "Likely a bot defect – confirm the answer, then raise a ticket or attach it to a known issue."}
         return {"who": "L2", "text": "Check the answer and confirm it, or correct it, so the user is told."}
     if st == "AWAITING_RERUN":
         return {"who": "User", "text": "Waiting for the user to rerun the task. A failed rerun brings it back to L2."}

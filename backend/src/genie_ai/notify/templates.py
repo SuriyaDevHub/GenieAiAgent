@@ -1,6 +1,6 @@
 """Email building blocks. Outlook-safe: tables + inline styles only, no images, no CSS classes, 600 px wide.
 
-The header is the console's own mark (the "Genie AI" wordmark on the top-bar colour of the environment, with the
+The header is the console's own mark (the "Genie Pulse" wordmark on the top-bar colour of the environment, with the
 environment chip and "AI L1 Production Support"), so the email is recognisable without a logo file.
 All dynamic text is HTML-escaped here; only masked text is ever passed in.
 """
@@ -81,7 +81,7 @@ def _header() -> str:
     chip = (f'<span style="display:inline-block;margin-left:8px;padding:1px 7px;border:1px solid #ffffff;'
             f'border-radius:3px;font-size:11px;font-weight:700;letter-spacing:.04em">{escape(env.upper())}</span>')
     return (f'<tr><td style="background:{TOPBAR.get(env, BRAND)};color:#ffffff;padding:14px 20px;font-family:{FONT}">'
-            f'<span style="font-size:18px;font-weight:700;letter-spacing:.01em">Genie AI</span>{chip}'
+            f'<span style="font-size:18px;font-weight:700;letter-spacing:.01em">Genie Pulse</span>{chip}'
             f'<span style="font-size:13px;opacity:.85;margin-left:10px">AI L1 Production Support</span></td></tr>')
 
 
@@ -153,8 +153,8 @@ def _footer(e: Email) -> str:
     help_line = ("Need help? Contact Genie support through your usual channel. " if e.audience == "user" else "")
     ref = f"{escape(e.ref)} · " if e.ref else ""
     return (f'<tr><td style="padding:14px 20px;border-top:1px solid {LINE};font-family:{FONT};font-size:11px;'
-            f'color:{MUTED}">{ref}{escape(s.env.upper())}<br>{escape(help_line)}Sent automatically by the Genie AI '
-            f'Support Service – please do not reply to this email.</td></tr>')
+            f'color:{MUTED}">{ref}{escape(s.env.upper())}<br>{escape(help_line)}Sent automatically by Genie Pulse '
+            f'(AI L1 Production Support) – please do not reply to this email.</td></tr>')
 
 
 def render(e: Email) -> str:

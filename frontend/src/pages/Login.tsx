@@ -29,7 +29,7 @@ export default function Login() {
             <strong>{env.toUpperCase()}</strong><span>{ENV_TEXT[env]}</span>
           </div>
         )}
-        <h1>Genie AI Support Service</h1>
+        <h1>Genie Pulse</h1><p className="muted" style={{ margin: 0 }}>AI L1 Production Support</p>
         <p className="muted">Sign in with your company account.</p>
         <Field label="Username" required>
           <Input value={username} onChange={(_, d) => setUsername(d.value)} autoComplete="username" autoFocus />

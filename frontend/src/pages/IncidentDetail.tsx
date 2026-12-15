@@ -1,6 +1,7 @@
 import { ReactNode, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { DecisionPath, Journey, NextAction } from "./pulse/JourneyBits";
 import { Badge, Button, Field, Input, MessageBar, MessageBarBody, Tab, TabList } from "@fluentui/react-components";
 import { useCan } from "../api/auth";
 import { api, IncidentDetail as Detail, Meta } from "../api/client";
@@ -65,8 +66,7 @@ export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { 
           <Stat l="AI cost" v={i.tokens ? `$${i.cost_usd.toFixed(4)}` : "none"} />
         </div>
         <Progress state={i.state} reviewed={!!i.review.verdict} />
-        <div className="next"><strong>What happens next: </strong>{NEXT_STEP[i.state] ?? ""}
-          {i.state === "CLOSED" && i.closed_reason ? ` Reason: ${i.closed_reason}.` : ""}</div>
+        <NextAction id={i.id} fallback={`${NEXT_STEP[i.state] ?? ""}${i.state === "CLOSED" && i.closed_reason ? ` Reason: ${i.closed_reason}.` : ""}`} />
       </div>
 
       <div className="detail-grid">
@@ -76,6 +76,7 @@ export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { 
           </TabList>
 
           {tab === "resolution" && <>
+            <DecisionPath id={i.id} />
             <div className="card">
               <h3 className="h">What the user is told</h3>
               {d.ai_generated && <Badge color="warning" style={{ marginBottom: 6 }}>AI suggestion – not checked by L2 yet</Badge>}
@@ -110,8 +111,9 @@ export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { 
             </tbody></table>
           </div>}
 
+          {tab === "timeline" && <Journey id={i.id} />}
           {tab === "timeline" && <div className="card">
-            <h3 className="h">Timeline</h3>
+            <h3 className="h">Summary</h3>
             <ol className="timeline">
               <li><b>{fmt(i.created_at)}</b> Bot run failed{i.run?.last_step ? <> after “<Masked text={i.run.last_step} />”</> : ""}</li>
               <li><b>{fmt(i.created_at)}</b> Answered by {answer}{i.status_written ? " · answer sent to GenieGuard" : ""}

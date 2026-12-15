@@ -21,7 +21,7 @@ def _bt(bot: str, task: str = "") -> str:
 
 
 def _team_buttons(key: str = "", console_path: str = "") -> list[tuple[str, str]]:
-    return [("Open in Jira", jira_url(key)), ("Open in Genie AI console", console_url(console_path))]
+    return [("Open in Jira", jira_url(key)), ("Open in Genie Pulse console", console_url(console_path))]
 
 
 # ── bot users ─────────────────────────────────────────────────────────────────────────
@@ -145,7 +145,7 @@ def closed_not_fixed_team(*, key: str, bot: str, title: str, resolution: str, us
     e = Email("team", "warn", "Decision needed", f"{key} was closed as “{resolution}”",
               preheader="Users were NOT told it is fixed.",
               intro=["The Jira ticket was closed without a fix, so the affected users were NOT told it is fixed."],
-              steps_title="Decide in the Genie AI console",
+              steps_title="Decide in the Genie Pulse console",
               steps=["Reopen the ticket, or", "raise a new ticket linked to it, or", "close the known issue."],
               tiles=[("Users affected", str(users))], facts={"Ticket": key, "Bot": bot, "Problem": title},
               buttons=_team_buttons(key, console_path), ref=key)
@@ -157,7 +157,7 @@ def regression_team(*, key: str, bot: str, title: str, users: int, console_path:
     e = Email("team", "bad", "Regression", "A fixed known issue has failed again",
               preheader="Users are not told it is known until you decide.",
               intro=["A known issue that was marked fixed has failed again. Users are NOT told it is known yet."],
-              steps_title="Decide in the Genie AI console",
+              steps_title="Decide in the Genie Pulse console",
               steps=["Reopen the existing ticket, or", "raise a new ticket linked to it."],
               tiles=[("Users affected so far", str(users))], facts={"Ticket": key, "Bot": bot, "Problem": title},
               buttons=_team_buttons(key, console_path), ref=key)
@@ -192,7 +192,7 @@ def unattended_result_team(*, bot: str, task: str, title: str, diagnosis: str, o
               intro=["An unattended bot run failed. The user was sent the fix steps."],
               facts={"Bot / task": _bt(bot, task), "Diagnosis": diagnosis, "Who should act": owner,
                      "Ticket": "raised automatically" if ticket_auto else ""},
-              buttons=[("Open in Genie AI console", console_url(console_path))], ref=ref)
+              buttons=[("Open in Genie Pulse console", console_url(console_path))], ref=ref)
     return subject, e.html()
 
 

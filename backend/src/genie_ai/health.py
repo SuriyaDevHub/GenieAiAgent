@@ -280,7 +280,8 @@ def snapshot() -> dict:
 
     def overall(xs):
         st = {x["status"] for x in xs}
-        return "down" if "down" in st else "warn" if "warn" in st else "ok" if "ok" in st else "unknown"
+        return ("down" if "down" in st else "warn" if "warn" in st else "ok" if "ok" in st
+                else "off" if st == {"off"} else "unknown")
 
     return {"service": overall(comp), "dependencies": overall(deps), "components": comp, "connections": deps,
             "degraded": [x["label"] for x in deps if x["status"] in ("warn", "down")]}
