@@ -151,6 +151,40 @@ def expire_waiting(now: datetime | None = None) -> int:
     return n
 
 
+def advice_reaches_users() -> bool:
+    """Only then can a failed rerun mean "the advice did not fix it"."""
+    from genie_ai import pilot
+    from genie_ai.config import get_settings
+
+    return get_settings().env != "dev" and not pilot.is_shadow()
+
+
+def repair_false_fix_failed() -> int:
+    """One-off at startup: undo "Rerun failed" set by a log that ran before the advice existed (or in DEV / shadow)."""
+    fixed = 0
+    with session_scope() as s:
+        for inc in s.scalars(select(Incident).where(Incident.state == "FIX_FAILED")):
+            out = inc.outcome or {}
+            if out.get("trigger") != "next log" or out.get("result") != "failed":
+                continue
+            rerun = s.scalar(select(Run).where(Run.run_id == out.get("rerun_run_id"))) if out.get("rerun_run_id") else None
+            st = run_time(rerun.started_at, rerun.source_key or "") if rerun else None
+            if st is not None and st > _aware(inc.created_at) and advice_reaches_users():
+                continue  # a real rerun after the advice
+            inc.state = "AWAITING_RERUN" if inc.review_verdict else "DIAGNOSED"
+            inc.outcome = {}
+            va = s.get(VerifiedAnswer, inc.signature) if inc.signature else None
+            if va is not None and (va.failed_count or 0) > 0 and (
+                    inc.source == "verified" or (va.approved_at and _aware(inc.created_at) <= _aware(va.approved_at))):
+                va.failed_count -= 1
+            audit(s, "system", "incident.repair", "incident", inc.id,
+                  note="'Rerun failed' undone: that run started before the advice existed")
+            fixed += 1
+    if fixed:
+        log.info("repaired %d incidents wrongly marked 'Rerun failed'", fixed)
+    return fixed
+
+
 def settle_from_next_log(bot: str, task: str, user_id: str, run_id: str, started_at: str | datetime | None,
                          signature: str | None, key: str = "") -> int | None:
     """Bot-folder logs: the next log of the same bot/task/user is the rerun of the last failure.
@@ -172,6 +206,8 @@ def settle_from_next_log(bot: str, task: str, user_id: str, run_id: str, started
             st = run_time(r.started_at, r.source_key or "")
             if not st or st >= started_at:
                 continue  # a later run (logs can be processed out of order)
+            if started_at <= _aware(i.created_at):
+                break  # this run started before the advice existed (e.g. old logs loaded later) – not a rerun
             anchor = max(st, _aware(i.wait_from)) if i.wait_from else st  # a released fix restarts the clock
             if i.wait_from and started_at < _aware(i.wait_from):
                 break  # this run happened before the fix – it says nothing about the fix
@@ -184,6 +220,8 @@ def settle_from_next_log(bot: str, task: str, user_id: str, run_id: str, started
     if signature is None:
         result = "success"
     elif signature == prev[1]:
+        if not advice_reaches_users():
+            return None  # DEV / shadow mode: the user never saw the advice, so a new failure says nothing about it
         result = "failed"
     else:
         return None

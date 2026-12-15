@@ -9,15 +9,16 @@ const STEPS = ["Detected", "Diagnosed", "L2 decision", "Rerun", "Resolved"];
 
 /** Detected → Diagnosed → L2 decision → Rerun → Resolved, with the current step highlighted. */
 export function Progress({ state, reviewed }: { state: string; reviewed: boolean }) {
-  const cur = stepOf(state, reviewed);
   const failed = state === "FIX_FAILED";
+  const cur = failed ? 3 : stepOf(state, reviewed);  // a failed rerun is the current step, not "Diagnosed"
   const finished = state === "RESOLVED" || state === "CLOSED";
   const labels = state === "CLOSED" ? [...STEPS.slice(0, 4), "Closed"] : STEPS;
   return (
     <div className="steps" aria-label="Progress">
       {labels.map((l, n) => {
         const bad = failed && n === 3;
-        const cls = bad ? "bad" : n < cur || (n === cur && finished) ? "done" : n === cur ? "cur" : "";
+        const skipped = failed && n === 2 && !reviewed;  // L2 has not decided yet
+        const cls = bad ? "bad" : skipped ? "" : n < cur || (n === cur && finished) ? "done" : n === cur ? "cur" : "";
         return <div key={l} className={`s ${cls}`} aria-current={n === cur ? "step" : undefined}>{bad ? "Rerun failed" : l}</div>;
       })}
     </div>

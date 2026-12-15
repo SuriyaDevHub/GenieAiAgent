@@ -43,3 +43,15 @@ as **Advice did not fix it**. Automatic "no rerun" closes are final.
 
 Jira keys anywhere in the console open the ticket in Jira (address from the existing `GENIE_JIRA_BASE_URL` /
 `GENIE_JIRA_BROWSE_URL`; plain text if neither is set).
+
+## When a later log counts as the rerun
+
+The next log of the same bot, task and user (within 2 days) is treated as the rerun of the last failure only if:
+
+- it **started after the incident was diagnosed** – runs from before the advice existed (for example old logs loaded
+  into a new database) are separate incidents, grouped by known issues instead;
+- for a **failed** rerun, the user could actually have seen the advice: not in DEV and not in shadow mode. There a
+  new failure never marks the advice as "did not fix it". A clean run still resolves the incident.
+
+Incidents wrongly marked *Rerun failed* by older versions are put back to *Diagnosed* (or *Waiting for rerun* when
+L2 had decided) once at startup; each repair is in the Audit log.

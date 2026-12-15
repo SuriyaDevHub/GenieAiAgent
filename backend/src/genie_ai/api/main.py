@@ -43,6 +43,12 @@ async def lifespan(_: FastAPI):
     if problems:
         raise RuntimeError("Connector contract not met (python -m genie_ai.contract_check): " + "; ".join(problems))
     init_db()
+    try:
+        from genie_ai.intake.lifecycle import repair_false_fix_failed
+
+        repair_false_fix_failed()
+    except Exception:  # noqa: BLE001 – a repair must never stop the service
+        pass
     secrets.restore_login_psid()  # login_user PSID mode: reuse the newest active console session after a restart
     load_active_index()
     get_knowledge(settings)  # fail fast on a broken rules.yaml

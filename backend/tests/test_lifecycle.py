@@ -68,7 +68,8 @@ def test_no_rerun_closes_after_two_days_and_stays_closed():
     assert _state(inc.id) == "CLOSED"
 
 
-def test_next_log_of_same_user_and_task_is_the_rerun():
+def test_next_log_of_same_user_and_task_is_the_rerun(monkeypatch):
+    monkeypatch.setattr(lifecycle, "advice_reaches_users", lambda: True)  # live in UAT / PROD
     t0 = utcnow().replace(microsecond=0)
     first = _inc(bot="LC4", started=t0.isoformat())
     lifecycle.decide(first.id, "l2", "once")
@@ -88,3 +89,35 @@ def test_next_log_of_same_user_and_task_is_the_rerun():
 def test_run_time_from_the_log_file_name():
     t = lifecycle.run_time("", "BOT_LOG/IM/Task/2026/November/90000001_Log_16Nov2026 11.29.13_PM.txt")
     assert t is not None and (t.day, t.hour, t.minute) == (16, 23, 29)
+
+
+def test_old_logs_loaded_later_are_not_reruns(monkeypatch):
+    """Both runs happened before the diagnosis (logs loaded into a new database): no 'Rerun failed'."""
+    monkeypatch.setattr(lifecycle, "advice_reaches_users", lambda: True)
+    t0 = utcnow().replace(microsecond=0) - timedelta(days=1)
+    first = _inc(bot="LC5", started=t0.isoformat())
+    second = _inc(bot="LC5", started=(t0 + timedelta(hours=1)).isoformat())
+    assert lifecycle.settle_from_next_log("LC5", "Asset Addition", "90000001", second.run_id, t0 + timedelta(hours=1),
+                                          second.signature) is None
+    assert _state(first.id) == "DIAGNOSED"
+
+
+def test_dev_or_shadow_never_marks_the_advice_failed():
+    t0 = utcnow().replace(microsecond=0)
+    first = _inc(bot="LC6", started=t0.isoformat())
+    later = _inc(bot="LC6", started=(t0 + timedelta(hours=1)).isoformat())
+    assert not lifecycle.advice_reaches_users()  # tests run as DEV
+    assert lifecycle.settle_from_next_log("LC6", "Asset Addition", "90000001", later.run_id, t0 + timedelta(hours=1),
+                                          later.signature) is None
+    assert _state(first.id) == "DIAGNOSED"
+
+
+def test_startup_repair_undoes_false_rerun_failed():
+    t0 = utcnow().replace(microsecond=0) - timedelta(days=1)
+    first = _inc(bot="LC7", started=t0.isoformat())
+    second = _inc(bot="LC7", started=(t0 + timedelta(hours=1)).isoformat())
+    apply_outcome({"run_id": first.run_id, "result": "failed", "rerun_run_id": second.run_id, "trigger": "next log"},
+                  actor="log")  # what the old code did
+    assert _state(first.id) == "FIX_FAILED"
+    assert lifecycle.repair_false_fix_failed() >= 1
+    assert _state(first.id) == "DIAGNOSED"
