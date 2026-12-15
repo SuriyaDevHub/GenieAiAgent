@@ -53,8 +53,7 @@ def status() -> dict:
                   "endpoint": (_shown(s, "ews_endpoint") if s.ews_endpoint else "autodiscover")
                   if s.notify_provider == "ews" else "",
                   "cc": s.prod_support_cc,
-                  "allowlist": s.notify_allowlist if s.env != "prod" else [],
-                  "allowlist_applies": s.env != "prod", "redirect_to": s.notify_redirect_to if s.env != "prod" else "",
+                  "env": s.env, "test_users": s.test_users if s.env == "uat" else [],
                   "prod_support_email": _shown(s, "prod_support_email") if s.prod_support_email else "", "outbox": by_status},
         "directory": {"provider": s.directory_provider, "cache_hours": s.directory_cache_hours},
         "worker": worker.status,
@@ -117,7 +116,7 @@ class EmailTestIn(BaseModel):
 
 @router.post("/integrations/email/test")
 def email_test(body: EmailTestIn, user: User = Depends(current_user)) -> dict:
-    """Sends through the same path as real mail, so the non-PROD allow-list applies here too."""
+    """Sends a fixed test text to the typed address (any environment) through the same mail connector."""
     s = get_settings()
     if s.notify_provider == "none":
         return {"status": "off", "error": "notify_provider is none"}
@@ -127,7 +126,7 @@ def email_test(body: EmailTestIn, user: User = Depends(current_user)) -> dict:
         n = db.get(Notification, nid)
         outbox.send_one(n)
         audit(db, user.id, "notification.test", "notification", nid, status=n.status)
-        return {"id": nid, "status": n.status, "recipients": n.recipients, "redirected": n.redirected, "error": n.error}
+        return {"id": nid, "status": n.status, "recipients": n.recipients, "error": n.error}
 
 
 class DirectoryTestIn(BaseModel):

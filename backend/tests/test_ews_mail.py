@@ -11,7 +11,7 @@ from genie_ai.db import Notification, session_scope
 def ews(monkeypatch):
     env = {"NOTIFY_PROVIDER": "ews", "EWS_MAILBOX": "genie.shared@allowed.test", "EWS_DOMAIN": "CORP",
            "EWS_USERNAME": "svc_genie", "EWS_PASSWORD": "s3cret-pass", "EWS_ENDPOINT": "https://mail.test/EWS/Exchange.asmx",
-           "NOTIFY_ALLOWLIST": '["@allowed.test"]', "NOTIFY_REDIRECT_TO": "",
+           "UAT_TEST_USERS": '["u1"]',
            "PROD_SUPPORT_EMAIL": "genie.team@allowed.test; l2@allowed.test",
            "PROD_SUPPORT_CC": '["lead@allowed.test", "boss@other.test"]'}
     for k, v in env.items():
@@ -40,14 +40,16 @@ def test_team_mail_goes_to_and_cc_from_the_shared_mailbox(ews):
         assert n.status == "sent" and "cc:lead@allowed.test" in n.recipients
 
 
-def test_uat_allow_list_still_applies_to_team_cc(ews, monkeypatch):
+def test_team_cc_is_never_filtered(ews, monkeypatch):
     from genie_ai.notify import outbox
 
     monkeypatch.setenv("GENIE_ENV", "uat")
     get_settings.cache_clear()
     outbox.enqueue("t", "ews:team-uat", ["prod_support"], "New ticket", "<p>x</p>")
     outbox.dispatch()
-    assert ews[-1][2] == ["lead@allowed.test"]  # boss@other.test is not allow-listed
+    assert ews[-1][2] == ["lead@allowed.test", "boss@other.test"]  # configured team addresses always get it
+    monkeypatch.undo()
+    get_settings.cache_clear()
 
 
 def test_dev_never_emails_users_but_still_mails_the_team(ews, monkeypatch):
@@ -59,23 +61,26 @@ def test_dev_never_emails_users_but_still_mails_the_team(ews, monkeypatch):
     monkeypatch.setattr(directory, "lookup", lambda uid: ("user@allowed.test", "User"))
     nid = outbox.enqueue("t", "ews:dev-user", ["user:90000001"], "Fixed", "<p>x</p>")
     outbox.dispatch()
-    assert ews[-1][0] == ["genie.team@allowed.test", "l2@allowed.test"]  # not user@allowed.test
     with session_scope() as s:
         n = s.get(Notification, nid)
-        assert n.status == "sent" and "instead of user 90000001" in n.error
-        assert "user@allowed.test" not in n.recipients
+        assert n.status == "preview" and n.recipients == [] and "DEV – user e-mails are never sent" in n.error
     outbox.enqueue("t", "ews:dev-team", ["prod_support", "user:90000001"], "Raised", "<p>x</p>")
     outbox.dispatch()
     assert ews[-1][0] == ["genie.team@allowed.test", "l2@allowed.test"]
 
 
-def test_user_mail_has_no_cc(ews):
+def test_user_mail_has_no_cc(ews, monkeypatch):
     from genie_ai.notify import outbox
 
+    monkeypatch.setenv("GENIE_ENV", "uat")
+    monkeypatch.setenv("GENIE_UAT_TEST_USERS", '["someone@allowed.test"]')
+    get_settings.cache_clear()
     outbox.enqueue("t", "ews:user", ["someone@allowed.test"], "Fixed", "<p>x</p>")
     outbox.dispatch()
     assert ews[-1][0] == ["someone@allowed.test"] and ews[-1][2] == []
 
+    monkeypatch.undo()
+    get_settings.cache_clear()
 
 def test_credentials_and_errors(ews, monkeypatch):
     import exchangelib
@@ -97,9 +102,9 @@ def test_credentials_and_errors(ews, monkeypatch):
     assert BaseProtocol.HTTP_ADAPTER_CLS.__name__ == "_Verified"  # TLS verification is forced on
 
 
-def test_uat_ews_needs_allowlist():
-    with pytest.raises(RuntimeError, match="ALLOWLIST"):
-        Settings(env="uat", notify_provider="ews", notify_allowlist=[]).safety_check()
+def test_uat_ews_needs_test_users():
+    with pytest.raises(RuntimeError, match="UAT_TEST_USERS"):
+        Settings(env="uat", notify_provider="ews", uat_test_users=[], notify_allowlist=[]).safety_check()
 
 
 def test_user_lookup_via_exchange(ews, monkeypatch):

@@ -88,7 +88,7 @@ def services(monkeypatch, tmp_path):
     env = {"JIRA_ENABLED": "true", "JIRA_BASE_URL": "https://jira.test", "JIRA_PROJECT_KEY": "GEN",
            "JIRA_PAT": "jira-pat", "NOTIFY_PROVIDER": "graph", "GRAPH_TENANT_ID": "tenant", "GRAPH_CLIENT_ID": "app",
            "GRAPH_CLIENT_SECRET": "graph-secret", "GRAPH_SENDER": "genie@allowed.test",
-           "NOTIFY_ALLOWLIST": '["@allowed.test"]', "NOTIFY_REDIRECT_TO": "qa@allowed.test",
+           "UAT_TEST_USERS": '["u1"]',
            "PROD_SUPPORT_EMAIL": "support@allowed.test", "DIRECTORY_PROVIDER": "static",
            "DIRECTORY_STATIC_FILE": str(users), "DIRECTORY_CACHE_HOURS": "0",
            "CONSOLE_BASE_URL": "https://genie-ai.test"}
@@ -199,7 +199,7 @@ def test_ticket_created_linked_synced_and_users_told(services, monkeypatch):
     kis = [k for k in known_issues.listing() if k["jira_key"] == "GEN-1"]
     assert kis and kis[0]["status"] == "confirmed" and kis[0]["runs"] == 2 and kis[0]["users"] == 2
     linked = notes(dedupe_key=f"ticket_raised:{ticket(second).id}")[0]
-    assert linked.recipients == ["qa@allowed.test"] and linked.redirected == 1  # u2 is not allow-listed
+    assert linked.status == "preview" and linked.recipients == [] and "not a UAT test user" in linked.error  # u2
 
     # Jira: assigned, then resolved → both users told, incidents marked
     services.issues["GEN-1"]["fields"] = {"status": {"name": "In Progress", "statusCategory": {"key": "indeterminate"}},
@@ -211,7 +211,7 @@ def test_ticket_created_linked_synced_and_users_told(services, monkeypatch):
     worker.run_once(force_sync=True)
     # GEN-1 is a known issue's ticket: each user gets ONE email (fix text, then "fixed, please rerun")
     resolved = notes(kind="known_issue_resolved", ref="GEN-1")
-    assert len(resolved) == 2 and all(n.status == "sent" for n in resolved)
+    assert len(resolved) == 2 and sorted(n.status for n in resolved) == ["preview", "sent"]  # u2 is not a UAT tester
     assert not notes(kind="ticket_resolved", ref="GEN-1")
     with session_scope() as s:
         states = {i.run_id: i.state for i in s.scalars(select(Incident).where(Incident.run_id.in_([first, second])))}
@@ -266,33 +266,51 @@ def test_unattended_failure_and_outage_emails(services):
     assert len(notes(kind="outage_recovered_l2", ref=f"outage:{di}")) == 1
 
 
-def test_allowlist_drops_without_redirect_and_unknown_user_is_skipped(services, monkeypatch):
+def test_uat_mails_testers_only_and_unknown_user_is_skipped(services, monkeypatch):
     from genie_ai.notify import outbox
 
     as_uat(monkeypatch)
-    monkeypatch.setenv("GENIE_NOTIFY_REDIRECT_TO", "")
-    get_settings.cache_clear()
+    t = outbox.enqueue("t", f"t:{rid()}", ["user:u1"], "s", "<p>x</p>")
     a = outbox.enqueue("t", f"t:{rid()}", ["user:u2"], "s", "<p>x</p>")
     b = outbox.enqueue("t", f"t:{rid()}", ["user:nobody"], "s", "<p>x</p>")
+    team = outbox.enqueue("t", f"t:{rid()}", ["prod_support"], "s", "<p>x</p>")
     assert outbox.enqueue("t", "dup-key", ["user:u1"], "s", "x") and outbox.enqueue("t", "dup-key", ["user:u1"], "s", "x") is None
     outbox.dispatch()
     with session_scope() as s:
-        na, nb = s.get(Notification, a), s.get(Notification, b)
-        assert na.status == "suppressed" and na.recipients == [] and na.redirected == 1
+        nt, na, nb, nteam = (s.get(Notification, x) for x in (t, a, b, team))
+        assert nt.status == "sent" and nt.recipients == ["u1@allowed.test"]  # tester listed by employee number
+        assert na.status == "preview" and na.recipients == [] and "not a UAT test user" in na.error
         assert nb.status == "skipped" and "no email for user nobody" in nb.error
+        assert nteam.status == "sent" and nteam.recipients == ["support@allowed.test"]
 
 
-def test_prod_ignores_allowlist(services, monkeypatch):
-    from genie_ai.notify.outbox import apply_allowlist
+def test_tester_listed_by_email_and_dev_prod_rules(services, monkeypatch):
+    from genie_ai import pilot
+    from genie_ai.notify import outbox
 
+    as_uat(monkeypatch)
+    monkeypatch.setenv("GENIE_UAT_TEST_USERS", '["REAL.USER@company.test"]')
+    get_settings.cache_clear()
+    assert outbox.resolve(["user:u2"])[0] == ["real.user@company.test"]
+    monkeypatch.setenv("GENIE_ENV", "dev")
+    get_settings.cache_clear()
+    to, previews, _ = outbox.resolve(["user:u1", "prod_support"])
+    assert to == ["support@allowed.test"] and previews == ["user u1: DEV – user e-mails are never sent"]
     monkeypatch.setenv("GENIE_ENV", "prod")
     get_settings.cache_clear()
-    assert apply_allowlist(["real.user@company.test"]) == (["real.user@company.test"], 0)
+    monkeypatch.setattr(pilot, "is_shadow", lambda: False)
+    assert outbox.resolve(["user:u2"])[0] == ["real.user@company.test"]  # PROD: the real user, no list
+    monkeypatch.setattr(pilot, "is_shadow", lambda: True)
+    assert "shadow mode" in outbox.resolve(["user:u2"])[1][0]
 
+    monkeypatch.undo()
+    get_settings.cache_clear()
 
-def test_uat_refuses_real_email_without_allowlist():
-    with pytest.raises(RuntimeError, match="ALLOWLIST"):
-        Settings(env="uat", notify_provider="graph", notify_allowlist=[]).safety_check()
+def test_uat_refuses_real_email_without_test_users():
+    with pytest.raises(RuntimeError, match="UAT_TEST_USERS"):
+        Settings(env="uat", notify_provider="graph", uat_test_users=[], notify_allowlist=[]).safety_check()
+    Settings(env="uat", notify_provider="graph", notify_allowlist=["90000001"], auth_mode="login",
+             sso_token_url="https://sso.test/t", role_groups={"admin": ["g"]}).safety_check()  # old name still works
 
 
 def test_integration_api_status_and_tests_hide_secrets(services):
@@ -301,12 +319,12 @@ def test_integration_api_status_and_tests_hide_secrets(services):
     with TestClient(create_app()) as c:
         st = c.get("/api/v1/integrations/status")
         assert st.status_code == 200 and "jira-pat" not in st.text and "graph-secret" not in st.text
-        assert st.json()["email"]["allowlist_applies"] is True
+        assert st.json()["email"]["env"] == "dev"
         assert c.post("/api/v1/integrations/jira/test").json() == {"ok": True, "account": "svc-genie",
                                                                    "project": "Genie L2", "issue_types": ["Bug"], "epic": None,
             "fields_check": {"checked": False, "problems": [], "note": "this Jira does not offer createmeta"}}
         e = c.post("/api/v1/integrations/email/test", json={"to": "someone@company.test"}).json()
-        assert e["status"] == "sent" and e["recipients"] == ["qa@allowed.test"] and e["redirected"] == 1
+        assert e["status"] == "sent" and e["recipients"] == ["someone@company.test"]  # a test e-mail goes where typed
         dt = c.post("/api/v1/integrations/directory/test", json={"user_id": "u1"}).json()
         assert dt == {"ok": True, "found": True, "email": "u1@allowed.test", "name": "User One"}
         assert c.post("/api/v1/integrations/directory/test", json={"user_id": "x' or 1 eq 1"}).json()["found"] is False

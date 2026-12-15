@@ -206,7 +206,7 @@ Start from `deploy/windows/uat.env.example` and replace every `<placeholder>`. T
 | `GENIE_SSO_TOKEN_URL` / `GENIE_ROLE_GROUPS` | the UAT token URL; the three AD groups | Without both, the service refuses to start (nobody could sign in). |
 | `GENIE_DATABASE_URL` | contains `GenieAI_UAT` | The service refuses to start if UAT points at a database whose name contains `prod`. |
 | `GENIE_S3_PREFIX` | `uat/` | UAT and PROD never read each other's incidents. |
-| `GENIE_NOTIFY_ALLOWLIST` | `["<uat-test-mailbox>"]` | **UAT must never email real users.** Anyone else is redirected to `GENIE_NOTIFY_REDIRECT_TO`. Real email without an allow-list stops the service at startup. |
+| `GENIE_UAT_TEST_USERS` | `["<employee no.>","<tester>@<company>"]` | **Only these users get e-mails in UAT** (plus the Genie team mailbox). Everyone else's e-mail is kept as a preview. Real email without testers stops the service at startup. |
 | `GENIE_JIRA_PROJECT_KEY` | the gojira TEST project | Tickets created in UAT go to TEST only. |
 | `GENIE_JIRA_CREATE_MODE` | `approve` | Ticket requests wait for a reviewer before anything is created in Jira. |
 | `GENIE_PILOT_MODE_DEFAULT` | `shadow` | On the first start users see nothing new until you switch to live on the Pilot control page. |
@@ -474,7 +474,7 @@ Raw logs stay in S3 under the bucket's own retention policy. The service doesn't
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| Service stops straight away and `err.log` shows `RuntimeError: …` | A startup safety check failed | Read the message. The usual ones are `AUTH_MODE`, a `prod` database in UAT, or real email without an allow-list. |
+| Service stops straight away and `err.log` shows `RuntimeError: …` | A startup safety check failed | Read the message. The usual ones are `AUTH_MODE`, a `prod` database in UAT, or real email without `GENIE_UAT_TEST_USERS`. |
 | `IM002 Data source name not found` | ODBC Driver 18 missing or misspelled in the connection string | Install the driver and check `pyodbc.drivers()`. |
 | `Login failed for user 'CORP\<server>$'` | The service runs as LocalSystem, not the gMSA | Repeat `sc.exe config … obj=` (§8). |
 | SSL certificate errors on S3, Jira or the AI platform | Internal CA missing from `corp-ca.pem`, or proxy TLS inspection | Add the root and intermediate certificates and check `GENIE_CA_BUNDLE` and `AWS_CA_BUNDLE`. |
@@ -484,7 +484,7 @@ Raw logs stay in S3 under the bucket's own retention policy. The service doesn't
 | Signed out after every click | The browser refuses the Secure cookie because the site isn't on HTTPS | Always use `https://`; UAT and PROD set the Secure flag. |
 | 403 *Your role (…) cannot do this* | The page or action needs a higher role | Expected; add the user to the right AD group, then sign in again. |
 | Incidents aren't picked up | `GENIE_INTAKE_ENABLED` is false, the S3 prefix differs from GenieGuard's, or S3 access is denied | Integrations → status; check that the prefix is `uat/` on both sides. |
-| A user received a UAT email | Should be impossible (allow-list) | **Stop the service, tell security**, check `GENIE_NOTIFY_ALLOWLIST`, and see the Notifications page for what was sent. |
+| A user received a UAT email | Should only happen for UAT test users | **Stop the service, tell security**, check `GENIE_UAT_TEST_USERS`, and see the Notifications page for what was sent. |
 
 ---
 

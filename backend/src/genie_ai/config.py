@@ -243,9 +243,11 @@ class Settings(BaseSettings):
     graph_authority: str = "https://login.microsoftonline.com"
     graph_base_url: str = "https://graph.microsoft.com/v1.0"
     graph_timeout_s: float = 20.0
-    # Outside PROD only these addresses (or "@domain") receive mail; everything else is redirected or dropped.
-    notify_allowlist: list[str] = []
-    notify_redirect_to: str = ""  # outside PROD: other recipients go here instead (blank = dropped)
+    # Who gets mail: DEV – only the Genie team mailbox (user mails are previews); UAT – the team mailbox + the UAT test
+    # users below (everyone else: preview); PROD (and the pilot) – the team mailbox + the real users.
+    uat_test_users: list[str] = []  # UAT only: employee numbers and/or e-mail addresses of the testers
+    notify_allowlist: list[str] = []  # deprecated: old name of uat_test_users (still read, with a warning)
+    notify_redirect_to: str = ""  # deprecated: no longer used – no mail is ever re-addressed
     prod_support_email: str = ""  # "Email to recipient" – Genie team / L2 mails; several separated by ; or ,
     prod_support_cc: list[str] = []  # "Email cc recipient" – copied on Genie team / L2 mails
     notify_l2_on_ticket: bool = True  # also mail Prod Support when a ticket is raised
@@ -332,6 +334,11 @@ class Settings(BaseSettings):
     def uploads_dir(self) -> Path:
         return self.data_dir / "uploads"
 
+    @property
+    def test_users(self) -> list[str]:
+        """UAT testers (employee numbers / e-mails), lower-case; the old GENIE_NOTIFY_ALLOWLIST still counts."""
+        return [x.strip().lower() for x in (self.uat_test_users or self.notify_allowlist) if x and x.strip()]
+
     def safety_check(self) -> None:
         """Refuse obviously wrong combinations before the service starts."""
         db = self.database_url.lower()
@@ -339,9 +346,15 @@ class Settings(BaseSettings):
             raise RuntimeError("UAT instance is configured with a PROD database")
         if self.env == "prod" and "uat" in db:
             raise RuntimeError("PROD instance is configured with a UAT database")
-        # DEV needs no allow-list: users are never emailed there and only the team mailbox gets mail
-        if self.env not in ("prod", "dev") and self.notify_provider in ("graph", "ews") and not self.notify_allowlist:
-            raise RuntimeError("Outside PROD, real email needs GENIE_NOTIFY_ALLOWLIST (UAT must never email real users)")
+        import logging
+
+        if self.notify_allowlist and not self.uat_test_users:
+            logging.getLogger(__name__).warning("GENIE_NOTIFY_ALLOWLIST is deprecated – rename it to GENIE_UAT_TEST_USERS")
+        if self.notify_redirect_to:
+            logging.getLogger(__name__).warning("GENIE_NOTIFY_REDIRECT_TO is no longer used – remove it")
+        # UAT emails real people only from its tester list; DEV never emails users, PROD emails everyone
+        if self.env == "uat" and self.notify_provider in ("graph", "ews") and not self.test_users:
+            raise RuntimeError("UAT with real email needs GENIE_UAT_TEST_USERS (employee numbers or e-mails of the testers)")
         if self.env != "dev" and self.auth_mode == "dev":
             raise RuntimeError("UAT/PROD need GENIE_AUTH_MODE=login or trusted_header (the dev sign-in stub trusts anyone)")
         if self.auth_mode == "login":

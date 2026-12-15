@@ -10,8 +10,7 @@ interface Status {
           epic: string; epic_link_field: string; username: string; create_mode: string;
           link_duplicates: boolean; attach_raw_log: boolean; add_watcher: boolean; sync_interval_s: number;
           tickets: Record<string, number>; failed_requests: number };
-  email: { provider: string; sender: string; configured: boolean; allowlist: string[]; allowlist_applies: boolean;
-           redirect_to: string; prod_support_email: string; endpoint?: string; cc?: string[]; outbox: Record<string, number> };
+  email: { provider: string; sender: string; configured: boolean; env: string; test_users: string[]; prod_support_email: string; endpoint?: string; cc?: string[]; outbox: Record<string, number> };
   directory: { provider: string; cache_hours: number };
   worker: { running: boolean; last_run: string | null; last_error: string | null; last_sync: string | null };
   secrets: { source: "genie_auth" | "env"; url_set: boolean; psid_mode: "service" | "login_user"; psid_known: boolean;
@@ -32,7 +31,7 @@ export default function Integrations() {
     epic?: { key: string; summary: string; type: string; status: string } | null;
     fields_check?: { checked: boolean; problems: string[]; note?: string } }>("/integrations/jira/test", {}) });
   const [to, setTo] = useState("");
-  const mail = useMutation({ mutationFn: () => api.post<{ status: string; recipients?: string[]; redirected?: number; error?: string }>("/integrations/email/test", { to }),
+  const mail = useMutation({ mutationFn: () => api.post<{ status: string; recipients?: string[]; error?: string }>("/integrations/email/test", { to }),
                              onSuccess: () => qc.invalidateQueries({ queryKey: ["integrations"] }) });
   const [uid, setUid] = useState("");
   const dir = useMutation({ mutationFn: () => api.post<{ ok: boolean; found?: boolean; email?: string; name?: string; error?: string }>("/integrations/directory/test", { user_id: uid }) });
@@ -135,9 +134,13 @@ export default function Integrations() {
             <tr><th>Sender mailbox</th><td>{s.email.sender || "–"} {["graph", "ews"].includes(s.email.provider) && !s.email.configured && <Badge color="danger">incomplete</Badge>}</td></tr>
             <tr><th>Genie team / L2 (To)</th><td>{s.email.prod_support_email || <Badge color="warning">not set</Badge>}</td></tr>
             <tr><th>Genie team / L2 (Cc)</th><td>{s.email.cc?.length ? s.email.cc.join(", ") : "–"}</td></tr>
-            <tr><th>Allow-list</th><td>{s.email.allowlist_applies
-              ? <>{s.email.allowlist.length ? s.email.allowlist.join(", ") : "empty – nobody receives mail"}<div className="muted">Others → {s.email.redirect_to || "blocked"}</div></>
-              : "Not applied in PROD"}</td></tr>
+            <tr><th>Who gets mail here</th><td>
+              <div>Genie team (To + Cc): <b>always</b></div>
+              <div>Bot users and system owners: <b>{s.email.env === "dev" ? "never – preview only in Notifications"
+                : s.email.env === "uat" ? "only the UAT test users below – others get a preview"
+                : "yes – unless shadow mode is on or user e-mails are switched off (Pilot control)"}</b></div>
+              {s.email.env === "uat" && <div className="muted">UAT test users: {s.email.test_users.length ? s.email.test_users.join(", ") : "none – set GENIE_UAT_TEST_USERS"}</div>}
+            </td></tr>
             <tr><th>Outbox</th><td>{Object.entries(s.email.outbox).map(([k, v]) => `${k}: ${v}`).join(" · ") || "empty"}</td></tr>
           </tbody></table>
           <div className="row" style={{ marginTop: 8 }}>
@@ -145,7 +148,7 @@ export default function Integrations() {
             <Button onClick={() => mail.mutate()} disabled={!to.includes("@") || mail.isPending}>Send test email</Button>
           </div>
           {mail.data && <MessageBar intent={["sent", "logged"].includes(mail.data.status) ? "success" : "warning"}><MessageBarBody>
-            {mail.data.status}{mail.data.recipients?.length ? ` → ${mail.data.recipients.join(", ")}` : ""}{mail.data.redirected ? ` (${mail.data.redirected} redirected by allow-list)` : ""}{mail.data.error ? ` · ${mail.data.error}` : ""}
+            {mail.data.status}{mail.data.recipients?.length ? ` → ${mail.data.recipients.join(", ")}` : ""}{mail.data.error ? ` · ${mail.data.error}` : ""}
           </MessageBarBody></MessageBar>}
           <ErrorBar error={mail.error} />
 

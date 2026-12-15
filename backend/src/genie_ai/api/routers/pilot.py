@@ -134,9 +134,9 @@ def readiness(live: bool = False) -> list[dict]:
                   {"graph": f"Microsoft Graph from {s.graph_sender}", "ews": "Exchange (EWS) from the shared mailbox",
                    "log": "log only – nothing is sent", "none": "off"}[s.notify_provider]))
     out.append(_c("Email", "Prod Support mailbox", "ok" if s.prod_support_email else "fail", s.prod_support_email or "GENIE_PROD_SUPPORT_EMAIL not set"))
-    if s.env != "prod":
-        out.append(_c("Email", "UAT allow-list", "ok" if s.notify_allowlist or s.notify_provider not in ("graph", "ews") else "fail",
-                      ", ".join(s.notify_allowlist) or "empty"))
+    if s.env == "uat":
+        out.append(_c("Email", "UAT test users", "ok" if s.test_users or s.notify_provider not in ("graph", "ews") else "fail",
+                      ", ".join(s.test_users) or "GENIE_UAT_TEST_USERS empty"))
     out.append(_c("Email", "User directory", "ok" if s.directory_provider != "none" else "warn",
                   s.directory_provider if s.directory_provider != "none" else "off – users get no email"))
     out.append(_c("Pilot", "Pilot users listed", "ok" if s.pilot_users else "warn",

@@ -35,7 +35,8 @@ export const NOTE_STATUS: Record<string, { label: string; color: "danger" | "war
   sent: { label: "Sent", color: "success" },
   logged: { label: "Logged only", color: "subtle" },
   skipped: { label: "No recipient", color: "warning" },
-  suppressed: { label: "Allow-list blocked", color: "warning" },
+  preview: { label: "Preview only", color: "informative" },
+  suppressed: { label: "Blocked (old allow-list)", color: "subtle" },
   failed: { label: "Failed", color: "danger" },
 };
 

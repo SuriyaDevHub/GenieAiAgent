@@ -1,4 +1,6 @@
-"""Email outbox: queue now, resolve recipients and send later (worker), with the non-PROD allow-list."""
+"""Email outbox: queue now, resolve recipients and send later (worker).
+
+DEV: team mailbox only (user mails are previews). UAT: team mailbox + UAT test users. PROD/pilot: team + users."""
 
 from __future__ import annotations
 
@@ -34,51 +36,72 @@ def enqueue(kind: str, dedupe_key: str, targets: list[str], subject: str, body_h
         return None
 
 
-def _allowed(addr: str, allowlist: list[str]) -> bool:
-    a = addr.lower()
-    return any(a == x.lower() or (x.startswith("@") and a.endswith(x.lower())) for x in allowlist)
-
-
-def resolve(targets: list[str]) -> tuple[list[str], list[str]]:
-    """targets → (addresses, problems)."""
-    s = get_settings()
+def _user_rule(uid: str = "", email: str = "") -> str:
+    """'' = send; otherwise why this real person only gets a preview (DEV / UAT non-tester / shadow / switched off)."""
     from genie_ai import pilot
+
+    s = get_settings()
+    if s.env == "dev":
+        return "DEV – user e-mails are never sent"
+    if not pilot.get("user_emails"):
+        return "user e-mails are switched off (Pilot control)"
+    if s.env == "uat":
+        testers = set(s.test_users)
+        return "" if (uid and uid.lower() in testers) or (email and email.lower() in testers) else "not a UAT test user"
+    if pilot.is_shadow():
+        return "shadow mode – users are not e-mailed yet"
+    return ""
+
+
+def resolve(targets: list[str]) -> tuple[list[str], list[str], list[str]]:
+    """targets → (addresses to send to, previews: who would have got it and why not, problems).
+
+    The Genie team mailbox always gets its mail. Real people (bot users, system owners) are e-mailed by the rules
+    in _user_rule; otherwise the e-mail is kept as a preview. Nothing is ever re-addressed to someone else."""
+    s = get_settings()
     from genie_ai.triage.knowledge import get_knowledge
 
-    dev = s.env == "dev"
-    users_off = dev or pilot.is_shadow() or not pilot.get("user_emails")
+    team = split_addresses(s.prod_support_email)
     out: list[str] = []
+    previews: list[str] = []
     problems: list[str] = []
     for t in targets:
-        if t.startswith("user:") and dev:
-            # DEV never emails users: the team mailbox gets the user's email instead, so it can be checked
-            team = split_addresses(s.prod_support_email)
+        if t == "prod_support":
             (out.extend(team) if team else problems.append("prod_support_email not set"))
-            problems.append(f"DEV: sent to the team mailbox instead of user {t[5:]}")
-            continue
-        if t.startswith("user:") and users_off:
-            problems.append("user emails are off (shadow mode or switched off)")
-            continue
-        if t.startswith("user:"):
+        elif t.startswith("user:"):
             uid = t[5:]
+            why = _user_rule(uid)  # in UAT a tester may be listed by e-mail: look the address up first
+            if why and why != "not a UAT test user":
+                previews.append(f"user {uid}: {why}")
+                continue
             try:
                 found = directory.lookup(uid)
             except IntegrationError as e:
                 problems.append(f"directory: {e}")
                 continue
-            if found:
-                out.append(found[0])
-            else:
+            if not found:
                 problems.append(f"no email for user {uid}")
-        elif t == "prod_support":
-            team = split_addresses(s.prod_support_email)
-            (out.extend(team) if team else problems.append("prod_support_email not set"))
+            elif why := _user_rule(uid, found[0]):
+                previews.append(f"user {uid}: {why}")
+            else:
+                out.append(found[0])
         elif t.startswith("owner:"):
             dep = get_knowledge(s).dependencies.get(t[6:])
-            (out.append(dep.owner_email) if dep and dep.owner_email else problems.append(f"no owner email for {t[6:]}"))
+            addr = dep.owner_email if dep else ""
+            if not addr:
+                problems.append(f"no owner email for {t[6:]}")
+            elif addr.lower() in {a.lower() for a in team_addresses()}:
+                out.append(addr)
+            elif why := _user_rule(email=addr):
+                previews.append(f"owner of {t[6:]}: {why}")
+            else:
+                out.append(addr)
         elif "@" in t:
-            out.append(t)
-    return list(dict.fromkeys(a.strip() for a in out if a.strip()))[:MAX_RECIPIENTS], problems
+            if t.lower() in {a.lower() for a in team_addresses()} or not (why := _user_rule(email=t)):
+                out.append(t)
+            else:
+                previews.append(f"{t}: {why}")
+    return list(dict.fromkeys(a.strip() for a in out if a.strip()))[:MAX_RECIPIENTS], previews, problems
 
 
 def split_addresses(value: str) -> list[str]:
@@ -91,38 +114,24 @@ def team_addresses() -> list[str]:
     return split_addresses(s.prod_support_email) + [a.strip() for a in s.prod_support_cc if a.strip()]
 
 
-def apply_allowlist(addresses: list[str]) -> tuple[list[str], int]:
-    """Outside PROD: keep allow-listed addresses, redirect or drop the rest. Returns (addresses, n_changed).
-
-    In DEV the configured team addresses (GENIE_PROD_SUPPORT_EMAIL / _CC) always count as allowed,
-    because DEV never emails users (see resolve) and the team mailbox is the developer's own."""
-    s = get_settings()
-    if s.env == "prod":
-        return addresses, 0
-    allow = list(s.notify_allowlist)
-    if s.env == "dev":
-        allow += team_addresses()
-    kept = [a for a in addresses if _allowed(a, allow)]
-    changed = len(addresses) - len(kept)
-    if changed and s.notify_redirect_to:
-        kept.append(s.notify_redirect_to)
-    return list(dict.fromkeys(kept)), changed
-
-
 def send_one(n: Notification) -> None:
-    """Resolve, filter and send one notification (mutates n; caller commits)."""
+    """Resolve and send one notification (mutates n; caller commits). A test e-mail goes to the typed address."""
     s = get_settings()
     n.attempts += 1
-    addresses, problems = resolve(n.targets)
-    addresses, n.redirected = apply_allowlist(addresses)
+    if n.kind == "test":
+        addresses, previews, problems = [t for t in n.targets if "@" in t], [], []
+    else:
+        addresses, previews, problems = resolve(n.targets)
+    n.redirected = 0
     n.recipients = addresses
-    n.error = "; ".join(problems)[:1000]
+    notes = ([f"Preview only – {'; '.join(previews)}"] if previews else []) + problems
+    n.error = "; ".join(notes)[:1000]
     if not addresses:
-        n.status = "suppressed" if n.redirected else "skipped"
+        n.status = "preview" if previews and not problems else "skipped"
         return
     subject = n.subject if s.env == "prod" else f"[{s.env.upper()}] {n.subject}"
-    # Genie team / L2 mails also copy the "Email cc recipient" list (same allow-list outside PROD).
-    cc = [a for a in apply_allowlist(list(s.prod_support_cc))[0] if a not in addresses] \
+    # Genie team / L2 mails also copy the "Email cc recipient" list
+    cc = [a for a in dict.fromkeys(x.strip() for x in s.prod_support_cc if x.strip()) if a not in addresses] \
         if "prod_support" in n.targets else []
     n.recipients = addresses + [f"cc:{a}" for a in cc]
     if s.notify_provider == "log":
@@ -164,5 +173,5 @@ def dispatch(limit: int = 50) -> dict:
             counts[n.status] = counts.get(n.status, 0) + 1
             if n.status in ("sent", "logged", "failed"):
                 audit(db, "system", f"notification.{n.status}", "notification", n.id, kind=n.kind,
-                      recipients=len(n.recipients), redirected=n.redirected)
+                      recipients=len(n.recipients))
     return counts

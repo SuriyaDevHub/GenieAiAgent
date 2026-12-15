@@ -61,11 +61,17 @@ response was lost is never created twice.
 4. `GENIE_NOTIFY_PROVIDER=log` first: emails appear in **Notifications** with a preview but are not sent. Switch to
    `graph` once the content is approved.
 
-### UAT never emails real users
-Outside PROD the service refuses to start with `GENIE_NOTIFY_PROVIDER=graph` unless `GENIE_NOTIFY_ALLOWLIST` is set.
-Only allow-listed addresses (or `@domain` entries) receive mail; everyone else is replaced by
-`GENIE_NOTIFY_REDIRECT_TO` (the test mailbox) or dropped. Subjects are prefixed `[UAT]`. The Notifications page
-shows how many recipients were redirected for each email.
+### Who receives mail in each environment
+
+| Environment | Genie team (`GENIE_PROD_SUPPORT_EMAIL` + CC) | Bot users and system owners |
+|---|---|---|
+| DEV | always | never – kept as **Preview only** in Notifications |
+| UAT | always | only `GENIE_UAT_TEST_USERS` (employee numbers and/or e-mails); others: preview |
+| Pilot / PROD | always | the real users; preview only while shadow mode is on or user e-mails are switched off |
+
+No e-mail is ever re-addressed to someone else. UAT with real email refuses to start without `GENIE_UAT_TEST_USERS`.
+Subjects outside PROD are prefixed `[DEV]` / `[UAT]`. The old `GENIE_NOTIFY_ALLOWLIST` is still read as the tester list
+(with a warning); `GENIE_NOTIFY_REDIRECT_TO` is no longer used.
 
 ### Employee number → email
 * `static` (POC): a YAML file outside Git, `<employee no>: {email: ..., name: ...}`, for the 10 pilot users.

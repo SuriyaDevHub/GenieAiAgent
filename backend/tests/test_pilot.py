@@ -31,14 +31,15 @@ def test_shadow_mode_diagnoses_but_tells_genieguard_and_users_nothing(monkeypatc
     inc = process_run(run_id, {"bot": "BOT_SH", "user_id": "u1"}, SAMPLE, origin="guard")
     assert inc.category == "ENVIRONMENT"  # still diagnosed – Prod Support compares this with what L2 did
     assert json.loads(store.get(f"incidents/status/{run_id}.json"))["shadow"] is True
-    monkeypatch.setenv("GENIE_ENV", "uat")  # DEV routes user mail to the team mailbox instead
+    monkeypatch.setenv("GENIE_ENV", "prod")  # shadow mode holds user mail back in the pilot / PROD
     monkeypatch.setenv("GENIE_AUTH_MODE", "trusted_header")
+    monkeypatch.setenv("GENIE_DATABASE_URL", get_settings().database_url)
     get_settings.cache_clear()
     nid = outbox.enqueue("t", f"t:{rid()}", ["user:u1", "prod_support"], "s", "<p>x</p>")
     outbox.dispatch()
     with session_scope() as s:
         n = s.get(Notification, nid)
-        assert "user emails are off" in n.error and "user:u1" not in n.recipients
+        assert n.status != "sent" and "shadow mode" in n.error and "user:u1" not in n.recipients
     monkeypatch.undo()
     get_settings.cache_clear()
 

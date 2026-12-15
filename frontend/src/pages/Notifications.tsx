@@ -39,7 +39,7 @@ export default function Notifications({ incidentId }: { incidentId?: number }) {
         )}
         <span className="muted">{total} emails</span>
       </div>
-      {!incidentId && <p className="muted">Every email the service sends. In DEV users are never emailed: their emails go to the Genie team mailbox (GENIE_PROD_SUPPORT_EMAIL) instead, so you can check them. In UAT only allow-listed addresses receive mail; others are redirected to the test mailbox or blocked.</p>}
+      {!incidentId && <p className="muted">Every email the service sends. The Genie team mailbox always gets its e-mails. Bot users: never in DEV, only the UAT test users in UAT, everyone in the pilot and PROD (unless shadow mode is on). An e-mail that is not sent is kept as “Preview only” – open it to see exactly what the user would get.</p>}
       <ErrorBar error={list.error} />
       <div className="mail-list">
         {list.data?.items.map((n) => {
@@ -63,10 +63,9 @@ export default function Notifications({ incidentId }: { incidentId?: number }) {
                 <dd>{to.length ? to.join("; ") : <span className="muted">{n.targets.join(", ")}</span>}</dd>
                 {cc.length > 0 && <><dt>Cc</dt><dd>{cc.join("; ")}</dd></>}
               </dl>
-              {(n.error || n.redirected > 0) && (
+              {n.error && (
                 <div className="mail-note muted">
-                  {n.redirected > 0 && <div>{n.redirected} address(es) redirected / blocked by the allow-list</div>}
-                  {n.error && <div>{n.error}</div>}
+                  <div>{n.error}</div>
                 </div>
               )}
               <div className="row mail-actions">
