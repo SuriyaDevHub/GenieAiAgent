@@ -44,7 +44,7 @@ export default function Integrations() {
       <div className="card">
         <div className="row">
           <h2 style={{ margin: 0 }}>Integrations</h2>
-          <Badge appearance="outline">{s.worker.running ? "worker running" : "worker stopped (intake disabled)"}</Badge>
+          <Badge appearance="outline">{s.worker.running ? "worker running" : "worker stopped – no Jira, e-mail or log intake configured"}</Badge>
           <Button onClick={() => run.mutate()} disabled={run.isPending}>Run now (tickets, Jira sync, emails)</Button>
         </div>
         <p className="muted">Last run {s.worker.last_run ? new Date(s.worker.last_run).toLocaleString() : "never"}
