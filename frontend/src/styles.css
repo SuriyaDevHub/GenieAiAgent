@@ -271,3 +271,29 @@ ol.timeline li b { margin-right: 8px; color: var(--muted); font-weight: 600; }
   .sol-meta { flex-direction: row; justify-content: space-between; }
 }
 .grp-decide > .fui-Button { justify-self: start; }
+
+/* Admin → Database */
+.db-grid { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 12px; align-items: start; }
+.db-tables ul { list-style: none; margin: 8px 0 0; padding: 0; max-height: 70vh; overflow-y: auto; }
+.db-tables button { width: 100%; display: flex; justify-content: space-between; gap: 6px; padding: 6px 8px; border: 0;
+  background: none; border-radius: 6px; cursor: pointer; text-align: left; color: var(--ink); }
+.db-tables button:hover { background: #f3f1f8; }
+.db-tables button.on { background: #ece6f5; font-weight: 600; }
+.db-view { min-width: 0; }
+.db-filters { margin: 8px 0; flex-wrap: wrap; }
+.db-table-wrap { overflow-x: auto; max-height: 65vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; }
+.db-table th { position: sticky; top: 0; background: #fafafc; cursor: pointer; white-space: nowrap; }
+.db-table td { white-space: nowrap; }
+.db-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.db-table .cell { display: inline-block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.db-table tr.click { cursor: pointer; }
+.db-table tr.click:hover td { background: #f7f5fb; }
+.db-dialog { max-width: min(760px, 96vw); }
+.db-fields { display: grid; gap: 8px; max-height: 60vh; overflow-y: auto; padding-right: 4px; }
+.db-ro { padding: 4px 0; white-space: pre-wrap; word-break: break-word; font-size: 12px; }
+.fui-Button-like { padding: 5px 12px; border: 1px solid var(--line); border-radius: 4px; text-decoration: none; color: var(--ink); font-weight: 600; font-size: 14px; }
+.danger-btn { background: #c50f1f !important; }
+@media (max-width: 760px) { .db-grid { grid-template-columns: 1fr; } .db-tables ul { max-height: 30vh; } }
+.db-tables { min-width: 0; } .db-tables .fui-Input { width: 100%; min-width: 0; }
+.db-dialog .fui-DialogActions { display: flex; flex-wrap: wrap; gap: 8px; } .db-dialog .fui-Button { white-space: nowrap; }
+.db-dialog .fui-DialogBody { grid-template-columns: 1fr; } .db-dialog .fui-DialogActions { grid-column: 1; justify-content: flex-end; }
