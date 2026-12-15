@@ -128,6 +128,38 @@ def email_test(body: EmailTestIn, user: User = Depends(current_user)) -> dict:
         return {"id": nid, "status": n.status, "recipients": n.recipients, "error": n.error}
 
 
+@router.get("/integrations/email/templates")
+def email_templates(user: User = Depends(current_user)) -> list[dict]:
+    """Every email the service sends, rendered with made-up data (what users and the Genie team will see)."""
+    from genie_ai.notify import emails
+
+    return emails.samples()
+
+
+class EmailSampleIn(EmailTestIn):
+    kind: str = Field(..., min_length=1, max_length=60)
+
+
+@router.post("/integrations/email/templates/send")
+def email_template_send(body: EmailSampleIn, user: User = Depends(current_user)) -> dict:
+    """Send one sample (made-up data) to the typed address, to check it in real Outlook."""
+    from genie_ai.notify import emails
+
+    s = get_settings()
+    if s.notify_provider == "none":
+        return {"status": "off", "error": "notify_provider is none"}
+    sample = next((x for x in emails.samples() if x["kind"] == body.kind), None)
+    if sample is None:
+        raise HTTPException(404, "unknown email type")
+    nid = outbox.enqueue("test", f"sample:{utcnow().isoformat()}:{body.kind}:{body.to}", [body.to],
+                         "[Sample] " + sample["subject"], sample["html"])
+    with session_scope() as db:
+        n = db.get(Notification, nid)
+        outbox.send_one(n)
+        audit(db, user.id, "notification.sample", "notification", nid, kind=body.kind, status=n.status)
+        return {"id": nid, "status": n.status, "recipients": n.recipients, "error": n.error}
+
+
 class DirectoryTestIn(BaseModel):
     user_id: str = Field(..., min_length=1, max_length=64)
 

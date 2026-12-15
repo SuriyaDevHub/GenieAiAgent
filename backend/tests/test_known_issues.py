@@ -158,7 +158,7 @@ def test_jira_done_fixed_waits_for_reruns_then_verifies():
                                                                   Notification.ref == "GIAT-77"))]
     assert len(mails) == 2  # one per user, whatever the number of runs
     body = mails[0].body_html
-    assert body.index("Resolution: Bot 2.4.1 deployed") < body.index("please run the task again")
+    assert body.index("What was done: Bot 2.4.1 deployed") < body.index("Please do this now")  # fix text, then rerun
 
     apply_outcome({"run_id": a.run_id, "result": "success", "trigger": "next log"}, actor="log")
     assert known_issues.finalize()["verified"] == 0  # w2 has not rerun yet

@@ -88,3 +88,14 @@ Subjects outside PROD are prefixed `[DEV]` / `[UAT]`. The old `GENIE_NOTIFY_ALLO
 | W5-2 | Jira issue type, priority names and component for Genie L2 | `Bug`, no priority, no component |
 | W5-3 | May the unmasked log be attached to Jira tickets? | No |
 | W5-4 | Owner-team mailboxes for ICON and the APIs (for outage emails) | Prod Support only |
+
+### Email templates (Dec 2026)
+Every email is defined once in `notify/emails.py` (data in → subject + HTML out) and built from Outlook-safe blocks
+in `notify/templates.py`: the console's "Genie AI" header in the environment's colour, a status strip (Fixed, Known
+issue, Action needed, Regression, Outage…), one heading, numbered steps, an optional warning (e.g. records were already
+created – check before rerunning), number tiles for the team, a details table, buttons, and a footer with the reference.
+No images, no stylesheets – tables and inline styles only, 600 px wide, readable on a phone.
+* **Bot users**: plain language, what to do next; never a Jira or console link (they have neither); "Need help?" line.
+* **Genie team**: counts (users, runs, tasks, first seen), diagnosis, **Open in Jira** / **Open in Genie AI console**.
+* **Admin → Email templates** shows every email with made-up data (desktop and phone width) and can send any sample
+  to your own address to check it in Outlook.

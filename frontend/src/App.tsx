@@ -13,6 +13,7 @@ import KbSearch from "./pages/KbSearch";
 import Placeholder from "./pages/Placeholder";
 import AuditPage from "./pages/AuditPage";
 import DbBrowser from "./pages/DbBrowser";
+import EmailTemplates from "./pages/EmailTemplates";
 import Incidents from "./pages/Incidents";
 import Outages from "./pages/Outages";
 import ReviewQueue from "./pages/ReviewQueue";
@@ -54,7 +55,8 @@ const SECTIONS: Section[] = [
   { path: "/automation", label: "Automation", icon: <Bot24Regular />, purpose: "Pilot switches (shadow / live, auto-rerun, e-mails) and what the AI costs.",
     tabs: [{ path: "/admin/pilot", label: "Pilot control", min: "manager" }, { path: "/admin/usage", label: "AI usage & cost", min: "admin" }] },
   { path: "/admin", label: "Admin", icon: <Settings24Regular />, purpose: "Connections, users and the audit trail.",
-    tabs: [{ path: "/admin/integrations", label: "Integrations", min: "admin" }, { path: "/admin/users", label: "Users", min: "manager" },
+    tabs: [{ path: "/admin/integrations", label: "Integrations", min: "admin" }, { path: "/admin/emails", label: "Email templates", min: "admin" },
+           { path: "/admin/users", label: "Users", min: "manager" },
            { path: "/admin/audit", label: "Audit log", min: "admin" }, { path: "/admin/database", label: "Database", min: "manager" }] },
 ];
 const MIN_ROLE: Record<string, Role> = Object.fromEntries(SECTIONS.flatMap((s) => s.tabs.map((t) => [t.path, t.min])));
@@ -205,6 +207,7 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
           </Route>
           <Route element={<SectionPage section={sec("/admin")} />}>
             <Route path="/admin/integrations" element={page("/admin/integrations", <Integrations />)} />
+            <Route path="/admin/emails" element={page("/admin/emails", <EmailTemplates />)} />
             <Route path="/admin/users" element={page("/admin/users", <Users />)} />
             <Route path="/admin/audit" element={page("/admin/audit", <AuditPage />)} />
             <Route path="/admin/database" element={page("/admin/database", <DbBrowser />)} />

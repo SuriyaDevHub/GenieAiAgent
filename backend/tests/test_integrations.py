@@ -167,10 +167,10 @@ def test_ticket_created_linked_synced_and_users_told(services, monkeypatch):
         assert "US0378331005" not in json.dumps(inc.evidence) + inc.error_message
     assert "https://genie-ai.test/incidents/" in f["description"]
     subjects = [m["subject"] for m in services.mail]
-    assert any(s.startswith("[UAT] Genie support ticket GEN-1") for s in subjects)
+    assert any(s.startswith("[UAT] Ticket GEN-1 raised") for s in subjects)
     assert any("New Genie ticket GEN-1" in s for s in subjects)
     to = {m["subject"]: [r["emailAddress"]["address"] for r in m["toRecipients"]] for m in services.mail}
-    assert next(v for k, v in to.items() if "support ticket GEN-1" in k) == ["u1@allowed.test"]
+    assert next(v for k, v in to.items() if "Ticket GEN-1 raised" in k) == ["u1@allowed.test"]
 
     # same error, another user → added to GEN-1, no second ticket
     process_run(second, {"bot": bot, "user_id": "u2"}, raw)

@@ -297,3 +297,20 @@ ol.timeline li b { margin-right: 8px; color: var(--muted); font-weight: 600; }
 .db-tables { min-width: 0; } .db-tables .fui-Input { width: 100%; min-width: 0; }
 .db-dialog .fui-DialogActions { display: flex; flex-wrap: wrap; gap: 8px; } .db-dialog .fui-Button { white-space: nowrap; }
 .db-dialog .fui-DialogBody { grid-template-columns: 1fr; } .db-dialog .fui-DialogActions { grid-column: 1; justify-content: flex-end; }
+
+/* ── email template gallery ─────────────────────────────────────────────────── */
+.tmpl .muted { color: var(--muted); font-size: 13px; margin: 0 0 8px; }
+.tmpl-grid { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 16px; margin-top: 12px; }
+.tmpl-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.tmpl-list button { width: 100%; text-align: left; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+                    cursor: pointer; display: flex; flex-direction: column; gap: 2px; font: inherit; }
+.tmpl-list button span { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.tmpl-list button.active { border-color: var(--brand); box-shadow: inset 3px 0 0 var(--brand); background: #faf7fd; }
+.tmpl-view { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.tmpl-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.tmpl-subject { font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
+.tmpl-frame { background: #e9eaee; border-radius: 8px; padding: 12px; display: flex; justify-content: center; }
+.tmpl-frame iframe { border: 0; background: #fff; width: 100%; max-width: 680px; height: min(70vh, 760px); }
+.tmpl-frame.phone iframe { max-width: 375px; }
+.tmpl-send { display: flex; gap: 8px; flex-wrap: wrap; } .tmpl-send > span { flex: 1; min-width: 200px; max-width: 320px; }
+@media (max-width: 760px) { .tmpl-grid { grid-template-columns: 1fr; } }
