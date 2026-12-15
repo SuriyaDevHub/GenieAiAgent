@@ -152,16 +152,22 @@ def run(import_ids: list[int] | None, user: str, progress=None) -> dict:
             if gate.scan(prompt):  # fail closed – nothing is sent
                 stats["blocked"] += 1
                 continue
+            from genie_ai import ai_log
+
             try:
                 reply = chat.complete(system, prompt, max_tokens=MAX_OUT, temperature=0.0,
                                       json_mode=settings.llm_json_mode)
             except (ChatError, AiAuthError) as e:
+                ai_log.record(purpose=PURPOSE, model=settings.llm_model, system=system, prompt=prompt, ok=False,
+                              error=str(e)[:300], ref=d.jira_key)
                 stats["stopped"] = str(e)[:200]
                 break
             t_in = reply.tokens_in or len(SYSTEM + prompt) // 4
             t_out = reply.tokens_out or len(reply.content or "") // 4
             cost = round(t_in / 1e6 * settings.llm_price_in_per_1m + t_out / 1e6 * settings.llm_price_out_per_1m, 6)
             record_usage(PURPOSE, settings.llm_model, t_in, t_out, cost, None)
+            ai_log.record(purpose=PURPOSE, model=settings.llm_model, system=system, prompt=prompt,
+                          answer=reply.content or "", tokens_in=t_in, tokens_out=t_out, cost_usd=cost, ref=d.jira_key)
             stats["tickets"] += 1
             stats["tokens"] += t_in + t_out
             stats["cost_usd"] = round(stats["cost_usd"] + cost, 6)

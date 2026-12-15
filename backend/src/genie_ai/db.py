@@ -312,6 +312,9 @@ class JiraTicket(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # to spot reopens
+    # SLA: first time L2 picked it up (assignee set or status moved off "To do"), and the last status change
+    picked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     layout: Mapped[str] = mapped_column(String(10), default="")  # "v2" = standard Genie layout (refreshed by us)
     desc_dirty: Mapped[bool] = mapped_column(Boolean, default=False)  # new incidents since the last refresh
     desc_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -573,6 +576,45 @@ class BotTask(Base):
     first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     runs: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class AiCall(Base):
+    """One call to the AI platform: what it was asked (masked, after the leak check) and what it answered.
+    Kept 90 days for audit, then deleted automatically. Managers only."""
+
+    __tablename__ = "ai_calls"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    purpose: Mapped[str] = mapped_column(String(30), index=True)  # diagnosis | l2_suggestion | kb_fix
+    model: Mapped[str] = mapped_column(String(100), default="")
+    run_id: Mapped[str] = mapped_column(String(64), default="", index=True)
+    incident_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    ref: Mapped[str] = mapped_column(String(100), default="")  # e.g. the Jira key for KB extraction
+    prompt_version: Mapped[str] = mapped_column(String(20), default="")
+    system_prompt: Mapped[str] = mapped_column(Text, default="")
+    prompt: Mapped[str] = mapped_column(Text, default="")  # masked
+    answer: Mapped[str] = mapped_column(Text, default="")
+    ok: Mapped[bool] = mapped_column(Boolean, default=True)
+    error: Mapped[str] = mapped_column(String(300), default="")
+    tokens_in: Mapped[int] = mapped_column(Integer, default=0)
+    tokens_out: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class HealthSample(Base):
+    """One health check of a service component or a connection (kept 48 hours)."""
+
+    __tablename__ = "health_samples"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    kind: Mapped[str] = mapped_column(String(20))  # component | dependency
+    name: Mapped[str] = mapped_column(String(50), index=True)
+    status: Mapped[str] = mapped_column(String(10))  # ok | warn | down | off
+    detail: Mapped[str] = mapped_column(String(300), default="")
+    latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 def _add_missing_columns(engine) -> None:

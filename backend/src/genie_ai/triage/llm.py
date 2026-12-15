@@ -148,16 +148,28 @@ class LlmClient:
         est = estimate_tokens(SYSTEM_PROMPT + user) + s.llm_max_output_tokens
         if tokens_used_today(self.model) + est > s.llm_daily_token_cap:
             raise BudgetExceeded(f"daily token cap {s.llm_daily_token_cap} reached")
+        import time as _t
+
+        from genie_ai import ai_log
+
+        run_id = str(context.get("run_id", "")) if isinstance(context, dict) else ""
+        run_id = run_id or getattr(self, "current_run", "")
+        t0 = _t.perf_counter()
         try:
             reply = self.chat.complete(SYSTEM_PROMPT, user, max_tokens=s.llm_max_output_tokens,
                                        temperature=s.llm_temperature, json_mode=s.llm_json_mode)
         except (ChatError, AiAuthError) as e:
+            ai_log.record(purpose="diagnosis", model=self.model, system=SYSTEM_PROMPT, prompt=user, ok=False,
+                          error=str(e)[:300], latency_ms=round((_t.perf_counter() - t0) * 1000), run_id=run_id)
             return LlmResult(None, 0, 0, 0.0, str(e)[:300])
 
         content = reply.content or ""
         t_in = reply.tokens_in or estimate_tokens(SYSTEM_PROMPT + user)
         t_out = reply.tokens_out or estimate_tokens(content)
         cost = round(t_in / 1e6 * s.llm_price_in_per_1m + t_out / 1e6 * s.llm_price_out_per_1m, 6)
+        ai_log.record(purpose="diagnosis", model=self.model, system=SYSTEM_PROMPT, prompt=user, answer=content,
+                      tokens_in=t_in, tokens_out=t_out, cost_usd=cost,
+                      latency_ms=round((_t.perf_counter() - t0) * 1000), run_id=run_id)
         try:
             answer = LlmAnswer.model_validate(json.loads(_strip_fences(content)))
         except (json.JSONDecodeError, ValidationError, TypeError):

@@ -15,7 +15,8 @@ from genie_ai.db import AuditLog, DirectoryEntry, UserSession, audit, session_sc
 router = APIRouter(prefix="/users", tags=["users"])
 
 EVENT = {"auth.login": "signed in", "auth.logout": "signed out", "auth.denied": "refused",
-         "auth.session_ended": "signed out by a manager"}
+         "auth.session_ended": "signed out by a manager",
+         "auth.sso_unavailable": "sign-in service unavailable"}
 
 
 @router.get("/sessions")

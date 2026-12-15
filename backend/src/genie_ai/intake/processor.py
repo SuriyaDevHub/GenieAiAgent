@@ -87,10 +87,14 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
     meta = {k: v for k, v in (meta or {}).items() if k in META_FIELDS}
     raw = decode_log(log_bytes)
     masker = get_masker()
+    t_mask = time.perf_counter()
     masked = masker.mask(raw)
+    ms_mask = round((time.perf_counter() - t_mask) * 1000)
     meta_bot, meta_task = _str(meta, "bot", 100), _str(meta, "task", 150)
     markers = bot_tasks.markers_for(settings, meta_bot, meta_task)
+    t_parse = time.perf_counter()
     parsed = parse_log(masked.text, settings.library_namespaces, markers)
+    ms_parse = round((time.perf_counter() - t_parse) * 1000)
 
     runs = parsed.runs
     run = next((r for r in reversed(runs) if r.errors), runs[-1] if runs else None)
@@ -135,7 +139,9 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
     if origin != "replay":
         bot_tasks.touch(inp.bot, inp.task)
     engine = engine or build_engine(settings, replay=origin == "replay")
+    t_triage = time.perf_counter()
     decision = engine.triage(inp)
+    ms_triage = round((time.perf_counter() - t_triage) * 1000)
     del raw, raw_error  # nothing unmasked survives past triage
     inp.raw_error_text = ""
 
@@ -163,6 +169,8 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
                      "fix": _fix_line(h.get("text", ""))} for h in decision.similar],
         "notes": decision.notes,
         "technical_summary": decision.technical_summary,
+        "pipeline": _pipeline(origin, len(log_bytes), parsed, runs, groups, masked.counts, decision,
+                              ms_mask, ms_parse, ms_triage),
     }
     with session_scope() as s:
         s.add(Run(run_id=run_id, parent_run_id=inp.parent_run_id, origin=origin, bot=inp.bot,
@@ -188,6 +196,9 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
               source=decision.source, origin=origin)
         inc_id = inc.id
     record_usage("diagnosis", settings.llm_model, decision.tokens_in, decision.tokens_out, decision.cost_usd, inc_id)
+    from genie_ai import ai_log
+
+    ai_log.link_run(run_id, inc_id)
     if origin != "replay":
         from genie_ai.intake.followup import create_ticket_request, mark_parent_failed
 
@@ -216,6 +227,40 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
         inc = s.get(Incident, inc_id)
         s.expunge(inc)
         return inc
+
+
+ORIGIN_LABEL = {"guard": "GenieGuard upload", "log_fallback": "S3 bot log folder", "replay": "Replay (console)",
+                "manual": "Uploaded in the console"}
+
+
+def _pipeline(origin, size, parsed, runs, groups, mask_counts, d: Decision, ms_mask, ms_parse, ms_triage) -> list[dict]:
+    """The journey of one run through the service, step by step (shown on the incident page)."""
+    notes = " ".join(d.notes or [])
+    masked_total = sum((mask_counts or {}).values())
+    injection = "prompt-injection screen" in notes
+    leak = "leak gate blocked" in notes
+    ai_asked = d.source == "ai" or bool(d.tokens_in)
+    steps = [
+        {"step": "intake", "label": "Intake", "status": "ok",
+         "detail": f"{ORIGIN_LABEL.get(origin, origin)} · {size / 1024:.1f} KB"},
+        {"step": "mask", "label": "PII masked", "status": "ok", "ms": ms_mask,
+         "detail": f"{masked_total} item(s) masked" + (": " + ", ".join(f"{k} {v}" for k, v in sorted(mask_counts.items()))
+                                                     if mask_counts else "")},
+        {"step": "parse", "label": "Parsed", "status": "ok" if groups else "warn", "ms": ms_parse,
+         "detail": f"{parsed.records} log lines · {len(runs)} run(s) · {len(groups)} error group(s)"},
+        {"step": "safety", "label": "Safety gate", "status": "blocked" if (injection or leak) else "ok",
+         "detail": ("possible prompt injection – AI not asked" if injection else
+                    "personal data found in the AI prompt – nothing sent" if leak else
+                    "no prompt injection; AI prompt passed the leak check" if ai_asked else "no prompt injection")},
+    ]
+    for t in d.trace or []:
+        stage = t.split(":", 1)[0].strip().lower() if ":" in t[:20] else ""
+        steps.append({"step": "triage", "label": {"kb": "Knowledge base", "ai": "AI", "safety": "Safety"}.get(stage, "Check"),
+                      "status": "skip" if t.lower().startswith("no ") else "info", "detail": t})
+    steps.append({"step": "decision", "label": "Decision", "status": "ok" if d.source != "none" else "warn",
+                  "ms": ms_triage, "detail": f"{answered_by(d.source, d.kb_key)} · {d.category}"
+                                             + (f" · confidence {d.confidence:.2f}" if d.confidence else "")})
+    return steps
 
 
 def build_status(run_id: str, d: Decision) -> dict:

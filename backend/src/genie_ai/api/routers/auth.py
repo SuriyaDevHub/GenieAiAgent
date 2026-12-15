@@ -52,6 +52,8 @@ def login(body: LoginIn, request: Request, response: Response) -> dict:
         raise HTTPException(401, "Wrong username or password") from None
     except IntegrationError as e:
         log.warning("sign-in service problem: %s", e)
+        with session_scope() as db:  # feeds the "Sign-in (SSO)" row of Dependency Health
+            audit(db, "system", "auth.sso_unavailable", "user", username[:100], error=type(e).__name__)
         raise HTTPException(503, f"Sign-in service unavailable: {e}") from None
     role = auth.role_for(user.authorities)
     if role is None:

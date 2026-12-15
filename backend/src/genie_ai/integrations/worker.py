@@ -21,6 +21,7 @@ class IntegrationWorker:
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
         self._last_sync = 0.0
+        self._last_purge = 0.0
         self.status: dict = {"running": False, "last_run": None, "last_result": None, "last_error": None,
                              "last_sync": None, "last_sync_result": None}
 
@@ -52,6 +53,15 @@ class IntegrationWorker:
             from genie_ai.api.routers.pilot import maybe_send_daily_report
 
             result["daily_report"] = maybe_send_daily_report()
+            from genie_ai import ai_log, health
+
+            try:  # cheap connection checks every 5 min; GPT/embeddings judged from real use only
+                result["health"] = health.run_checks()
+            except Exception as e:  # noqa: BLE001 – health checks must never stop the worker
+                result["health"] = {"error": type(e).__name__}
+            if time.time() - self._last_purge >= 86400:
+                self._last_purge = time.time()
+                result["ai_calls_purged"] = ai_log.purge()
             result["email"] = outbox.dispatch()  # last, so emails queued above go out in the same tick
             self.status.update(last_run=datetime.now(UTC).isoformat(), last_result=result, last_error=None)
             return result

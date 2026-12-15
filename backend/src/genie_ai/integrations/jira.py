@@ -365,6 +365,11 @@ def sync(actor: str = "system") -> dict:
                     jt.done_at = utcnow()
                 if newly_reopened:
                     jt.done_at = None
+                now = utcnow()
+                if jt.picked_at is None and (assignee or cat != "new"):
+                    jt.picked_at = now  # SLA: picked up (seen at this sync – at most one sync interval late)
+                if jt.status and st.get("name", "") != jt.status:
+                    jt.status_changed_at = now  # SLA: an L2 update (the service never changes a ticket's status)
                 jt.status, jt.status_category, jt.resolution, jt.assignee = st.get("name", ""), cat, resolution, assignee
                 jt.synced_at = utcnow()
                 if newly_done:

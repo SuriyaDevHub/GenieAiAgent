@@ -34,6 +34,10 @@ POLICY: list[tuple[set[str], re.Pattern[str], str]] = [
     ({"GET"}, re.compile(r"^/incidents(/\d+)?$"), "viewer"),
     ({"GET"}, re.compile(r"^/(dependencies|usage/summary|bots)$"), "viewer"),
     ({"GET"}, re.compile(r"^/known-issues(/\d+)?$"), "viewer"),
+    ({"GET"}, re.compile(r"^/(pulse/(health|overview)|incidents/\d+/journey)$"), "viewer"),
+    ({"GET"}, re.compile(r"^/pulse/(sla|reruns|metrics)$"), "admin"),
+    ({"POST"}, re.compile(r"^/pulse/health/check$"), "admin"),
+    # manager (default): /pulse/ai-calls (masked prompts – every view audited), /pulse/platform, PUT /pulse/sla/targets
     # L2 / bot team
     ({"POST"}, re.compile(r"^/kb/search$"), "admin"),
     ({"GET"}, re.compile(r"^/kb/review$"), "admin"),  # L2 reviews fixes too (Tier B is visible to L2 only)

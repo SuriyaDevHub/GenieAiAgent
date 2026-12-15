@@ -354,7 +354,18 @@ class TriageEngine:
         reused = self._reuse(inp, similar, notes)
         if reused is not None:
             return reused
+        from genie_ai.safety import injection_hits
+
+        hits = injection_hits(inp.message, inp.error_text, *[str(b) for b in (inp.breadcrumbs or [])])
+        if hits:  # text that tries to instruct the AI is never sent – L2 looks at it instead
+            d = self._unknown(inp, similar, notes + [f"prompt-injection screen: {', '.join(hits)} – not sent to the AI"])
+            d.trace = [f"Safety: possible prompt injection ({', '.join(hits)}) – AI not asked, sent to L2"]
+            return d
         context = self._llm_context(inp, similar)
+        try:
+            self.llm.current_run = inp.run_id
+        except AttributeError:
+            pass
         try:
             r = self.llm.diagnose(context)
         except BudgetExceeded as e:

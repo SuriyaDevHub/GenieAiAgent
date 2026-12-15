@@ -112,14 +112,24 @@ def suggest(incident_id: int, actor: str = "system", force: bool = False) -> dic
         raise SuggestError("Personal data found in the input – nothing was sent")
     if _used_today() + len(SYSTEM + prompt) // 4 + MAX_OUT > int(s_.llm_daily_token_cap * CAP_SHARE):
         raise SuggestError("Today's AI token share for L2 suggestions is used up")
+    import time as _t
+
+    from genie_ai import ai_log
+
+    t0 = _t.perf_counter()
     try:
         reply = ChatClient(s_).complete(SYSTEM, prompt, max_tokens=MAX_OUT, temperature=0.0, json_mode=s_.llm_json_mode)
     except (ChatError, AiAuthError) as e:
+        ai_log.record(purpose=PURPOSE, model=s_.llm_model, system=SYSTEM, prompt=prompt, ok=False, error=str(e)[:300],
+                      latency_ms=round((_t.perf_counter() - t0) * 1000), incident_id=incident_id)
         raise SuggestError(str(e)[:200]) from e
     t_in = reply.tokens_in or len(SYSTEM + prompt) // 4
     t_out = reply.tokens_out or len(reply.content or "") // 4
     cost = round(t_in / 1e6 * s_.llm_price_in_per_1m + t_out / 1e6 * s_.llm_price_out_per_1m, 6)
     record_usage(PURPOSE, s_.llm_model, t_in, t_out, cost, incident_id)
+    ai_log.record(purpose=PURPOSE, model=s_.llm_model, system=SYSTEM, prompt=prompt, answer=reply.content or "",
+                  tokens_in=t_in, tokens_out=t_out, cost_usd=cost, latency_ms=round((_t.perf_counter() - t0) * 1000),
+                  incident_id=incident_id)
     content = (reply.content or "").strip().removeprefix("```json").removeprefix("```").removesuffix("```")
     try:
         a = Suggestion.model_validate(json.loads(content))
