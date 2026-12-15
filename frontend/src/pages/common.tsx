@@ -85,7 +85,7 @@ export function JiraLink({ k, className = "mono" }: { k?: string | null; classNa
   const meta = useQuery({ queryKey: ["meta"], queryFn: () => api.get<Meta>("/meta"), staleTime: 300000 });
   if (!k) return <span className="muted">–</span>;
   const base = meta.data?.jira_browse_url;
-  if (!base) return <span className={className}>{k}</span>;
+  if (!base || /^(GRP|RUN)-/.test(k)) return <span className={className} title={k.startsWith("GRP-") ? "Grouped knowledge card" : undefined}>{k}</span>;
   return (
     <a className={`${className} jira-link`} href={`${base}/browse/${encodeURIComponent(k)}`} target="_blank" rel="noreferrer"
        title={`Open ${k} in Jira`}>{k}<Open12Regular /></a>

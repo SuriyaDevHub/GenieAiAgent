@@ -11,7 +11,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 
-from genie_ai.kb.description_sections import is_resolved, split_sections
+from genie_ai.kb.description_sections import is_resolved, normalize_layout, split_sections
 from genie_ai.kb.fix_evidence import NO_FIX_REASON, Comment, find_fix, group_key
 from genie_ai.masking.masker import LeakGate, Masker
 from genie_ai.parsing.dotnet_trace import extract_exception
@@ -128,7 +128,7 @@ def prepare_document(
     key = fields.get("key", "").strip()
     status = fields.get("status", "").strip()
     summary = clean_jira_markup(fields.get("summary", ""))
-    description = clean_jira_markup(fields.get("description", ""))
+    description = clean_jira_markup(normalize_layout(fields.get("description", "")))
     root_cause_field = clean_jira_markup(fields.get("root_cause", ""))
     resolution_field = clean_jira_markup(fields.get("resolution_text", ""))
     comments = _comment_list(fields)

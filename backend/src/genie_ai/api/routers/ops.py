@@ -524,3 +524,14 @@ def reload_rules(user: User = Depends(current_user)) -> dict:
         audit(s, user.id, "triage.rules_reloaded", "rules", "", rules=len(k.rules))
     return {"rules": len(k.rules), "dependencies": len(k.dependencies)}
 
+
+
+@router.post("/incidents/{incident_id}/l2-suggestion")
+def l2_suggestion(incident_id: int, force: bool = False, user: User = Depends(current_user)) -> dict:
+    """The AI's fix / workaround suggestion for L2 (made automatically when an issue reaches L2; again on request)."""
+    from genie_ai import l2_suggest
+
+    try:
+        return l2_suggest.suggest(incident_id, actor=user.id, force=force)
+    except l2_suggest.SuggestError as e:
+        raise HTTPException(400, str(e)) from e

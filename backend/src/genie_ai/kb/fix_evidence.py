@@ -132,8 +132,13 @@ def find_fix(comments: list[Comment], *, root_cause_field: str, resolution_field
         score_comment(c, total=total, resolved_at=resolved_at)
     desc_cause = getattr(sections, "cause", "") or ""
     desc_fix = getattr(sections, "resolution", "") or ""
+    def cause_from_comments() -> str:
+        other = next((c for c in sorted(comments, key=lambda c: (c.score, c.n), reverse=True)
+                      if "cause" in c.labels and c.score >= min_score), None)
+        return other.text if other else ""
+
     if useful_field(resolution_field) or useful_field(root_cause_field):
-        cause = root_cause_field.strip() if useful_field(root_cause_field) else desc_cause
+        cause = root_cause_field.strip() if useful_field(root_cause_field) else (desc_cause or cause_from_comments())
         return FixEvidence("A", "field", cause,
                            resolution_field.strip() if useful_field(resolution_field) else desc_fix, [])
     if useful_field(desc_fix):

@@ -178,7 +178,8 @@ export interface IncidentDetail extends IncidentSummary {
   verified_answer: VerifiedAnswerInfo | null;
   closed_at?: string | null;
   decision: { title: string; message: string; user_steps: string[]; owner: string; ai_generated: boolean;
-              dependency_incident: { id: number; dependency: string; status: string } | null };
+              dependency_incident: { id: number; dependency: string; status: string } | null;
+              l2_suggestion?: L2Suggestion; l2_suggestion_error?: string };
   evidence: { masking_counts: Record<string, number>; groups: IncidentGroup[]; breadcrumbs: string[];
               error_text: string; log_excerpt: { line: number; ts: string; level: string; text: string }[];
               similar: { jira_key: string; score: number; band: string; summary: string; tier?: string; fix?: string }[];
@@ -234,4 +235,9 @@ export interface ConsoleSummary {
   health: { name: string; state: "ok" | "warn" | "down" | "off"; detail: string }[];
   bell: { label: string; count: number; to: string; min: Role }[];
   pilot_mode: string; env: string;
+}
+
+export interface L2Suggestion {
+  likely_root_cause: string; workaround: string; permanent_fix: string; checks: string[];
+  confidence: number; based_on: string[]; model: string; at: string; tokens: number; cost_usd: number;
 }

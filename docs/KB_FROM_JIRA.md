@@ -75,3 +75,48 @@ the index; **Undo review**. Anything typed is masked before it is saved. Rebuild
 
 Documents imported before this release have no tier and are treated as unverified: re-process (CSV) or import from
 Jira again, then rebuild the index.
+
+## Description headings that are recognised
+
+No real samples were available, so the parser accepts common variants. Heading case, bold (`*Heading*`), `h3.`,
+a trailing `:` and `A / B` forms all work, and Jira tables are read too (`||Heading||…||` header rows with value rows
+below, or `|Heading|text|` rows).
+
+| Section | Example headings |
+|---|---|
+| Problem (used for matching) | Problem Statement, Error Description, Issue Description, Issue, Problem, Error, Symptom, Description |
+| Root cause | Root Cause, RCA, Cause, Reason, Root Cause Analysis |
+| Fix | L2 Resolution, Resolution Description, Resolution, Fix, Solution, Action Taken, Steps Taken |
+| Workaround | Workaround, Temporary Fix, Interim Fix |
+
+## Root cause when the ticket has none
+
+1. **From the comments (free):** a comment that explains why (“caused by”, “because”, “root cause”) fills the cause.
+2. **AI suggestion (optional, step 3 button):** for tickets that have a fix but no cause, the AI suggests one from the
+   masked ticket. It is stored as a *suggestion* only: the review card shows it with **Use it**; nothing is applied
+   until L2 approves.
+
+## Problem groups (2 · Review fixes → Problem groups)
+
+1. **Find similar tickets** embeds each ticket's problem statement (cached; a rerun costs almost nothing) and groups
+   tickets whose problems mean the same thing. Similarity: *strict* 0.90, *normal* 0.85, *loose* 0.78.
+2. Each group shows its tickets with problem, cause and fix side by side, and a pre-filled decision: the best root
+   cause and every distinct fix and workaround from the members.
+3. L2 decides once: **Approve as one card** (title, root cause, one or more fixes / workarounds – add, edit, remove),
+   **Not the same problem**, **Split off** a ticket, or **Merge** into another group.
+4. The approved card (`GRP-<n>`, Tier A) replaces its member tickets in the index, so a search returns one result per
+   problem. Members stay as evidence. Rebuild the index after approving.
+5. Approved groups and split tickets are kept when grouping runs again; new similar tickets join an approved group and
+   are counted as *new since approval* for L2 to look at.
+
+## AI suggestion for L2 (incident page)
+
+When an incident needs L2 (a ticket was requested or raised, a fix failed, or the diagnosis is a bot defect or
+unknown), the AI is asked once for: likely root cause, workaround to unblock the user, permanent fix for the bot team,
+and what to check first. Input: the masked error, stack, last log lines, the diagnosis, Tier A past fixes for similar
+problems and the exception glossary.
+
+- Shown to L2 only (admin / manager) in the incident's right-hand column, with **Suggest again**; also added to the
+  Jira ticket's AI-RCA section as “not verified”. Never sent to users and never a verified fix.
+- Same guardrails as diagnosis: leak gate before and after the call, JSON answer, at most 20 % of the daily AI token
+  cap, one suggestion per incident unless L2 asks again. Cost is about $0.001 per incident.

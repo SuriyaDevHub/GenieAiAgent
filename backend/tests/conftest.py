@@ -22,3 +22,13 @@ def _no_ai_reuse(monkeypatch):
     from genie_ai import learning
 
     monkeypatch.setattr(learning, "REUSE_DAYS", 0)
+
+
+@pytest.fixture
+def client():
+    from fastapi.testclient import TestClient
+
+    from genie_ai.api.main import create_app
+
+    with TestClient(create_app()) as c:
+        yield c

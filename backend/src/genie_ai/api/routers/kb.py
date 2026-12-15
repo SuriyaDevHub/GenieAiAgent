@@ -161,7 +161,7 @@ def review_list(tier: str = "", review: str = "", q: str = "", import_id: int | 
     """The newest version of each ticket, most frequent problem first (known-issue groups)."""
     with session_scope() as s:
         stmt = select(KbDocument).join(KbImport, KbImport.id == KbDocument.import_id).where(
-            KbImport.status == "processed")
+            KbImport.status == "processed", or_(KbImport.source.is_(None), KbImport.source != "group"))
         if import_id is not None:
             stmt = stmt.where(KbDocument.import_id == import_id)
         latest: dict[str, KbDocument] = {}
@@ -277,3 +277,72 @@ def search(body: SearchIn, _: User = Depends(current_user)) -> dict:
 
         out["results"] = rank_by_task(out["results"], body.bot, body.task, get_settings().task_match_boost)
     return out
+
+
+# ── Problem groups: similar tickets decided once, one card per group in the index ───────────
+from pydantic import BaseModel as _Model  # noqa: E402
+
+from genie_ai.kb import groups  # noqa: E402
+
+
+def _g(fn, *a, **kw):
+    try:
+        return fn(*a, **kw)
+    except groups.GroupError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.get("/groups")
+def group_list(status: str = "") -> dict:
+    return groups.listing(status)
+
+
+class RegroupIn(_Model):
+    similarity: str = "normal"
+
+
+@router.post("/groups/rebuild")
+def group_rebuild(body: RegroupIn, user: User = Depends(current_user)) -> dict:
+    if body.similarity not in groups.THRESHOLDS:
+        raise HTTPException(400, "similarity must be strict, normal or loose")
+    return {"job_id": service.submit_job("kb.groups", user.id, lambda _job: groups.regroup(user.id, body.similarity))}
+
+
+class Solution(_Model):
+    kind: str = "fix"
+    text: str = ""
+    source: str = "reviewer"
+
+
+class GroupApproveIn(_Model):
+    title: str = ""
+    root_cause: str = ""
+    solutions: list[Solution] = []
+
+
+@router.post("/groups/{gid}/approve")
+def group_approve(gid: int, body: GroupApproveIn, user: User = Depends(current_user)) -> dict:
+    return _g(groups.approve, gid, user.id, title=body.title, root_cause=body.root_cause,
+              solutions=[x.model_dump() for x in body.solutions])
+
+
+@router.post("/groups/{gid}/reject")
+def group_reject(gid: int, user: User = Depends(current_user)) -> dict:
+    _g(groups.reject, gid, user.id)
+    return {"rejected": gid}
+
+
+class MergeIn(_Model):
+    into: int
+
+
+@router.post("/groups/{gid}/merge")
+def group_merge(gid: int, body: MergeIn, user: User = Depends(current_user)) -> dict:
+    _g(groups.merge, gid, body.into, user.id)
+    return {"merged": gid, "into": body.into}
+
+
+@router.post("/groups/split/{doc_id}")
+def group_split(doc_id: int, user: User = Depends(current_user)) -> dict:
+    _g(groups.split, doc_id, user.id)
+    return {"split": doc_id}

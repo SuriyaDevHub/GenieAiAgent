@@ -467,12 +467,12 @@ def on_ticket_created(inc_id: int, key: str, actor: str) -> None:
 def on_jira_done(key: str, resolution: str = "", description: str = "") -> list[int]:
     """The known issue's ticket reached Done. Fixed → every open incident waits for its user's rerun and each user
     gets one email (L2's Resolution description, then "fixed, please rerun"). Won't Do / Duplicate … → L2 only."""
-    from genie_ai.kb.description_sections import split_sections
+    from genie_ai.kb.description_sections import normalize_layout, split_sections
     from genie_ai.kb.preprocess import clean_jira_markup
     from genie_ai.notify import events
 
     fixed = resolution.strip().lower() in FIXED_RESOLUTIONS
-    fix_text = split_sections(clean_jira_markup(description or "")).resolution if description else ""
+    fix_text = split_sections(clean_jira_markup(normalize_layout(description or ""))).resolution if description else ""
     fix_text = get_masker().mask(fix_text).text[:2000] if fix_text else ""
     now = utcnow()
     with session_scope() as db:

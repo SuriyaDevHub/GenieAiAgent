@@ -9,7 +9,7 @@ import { AnswerProof, Decision, Progress } from "./IncidentDecision";
 import { CountChips, ErrorBar, Hint, JiraLink, Masked } from "./common";
 import Notifications from "./Notifications";
 import { KI_STATUS, MoveOut } from "./KnownIssues";
-import { KnownIssue } from "../api/client";
+import { KnownIssue, L2Suggestion } from "../api/client";
 
 type DetailTab = "resolution" | "impact" | "timeline" | "evidence" | "similar" | "ticket" | "notes";
 
@@ -174,6 +174,7 @@ export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { 
               <ol className="muted">{i.trace.map((t, n) => <li key={n}>{t}</li>)}<li><b>→ {answer}</b></li></ol></details>}
             {canAct && <Link className="small" to={`/intake/rules?from_incident=${i.id}`}>Make a rule from this →</Link>}
           </div>
+          {canAct && <L2SuggestionCard detail={i} />}
           <div className="card">
             <h3 className="h">Related knowledge</h3>
             {i.evidence.similar.length === 0 ? <p className="muted small">No similar past ticket.</p> : (
@@ -374,5 +375,40 @@ function KnownIssueBox({ kiId, incidentId, canAct }: { kiId: number; incidentId:
         {canAct && <> · <MoveOut incidentId={incidentId} onDone={() => { qc.invalidateQueries({ queryKey: ["incident"] }); qc.invalidateQueries({ queryKey: ["known-issue", kiId] }); }} /></>}
       </MessageBarBody>
     </MessageBar>
+  );
+}
+
+function L2SuggestionCard({ detail }: { detail: Detail }) {
+  const qc = useQueryClient();
+  const sug = detail.decision.l2_suggestion;
+  const err = detail.decision.l2_suggestion_error;
+  const m = useMutation({
+    mutationFn: () => api.post<L2Suggestion>(`/incidents/${detail.id}/l2-suggestion?force=${sug ? "true" : "false"}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["incident", String(detail.id)] }),
+  });
+  return (
+    <div className="card l2-sugg">
+      <h3 className="h">AI suggestion for L2<Hint text="The AI's view of the likely root cause, a workaround and a permanent fix, from the masked log, similar past fixes and the exception glossary. Advice only – nothing is changed until L2 acts." /></h3>
+      {!sug ? <>
+        <p className="muted small">{err ? `Last attempt failed: ${err}` :
+          "Made automatically when an issue needs L2 (ticket request, bot defect or unknown). You can also ask for one now."}</p>
+        <Button size="small" appearance="primary" disabled={m.isPending} onClick={() => m.mutate()}>
+          {m.isPending ? "Asking the AI…" : "Suggest a fix"}</Button>
+      </> : <>
+        <Badge color="warning" size="small">Not verified · confidence {Math.round(sug.confidence * 100)}%</Badge>
+        {sug.likely_root_cause && <><div className="lbl">Likely root cause</div><p className="small"><Masked text={sug.likely_root_cause} /></p></>}
+        {sug.workaround && <><div className="lbl">Workaround (unblock the user)</div><p className="small"><Masked text={sug.workaround} /></p></>}
+        {sug.permanent_fix && <><div className="lbl">Permanent fix (bot team)</div><p className="small"><Masked text={sug.permanent_fix} /></p></>}
+        {sug.checks.length > 0 && <><div className="lbl">Check first</div>
+          <ul className="small">{sug.checks.map((c, n) => <li key={n}><Masked text={c} /></li>)}</ul></>}
+        {sug.based_on.length > 0 && <div className="muted small">Based on: {sug.based_on.map((k) => <span key={k}><JiraLink k={k} /> </span>)}</div>}
+        <div className="row small muted" style={{ marginTop: 6 }}>
+          <span>{new Date(sug.at).toLocaleString()} · ${sug.cost_usd.toFixed(4)}</span>
+          <Button size="small" appearance="subtle" disabled={m.isPending} onClick={() => m.mutate()}>
+            {m.isPending ? "Asking…" : "Suggest again"}</Button>
+        </div>
+      </>}
+      {m.error && <ErrorBar error={m.error} />}
+    </div>
   );
 }

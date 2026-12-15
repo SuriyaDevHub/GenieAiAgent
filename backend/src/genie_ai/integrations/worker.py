@@ -27,7 +27,13 @@ class IntegrationWorker:
     def run_once(self, force_sync: bool = False) -> dict:
         s = get_settings()
         with self._lock:
-            result: dict = {"jira": jira.process_pending()}
+            from genie_ai import l2_suggest
+
+            try:  # before the Jira ticket is created, so the ticket carries the suggestion
+                result: dict = {"l2_suggestions": l2_suggest.fill_pending()}
+            except Exception as e:  # noqa: BLE001 – advice must never block tickets
+                result = {"l2_suggestions": {"error": type(e).__name__}}
+            result["jira"] = jira.process_pending()
             if s.jira_enabled and (force_sync or time.time() - self._last_sync >= s.jira_sync_interval_s):
                 self._last_sync = time.time()
                 result["sync"] = jira.sync()

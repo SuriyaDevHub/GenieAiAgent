@@ -396,9 +396,14 @@ def _docs_for_index(s: Session, import_ids: list[int] | None) -> list[KbDocument
     latest: dict[str, KbDocument] = {}
     for d in s.scalars(q.order_by(KbDocument.import_id)):
         latest[d.jira_key] = d  # same ticket in several imports → newest import wins
+    from genie_ai.kb.groups import approved_member_ids
+
+    grouped = approved_member_ids(s)  # their approved group card stands for them
     seen_hash: set[str] = set()
     out: list[KbDocument] = []
     for d in latest.values():
+        if d.id in grouped:
+            continue
         if d.text_hash in seen_hash:
             continue
         seen_hash.add(d.text_hash)
@@ -669,6 +674,7 @@ def search(text: str, top_k: int | None = None) -> dict:
                 "summary": d.summary, "exception_type": d.exception_type, "text": d.masked_text,
                 "tier": d.tier or "B", "fix_source": d.fix_source or "", "review_status": d.review_status or "",
                 "verified_fix": (d.tier or "B") == "A",
+                "group_members": next((e.get("members") for e in d.evidence or [] if e.get("members")), []),
             })
     return {"masked_query": query, "masking_counts": masked.counts, "index_version": active_index.version,
             "thresholds": {"similar": settings.similarity_threshold, "high": settings.high_confidence_threshold},

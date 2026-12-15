@@ -161,7 +161,11 @@ def test_jira_epic_import_review_and_ai(jira, monkeypatch):
                 pass
 
             def complete(self, system, user, *, max_tokens, temperature, json_mode):
-                assert "[3]" in user and FAKE_ISIN not in user
+                assert FAKE_ISIN not in user
+                if system == fix_extract.CAUSE_SYSTEM:  # a fix is known, the root cause was never written
+                    assert "How it was fixed:" in user
+                    return ChatReply(json.dumps({"root_cause": "Selector out of date", "confidence": 0.7}), 200, 20)
+                assert "[3]" in user
                 return ChatReply(json.dumps({"resolved": True, "root_cause": "Window title changed after upgrade",
                                              "resolution": "Update the window selector", "confidence": 0.8,
                                              "evidence": [3]}), 300, 40)
@@ -178,6 +182,9 @@ def test_jira_epic_import_review_and_ai(jira, monkeypatch):
         g12 = {x["jira_key"]: x for x in c.get("/api/v1/kb/review").json()["items"]}["GIAT-12"]
         assert g12["tier"] == "B" and g12["fix_source"] == "ai" and g12["included"] is True
         assert c.post("/api/v1/kb/ai-extract/estimate", json={}).json()["tickets"] == 0  # never paid twice
+        assert job["result"]["cause_suggested"] >= 1
+        assert any((x.get("ai") or {}).get("suggested_root_cause") == "Selector out of date"
+                   for x in c.get("/api/v1/kb/review").json()["items"])
 
         # refresh from Jira keeps the approval and the AI result
         imp_id = r["import_id"]

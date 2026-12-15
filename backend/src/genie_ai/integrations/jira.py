@@ -138,6 +138,15 @@ def _ai_rca(inc: Incident) -> str:
         lines.append("_How it was answered:_ " + _inline(" → ".join(d["trace"]), 800))
     if inc.source in ("ai", "ai_reuse"):
         lines.append("_AI suggestion – not verified by L2._")
+    sug = d.get("l2_suggestion") or {}
+    if sug:
+        lines.append("*AI suggestion for L2* (not verified, confidence {:.2f}):".format(float(sug.get("confidence", 0))))
+        for label, key in (("Likely root cause", "likely_root_cause"), ("Workaround", "workaround"),
+                           ("Permanent fix", "permanent_fix")):
+            if sug.get(key):
+                lines.append(f"* *{label}:* {_inline(sug[key], 600)}")
+        if sug.get("checks"):
+            lines.append("* *Check first:* " + _inline("; ".join(sug["checks"]), 600))
     return "\n".join(lines)
 
 

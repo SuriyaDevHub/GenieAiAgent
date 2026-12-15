@@ -92,6 +92,27 @@ class KbDocument(Base):
     reviewed_by: Mapped[str | None] = mapped_column(String(100), nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ai: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # last AI extraction result (masked)
+    problem_group: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)  # KbGroup.id (2+ similar tickets)
+    group_locked: Mapped[bool | None] = mapped_column(Boolean, nullable=True)  # set by L2 split / merge: regroup keeps it
+
+
+class KbGroup(Base):
+    """Tickets about the same problem (similar problem text). One approved card per group goes into the index."""
+
+    __tablename__ = "kb_groups"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(300), default="")  # masked
+    status: Mapped[str] = mapped_column(String(20), default="proposed", index=True)  # proposed | approved | rejected
+    root_cause: Mapped[str] = mapped_column(Text, default="")  # masked
+    # several fixes / workarounds per problem: [{"kind": "fix"|"workaround", "text", "source", "added_by", "at"}]
+    solutions: Mapped[list] = mapped_column(JSON, default=list)
+    card_doc_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    new_members: Mapped[int] = mapped_column(Integer, default=0)  # joined after approval – worth a look
+    approved_by: Mapped[str] = mapped_column(String(100), default="")
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
 class EmbeddingCache(Base):

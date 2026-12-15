@@ -249,3 +249,25 @@ ol.timeline li b { margin-right: 8px; color: var(--muted); font-weight: 600; }
 .sugg-grid section { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .sugg-edit { border-left: 3px solid #e0daf5; padding-left: 10px; display: flex; flex-direction: column; gap: 8px; }
 @media (max-width: 900px) { .sugg-grid { grid-template-columns: 1fr; } }
+
+/* Problem groups + L2 suggestion */
+.grp { border-top: 1px solid var(--line, #e5e5e5); padding: 10px 0; }
+.grp-head { cursor: pointer; flex-wrap: wrap; }
+.grp-title { flex: 1; min-width: 200px; }
+.grp-body { display: grid; gap: 12px; margin-top: 8px; }
+.grp-members { overflow-x: auto; }
+.grp-members td { vertical-align: top; }
+.grp-decide { background: var(--panel-alt, #f7f8fa); border-radius: 8px; padding: 12px; display: grid; gap: 6px; }
+.sol-row { display: grid; grid-template-columns: 140px 1fr auto; gap: 8px; align-items: start; }
+.sol-kind { min-width: 0; }
+.sol-text, .sol-text textarea { width: 100%; }
+.grp-decide .fui-Field, .grp-decide .fui-Input, .grp-decide .fui-Textarea { width: 100%; }
+.sol-meta { display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
+.ai-cause { margin-top: 6px; padding: 6px 8px; border-left: 3px solid #c19c00; background: rgba(255, 196, 0, 0.08); }
+.l2-sugg .lbl, .grp .lbl { font-size: 12px; font-weight: 600; color: var(--muted, #605e5c); margin-top: 8px; }
+.l2-sugg p { margin: 2px 0 4px; }
+@media (max-width: 640px) {
+  .sol-row { grid-template-columns: 1fr; }
+  .sol-meta { flex-direction: row; justify-content: space-between; }
+}
+.grp-decide > .fui-Button { justify-self: start; }

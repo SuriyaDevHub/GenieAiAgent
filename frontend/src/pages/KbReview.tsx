@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Badge, Button, Dropdown, Field, Input, MessageBar, MessageBarBody, Option, Textarea } from "@fluentui/react-components";
+import { Badge, Button, Dropdown, Field, Input, MessageBar, MessageBarBody, Option, Tab, TabList, Textarea } from "@fluentui/react-components";
 import { api } from "../api/client";
 import { useCan } from "../api/auth";
 import { useJob } from "../api/useJob";
 import { ErrorBar, JobStatus, Kpi, Masked } from "./common";
+import KbGroups from "./KbGroups";
 
 const PAGE = 20;
 
@@ -15,7 +16,7 @@ interface ReviewDoc {
   evidence: { n: number; score: number | null; labels: string[]; section?: string }[]; comments: Comment[];
   sections: { problem: string; cause: string; resolution: string; found: string[] } | null;
   review_status: string; reviewed_by: string | null; reviewed_at: string | null;
-  ai: { confidence: number; applied: boolean; resolved: boolean } | null;
+  ai: { confidence: number; applied: boolean; resolved: boolean; suggested_root_cause?: string; cause_confidence?: number } | null;
   included: boolean; exclude_reason: string; group_key: string; group_size: number;
 }
 interface ReviewList { total: number; counts: Record<string, number>; sources?: Record<string, number>; items: ReviewDoc[] }
@@ -33,6 +34,18 @@ const SOURCE_SHORT: Record<string, string> = { description: "description", comme
   ai: "AI read", reviewer: "reviewer", none: "no fix found" };
 
 export default function KbReview() {
+  const [view, setView] = useState<"groups" | "tickets">("groups");
+  return (
+    <>
+      <TabList selectedValue={view} onTabSelect={(_, d) => setView(d.value as "groups" | "tickets")} style={{ marginBottom: 8 }}>
+        <Tab value="groups">Problem groups</Tab><Tab value="tickets">Single tickets</Tab>
+      </TabList>
+      {view === "groups" ? <KbGroups /> : <TicketReview />}
+    </>
+  );
+}
+
+function TicketReview() {
   const qc = useQueryClient();
   const isManager = useCan("manager");
   const [tier, setTier] = useState("");
@@ -124,6 +137,7 @@ function ReviewCard({ d, open, onToggle }: { d: ReviewDoc; open: boolean; onTogg
         <strong>{d.jira_key}</strong>
         <Badge color={t.color} appearance="filled">{t.label}</Badge>
         {d.fix_source && <Badge appearance="outline">{SOURCE[d.fix_source] ?? d.fix_source}</Badge>}
+        {!d.root_cause && d.ai?.suggested_root_cause && <Badge appearance="tint" color="warning">AI cause suggested</Badge>}
         {d.group_size > 1 && <Badge appearance="tint" color="brand">seen {d.group_size}×</Badge>}
         {d.review_status === "approved" && <Badge color="success" appearance="outline">approved{d.reviewed_by ? ` by ${d.reviewed_by}` : ""}</Badge>}
         {d.review_status === "rejected" && <Badge color="danger" appearance="outline">rejected</Badge>}
@@ -136,7 +150,7 @@ function ReviewCard({ d, open, onToggle }: { d: ReviewDoc; open: boolean; onTogg
       )}
       {open && (
         <div style={{ marginTop: 8 }}>
-          <p className="muted" style={{ marginTop: 0 }}>{t.help}{d.ai ? ` · AI confidence ${Math.round(d.ai.confidence * 100)}%` : ""}</p>
+          <p className="muted" style={{ marginTop: 0 }}>{t.help}{typeof d.ai?.confidence === "number" ? ` · AI confidence ${Math.round(d.ai.confidence * 100)}%` : ""}</p>
           <div className="grid2">
             <div>
               <h4 style={{ margin: "4px 0" }}>Symptom</h4>
@@ -144,6 +158,12 @@ function ReviewCard({ d, open, onToggle }: { d: ReviewDoc; open: boolean; onTogg
             </div>
             <div>
               <Field label="Root cause"><Textarea value={rc} onChange={(_, v) => setRc(v.value)} resize="vertical" /></Field>
+              {!rc.trim() && d.ai?.suggested_root_cause && (
+                <div className="ai-cause small">
+                  <Badge color="warning" size="small">AI suggestion{d.ai.cause_confidence ? ` · ${Math.round(d.ai.cause_confidence * 100)}%` : ""}</Badge>{" "}
+                  <Masked text={d.ai.suggested_root_cause} />{" "}
+                  <Button size="small" appearance="subtle" onClick={() => setRc(d.ai!.suggested_root_cause!)}>Use it</Button>
+                </div>)}
               <Field label="Fix (what was done)" style={{ marginTop: 8 }}>
                 <Textarea value={fx} onChange={(_, v) => setFx(v.value)} resize="vertical" rows={4} />
               </Field>
