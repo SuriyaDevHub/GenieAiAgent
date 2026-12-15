@@ -208,11 +208,14 @@ def test_ticket_created_linked_synced_and_users_told(services, monkeypatch):
     resolved = notes(kind="known_issue_resolved", ref="GEN-1")
     assert len(resolved) == 2 and sorted(n.status for n in resolved) == ["preview", "sent"]  # u2 is not a UAT tester
     assert not notes(kind="ticket_resolved", ref="GEN-1")
+    team = notes(kind="known_issue_resolved_l2", ref="GEN-1")
+    assert len(team) == 1 and team[0].status == "sent"  # Genie team always gets the closure
     with session_scope() as s:
         states = {i.run_id: i.state for i in s.scalars(select(Incident).where(Incident.run_id.in_([first, second])))}
     assert set(states.values()) == {"TICKET_RESOLVED"}
     worker.run_once(force_sync=True)
     assert len(notes(kind="known_issue_resolved", ref="GEN-1")) == 2  # told once
+    assert len(notes(kind="known_issue_resolved_l2", ref="GEN-1")) == 1
 
 
 def test_lost_create_response_does_not_create_twice(services):

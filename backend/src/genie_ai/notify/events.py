@@ -90,6 +90,13 @@ def ticket_resolved(key: str, resolution: str = "") -> None:
                      steps=[f"Run {bot} again from your Bot task list.",
                             "If it fails again, GenieGuard reports it automatically – no need to email support."],
                      raw_html=jira_link(key)), ref=key)
+    users = _users_for_key(key)
+    team_subject = f"Ticket {key} resolved – {len(users)} user(s) asked to rerun"
+    enqueue("ticket_resolved_l2", f"ticket_resolved_l2:{key}", ["prod_support"], team_subject,
+            page(team_subject, "ok", ["The Jira ticket was moved to Done. The users are asked to rerun; "
+                                      "their next run confirms the fix."],
+                 facts={"Ticket": key, "Resolution": resolution or "-", "Users affected": str(len(users))},
+                 raw_html=jira_link(key)), ref=key)
 
 
 @_safe
@@ -241,6 +248,14 @@ def known_issue_resolved(ki_id: int, resolution: str = "") -> None:
         enqueue("known_issue_resolved", f"known_issue_resolved:{ki_id}:{stamp}:{uid}", [f"user:{uid}"], subject,
                 page(subject, "ok", paras, steps=steps, raw_html=jira_link(ki.jira_key) if ki.jira_key else ""),
                 ref=ref)
+    # Genie team copy: always sent (DEV included), so L2 sees the closure even while user mails are previews
+    team_subject = f"Known issue {ref} fixed – {len(per_user)} user(s) asked to rerun: {ki.bot}: {ki.title}"
+    enqueue("known_issue_resolved_l2", f"known_issue_resolved_l2:{ki_id}:{stamp}", ["prod_support"], team_subject,
+            page(team_subject, "ok", ["The Jira ticket was moved to Done. Every affected user is asked to rerun; "
+                                      "their next run confirms the fix."],
+                 facts={"Bot": ki.bot, "Ticket": ki.jira_key or "-", "Resolution": resolution or "-",
+                        "Fix": ki.fix_text or "-", "Users affected": str(len(per_user))},
+                 raw_html=_link(f"/incidents/known/{ki_id}", "Open in the Genie AI console")), ref=ref)
 
 
 @_safe
