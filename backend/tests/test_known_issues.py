@@ -188,7 +188,9 @@ def test_closed_without_fix_regression_and_l2_decisions():
     again = _run("KI_WONT", "Task A", "w3", DEFECT)
     with session_scope() as s:
         assert s.get(KnownIssue, ki_id).status == "regression"
-    assert "known_issue" not in again.decision  # not "known issue" for users until L2 decides
+    ki_doc = again.decision["known_issue"]  # users are told L2 was alerted – no ticket to raise
+    assert ki_doc["regression"] and again.decision["ticket"]["recommended"] is False
+    assert again.decision["ticket"]["action"] == "none" and "came back after GIAT-78" in again.decision["message"]
     d = known_issues.after_fix(ki_id, "l2", action="new", jira_key="GIAT-90")
     assert d["status"] == "confirmed" and d["jira_key"] == "GIAT-90" and d["previous_keys"] == ["GIAT-78"]
     with session_scope() as s:
@@ -200,3 +202,107 @@ def test_closed_without_fix_regression_and_l2_decisions():
     _run("KI_WONT", "Task B", "w4", DEFECT)
     d = known_issues.after_fix(ki_id, "l2", action="reopen")
     assert d["status"] == "confirmed" and d["jira_key"] == "GIAT-90" and d["reopened_in_jira"] is False
+
+
+class FakeJira:
+    def __init__(self):
+        self.calls = []
+
+    def comment(self, key, body):
+        self.calls.append(("comment", key, body))
+
+    def link(self, new, old, link_type="Relates"):
+        self.calls.append(("link", new, old))
+
+    def reopen(self, key):  # must never be used: the service never changes a ticket's status
+        raise AssertionError("reopen must not be called")
+
+
+def test_single_ticket_comes_back_regression_email_once_and_no_ticket_offer(monkeypatch):
+    from datetime import timedelta
+
+    from genie_ai.db import JiraTicket, utcnow
+    from genie_ai.integrations import jira
+
+    first = _run("REGR1", "Task A", "r1", DEFECT)
+    with session_scope() as s:
+        inc = s.get(Incident, first.id)
+        s.add(TicketRequest(incident_id=inc.id, run_id=inc.run_id, status="raised", jira_key="GIAT-501"))
+        s.add(JiraTicket(key="GIAT-501", bot="REGR1", task="Task A", signature=inc.signature, status="Done",
+                         status_category="done", resolution="Fixed", created_at=utcnow() - timedelta(days=2),
+                         done_at=utcnow() - timedelta(days=1)))
+        inc.state = "RESOLVED"
+    again = _run("REGR1", "Task A", "r2", DEFECT)
+    assert again.decision["known_issue"]["regression"] and again.decision["ticket"]["recommended"] is False
+    with session_scope() as s:
+        ki = s.get(KnownIssue, s.get(Incident, again.id).known_issue_id)
+        assert ki.status == "regression" and ki.jira_key == "GIAT-501"
+        assert s.get(Incident, first.id).known_issue_id == ki.id  # the old incident joins it
+        ki_id = ki.id
+    third = _run("REGR1", "Task A", "r3", DEFECT)
+    with session_scope() as s:
+        assert s.get(Incident, third.id).known_issue_id == ki_id
+        mails = list(s.scalars(select(Notification).where(Notification.kind == "known_issue_regression",
+                                                          Notification.ref == "GIAT-501")))
+    assert len(mails) == 1 and mails[0].targets == ["prod_support"]  # the Genie team, once
+
+    # L2: new ticket linked to the old one (Jira link + a comment on both)
+    fake = FakeJira()
+    monkeypatch.setattr("genie_ai.connectors.jira.JiraClient", lambda *a, **k: fake)
+    monkeypatch.setattr(jira, "create_known_issue_ticket", lambda ki_id, actor, regression_of="": "GIAT-502")
+    from genie_ai.config import get_settings
+    monkeypatch.setattr(get_settings(), "jira_enabled", True)
+    d = known_issues.after_fix(ki_id, "l2", action="new")
+    assert d["jira_key"] == "GIAT-502" and d["previous_keys"] == ["GIAT-501"]
+    assert ("link", "GIAT-502", "GIAT-501") in fake.calls
+    assert {c[1] for c in fake.calls if c[0] == "comment"} == {"GIAT-501", "GIAT-502"}
+
+
+def test_reopen_is_comment_only(monkeypatch):
+    ki_id, _, _ = _confirmed_issue("REGR2", "GIAT-610")
+    known_issues.on_jira_done("GIAT-610", "Fixed")
+    _run("REGR2", "Task C", "r9", DEFECT)
+    fake = FakeJira()
+    monkeypatch.setattr("genie_ai.connectors.jira.JiraClient", lambda *a, **k: fake)
+    from genie_ai.config import get_settings
+    monkeypatch.setattr(get_settings(), "jira_enabled", True)
+    d = known_issues.after_fix(ki_id, "l2", action="reopen")
+    assert d["status"] == "confirmed" and d["reopened_in_jira"] is False and "never changes" in d["jira_note"]
+    assert [c[0] for c in fake.calls] == ["comment"] and "came back" in fake.calls[0][2]
+
+
+def test_incident_shows_the_known_issue_jira_status(client):
+    from genie_ai.db import JiraTicket
+
+    ki_id, a, _ = _confirmed_issue("REGR3", "GIAT-700")
+    with session_scope() as s:
+        s.merge(JiraTicket(key="GIAT-700", bot="REGR3", signature=f"ki-{ki_id}", status="Done",
+                           status_category="done", resolution="Fixed"))
+    j = client.get(f"/api/v1/incidents/{a.id}").json()["jira"]
+    assert j["key"] == "GIAT-700" and j["status"] == "Done (Fixed)" and j["via_known_issue"]
+    rows = client.get("/api/v1/known-issues?status=open").json()["items"]
+    assert any(r["id"] == ki_id and r["jira_status"] == "Done (Fixed)" for r in rows)
+
+
+def test_startup_repair_flags_missed_regressions(monkeypatch):
+    from datetime import timedelta
+
+    from genie_ai.db import JiraTicket, utcnow
+
+    first = _run("REGR4", "Task A", "q1", DEFECT)
+    with session_scope() as s:
+        inc = s.get(Incident, first.id)
+        s.add(TicketRequest(incident_id=inc.id, run_id=inc.run_id, status="raised", jira_key="GIAT-801"))
+        s.add(JiraTicket(key="GIAT-801", bot="REGR4", task="Task A", signature=inc.signature, status="Done",
+                         status_category="done", resolution="Fixed", created_at=utcnow() - timedelta(days=3),
+                         done_at=utcnow() - timedelta(days=2)))
+    monkeypatch.setattr(known_issues, "after_incident", lambda *a, **k: None)  # as before this release
+    missed = _run("REGR4", "Task A", "q2", DEFECT)
+    monkeypatch.undo()
+    with session_scope() as s:
+        assert s.get(Incident, missed.id).known_issue_id is None
+    assert known_issues.repair_missed_regressions() >= 1
+    with session_scope() as s:
+        ki = s.get(KnownIssue, s.get(Incident, missed.id).known_issue_id)
+        assert ki.status == "regression" and ki.jira_key == "GIAT-801"
+    assert known_issues.repair_missed_regressions() == 0  # once only

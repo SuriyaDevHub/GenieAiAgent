@@ -107,6 +107,11 @@ class JiraClient:
         """Edit fields of an issue (the service only rewrites its own description sections)."""
         self._req("PUT", f"/issue/{key}", ok=(200, 204), json={"fields": fields})
 
+    def link(self, new_key: str, old_key: str, link_type: str = "Relates") -> None:
+        """Link a follow-up ticket to the earlier one (Jira issue link, e.g. "relates to")."""
+        self._req("POST", "/issueLink", ok=(200, 201), json={"type": {"name": link_type},
+                                                             "inwardIssue": {"key": new_key}, "outwardIssue": {"key": old_key}})
+
     def add_watcher(self, key: str, username: str) -> None:
         self._req("POST", f"/issue/{key}/watchers", ok=(200, 204), json=username)
 

@@ -51,6 +51,12 @@ async def lifespan(_: FastAPI):
         repair_false_fix_failed()
     except Exception:  # noqa: BLE001 – a repair must never stop the service
         pass
+    try:  # failures that came back after their ticket was closed but were treated as new ones
+        from genie_ai.known_issues import repair_missed_regressions
+
+        repair_missed_regressions()
+    except Exception:  # noqa: BLE001 – a repair must never stop the service
+        pass
     secrets.restore_login_psid()  # login_user PSID mode: reuse the newest active console session after a restart
     load_active_index()
     get_knowledge(settings)  # fail fast on a broken rules.yaml

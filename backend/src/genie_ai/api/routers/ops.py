@@ -122,7 +122,30 @@ def get_incident(incident_id: int, user: User = Depends(current_user)) -> dict:
                                               "corrected_category": i.corrected_category, "note": i.review_note},
                    closed_reason=i.closed_reason, ticket_request=_ticket(s.scalar(
                        select(TicketRequest).where(TicketRequest.incident_id == i.id))))
+        out["jira"] = _effective_jira(s, i, out["ticket_request"])
         return out
+
+
+JIRA_STATE = {"new": "Open", "indeterminate": "In progress", "done": "Done"}
+
+
+def _effective_jira(s, i: Incident, tr: dict | None) -> dict | None:
+    """The Jira ticket that is actually following this incident – its own, or its known issue's – with its real status."""
+    from genie_ai.db import JiraTicket, KnownIssue
+
+    key = (tr or {}).get("jira_key") or ""
+    ki = s.get(KnownIssue, i.known_issue_id) if i.known_issue_id else None
+    if ki is not None and ki.jira_key:
+        key = ki.jira_key  # the known issue's ticket (also after a regression got a new one)
+    if not key:
+        return None
+    jt = s.get(JiraTicket, key)
+    status = (jt.status if jt and jt.status else JIRA_STATE.get(jt.status_category, "") if jt else "") or "not synced yet"
+    if jt is not None and jt.status_category == "done" and jt.resolution:
+        status = f"{status} ({jt.resolution})"
+    return {"key": key, "status": status, "status_category": jt.status_category if jt else "",
+            "assignee": jt.assignee if jt else "", "via_known_issue": bool(ki and ki.jira_key),
+            "known_issue_status": ki.status if ki else "", "previous_keys": list(ki.previous_keys or []) if ki else []}
 
 
 def _ticket(t: TicketRequest | None) -> dict | None:

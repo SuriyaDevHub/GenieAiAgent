@@ -173,6 +173,7 @@ export interface IncidentDetail extends IncidentSummary {
   review: { by: string; at: string | null; verdict: string; corrected_category: string; note: string };
   closed_reason: string;
   ticket_request: TicketRequest | null;
+  jira?: { key: string; status: string; status_category: string; assignee: string; via_known_issue: boolean; known_issue_status: string; previous_keys: string[] } | null;
   error_message: string;
   status_written: boolean;
   verified_answer: VerifiedAnswerInfo | null;
@@ -208,6 +209,7 @@ export interface KnownIssue {
   first_seen: string; last_seen: string; confirmed_by: string; confirmed_at: string | null; resolved_at: string | null;
   runs: number; users: number; tasks: string[];
   fix_text: string; jira_resolution: string; previous_keys: string[]; fix_closed_at: string | null;
+  jira_status?: string; jira_done?: boolean;
 }
 export interface KnownIssueDetail extends KnownIssue {
   conditions?: import("../pages/MatchEditor").Match[];

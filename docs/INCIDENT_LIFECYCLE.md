@@ -69,3 +69,30 @@ the advice (UAT / pilot / PROD, not in shadow mode) and no L2 ticket has taken o
 
 At startup the service repairs incidents an older release marked "advice worked" in these cases, and gives back
 the "proven" counts and AI suggestions they created (Audit log: `incident.repair`).
+
+
+## When an error comes back after its ticket was closed (regression)
+
+Checked for every new failure, against tickets closed in the last `known_issue_regression_days` (30):
+
+- **Known-issue ticket** closed as fixed, or closed without a fix → the known issue becomes **Regression**.
+- **Ticket raised for a single incident** (same bot, same error signature) → a known issue in **Regression** is created
+  around the old ticket, its incidents and the new one.
+
+Then:
+1. The Genie team (GENIE_PROD_SUPPORT_EMAIL + CC) gets **one** email: "Regression: GIAT-xx came back". Further repeats go
+   into the daily Jira summary comment, not new emails.
+2. The user is told "This problem came back after GIAT-xx was closed. Genie L2 support has been alerted – you do not need to
+   raise a ticket." No ticket is offered.
+3. L2 decides in Known issues:
+   - **Reopen GIAT-xx** – the service adds a comment (runs and users since it was closed). It never changes the ticket's
+     status: L2 moves it out of Done in Jira. The sync keeps following the ticket.
+   - **Raise a new ticket** – it names the old one, is linked to it in Jira ("relates to"), and both get a comment.
+4. Users who failed since the ticket was closed are then emailed the "known issue" message with the ticket key.
+
+At start-up, failures from the last 30 days that came back after their ticket was closed but were treated as new ones are
+found (exact error match only) and flagged the same way – one team email per issue.
+
+The incident page shows the real Jira status of the ticket that follows it (its own or its known issue's), e.g.
+"Done (Fixed)". Known issues: **Not finished** = to confirm, L2 working, regression, closed without fix; **Fix released –
+waiting for reruns** is a separate filter.

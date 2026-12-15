@@ -156,7 +156,14 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
                 decision={"title": decision.title}))
         except Exception as e:  # noqa: BLE001 – never break triage
             log.warning("known-issue match failed: %s", type(e).__name__)
-    status_doc = known_issues.apply_to_status(build_status(run_id, decision), known_issues.status_info(ki_match))
+    ki_info = known_issues.status_info(ki_match)
+    if ki_match is None and origin != "replay":  # same error as a single-incident ticket that was closed
+        try:
+            done = known_issues.recent_done_ticket(inp.bot, inp.signature)
+            ki_info = known_issues.regression_info(done.key) if done else None
+        except Exception as e:  # noqa: BLE001 – never break triage
+            log.warning("closed-ticket check failed: %s", type(e).__name__)
+    status_doc = known_issues.apply_to_status(build_status(run_id, decision), ki_info)
     evidence = {
         "masking_counts": masked.counts,
         "groups": [asdict(g) for g in groups],

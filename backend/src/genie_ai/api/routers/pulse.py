@@ -131,8 +131,11 @@ def _who(actor: str, show_ids: bool) -> str:
     return "user" if actor.isdigit() else actor
 
 
-def _next_action(inc: Incident, tr: TicketRequest | None, jt: JiraTicket | None) -> dict:
+def _next_action(inc: Incident, tr: TicketRequest | None, jt: JiraTicket | None, ki: KnownIssue | None = None) -> dict:
     st = inc.state
+    if ki is not None and ki.status in ("regression", "closed_not_fixed") and st not in ("RESOLVED", "CLOSED"):
+        return {"who": "L2", "text": f"Came back after {ki.jira_key} was closed – in Known issues, reopen it (a comment is "
+                                     f"added; move it out of Done in Jira) or raise a new ticket linked to it."}
     if st == "DIAGNOSED":
         if inc.source == "none":
             return {"who": "L2", "text": "No confident answer – review the evidence and decide (advice, known issue or ticket)."}
@@ -225,7 +228,7 @@ def journey(incident_id: int, user: User = Depends(current_user)) -> dict:
                      "tokens": c.tokens_in + c.tokens_out, "cost_usd": c.cost_usd, "latency_ms": c.latency_ms}
                     for c in s.scalars(select(AiCall).where(AiCall.incident_id == inc.id).order_by(AiCall.at))]
         return {"incident_id": inc.id, "run_id": inc.run_id, "state": inc.state, "pipeline": pipeline,
-                "events": events, "next_action": _next_action(inc, tr, jt), "ai_calls": ai_calls,
+                "events": events, "next_action": _next_action(inc, tr, jt, ki), "ai_calls": ai_calls,
                 "sla": sla.evaluate(jt, sla.targets()) if jt else None}
 
 

@@ -79,9 +79,10 @@ function KnownIssueListPage() {
         <Kpi label="Regressions" value={items.filter((k) => k.regression).length} />
         <Kpi label="Runs covered" value={items.reduce((a, k) => a + k.runs, 0)} />
         <Field label="Show">
-          <Dropdown value={{ open: "Open", proposed: "To confirm", confirmed: "Confirmed", resolved: "Resolved", dismissed: "Dismissed", all: "All but dismissed" }[status]}
+          <Dropdown value={{ open: "Not finished", needs_l2: "Needs L2", proposed: "To confirm", confirmed: "L2 working", fix_released: "Fix released – waiting for reruns", resolved: "Resolved", dismissed: "Dismissed", all: "All but dismissed" }[status]}
                     selectedOptions={[status]} onOptionSelect={(_, d) => setStatus(d.optionValue ?? "open")}>
-            <Option value="open">Open</Option><Option value="proposed">To confirm</Option><Option value="confirmed">Confirmed</Option>
+            <Option value="open">Not finished</Option><Option value="needs_l2">Needs L2</Option><Option value="proposed">To confirm</Option>
+            <Option value="confirmed">L2 working</Option><Option value="fix_released">Fix released – waiting for reruns</Option>
             <Option value="resolved">Resolved</Option><Option value="dismissed">Dismissed</Option><Option value="all">All but dismissed</Option>
           </Dropdown>
         </Field>
@@ -100,7 +101,7 @@ function KnownIssueListPage() {
               <td><Link to={`/incidents/known/${k.id}`}>{k.title}</Link><div className="muted mono">{k.exception_type}</div></td>
               <td><Badge color={CATEGORY[k.category]?.color}>{CATEGORY[k.category]?.label ?? k.category}</Badge></td>
               <td>{k.runs}</td><td>{k.users}</td>
-              <td><JiraLink k={k.jira_key} /></td>
+              <td><JiraLink k={k.jira_key} />{k.jira_status && <div className="muted">{k.jira_status}</div>}</td>
               <td>{ago(k.last_seen)}</td>
             </tr>
           ))}
@@ -326,12 +327,12 @@ function FixPanel({ k, canAct, onDone }: { k: KnownIssueDetail; canAct: boolean;
       {canAct && (k.status === "regression" || k.status === "closed_not_fixed") && (
         <MessageBar intent="error" style={{ marginTop: 8 }}><MessageBarBody>
           <b>{k.status === "regression" ? "The same error came back after the fix." : "The ticket was closed without a fix."}</b>{" "}
-          Users are not told it is a known issue until you decide:
+          Affected users were told L2 has been alerted (no ticket offered to them) and the Genie team was emailed. Decide:
           <div className="row" style={{ marginTop: 8 }}>
             <Button appearance="primary" disabled={act.isPending || !k.jira_key} onClick={() => act.mutate({ action: "reopen" })}>
-              Reopen {k.jira_key}
+              Reopen {k.jira_key} (adds a comment)
             </Button>
-            <Field label={jiraEnabled ? "…or raise a new ticket linked to it" : "…or link a new ticket raised by hand"}>
+            <Field label={jiraEnabled ? `…or raise a new ticket linked to ${k.jira_key}` : "…or link a new ticket raised by hand"}>
               <div className="row">
                 <Input placeholder={jiraEnabled ? "leave empty to raise it" : "GEN-124"} value={key} onChange={(_, d) => setKey(d.value)} />
                 <Button disabled={act.isPending || (!jiraEnabled && !key.trim())}
@@ -344,11 +345,7 @@ function FixPanel({ k, canAct, onDone }: { k: KnownIssueDetail; canAct: boolean;
         </MessageBarBody></MessageBar>
       )}
       {act.data?.jira_note && <MessageBar intent="warning"><MessageBarBody>{act.data.jira_note}</MessageBarBody></MessageBar>}
-      {act.data && !act.data.jira_note && act.variables?.action === "reopen" && !act.data.reopened_in_jira && jiraEnabled && (
-        <MessageBar intent="info"><MessageBarBody>
-          Followed again here and a comment was added. Move <JiraLink k={act.data.jira_key} /> out of Done in Jira as well.
-        </MessageBarBody></MessageBar>
-      )}
+      {k.previous_keys.length > 0 && <p className="muted">Earlier ticket(s): {k.previous_keys.map((x) => <JiraLink key={x} k={x} />)} – linked to <JiraLink k={k.jira_key} /> in Jira.</p>}
     </div>
   );
 }

@@ -339,8 +339,11 @@ def sync(actor: str = "system") -> dict:
         return {"checked": 0}
     recent = utcnow() - timedelta(days=14)  # closed tickets are re-checked for two weeks, to spot a reopen
     with session_scope() as db:
+        open_ki = select(KnownIssue.jira_key).where(KnownIssue.jira_key != "",
+                                                    KnownIssue.status.in_(("confirmed", "regression")))
         keys = [k for k in db.scalars(select(JiraTicket.key).where(or_(
-            JiraTicket.status_category != "done", JiraTicket.done_at >= recent))) if KEY_RE.match(k)]
+            JiraTicket.status_category != "done", JiraTicket.done_at >= recent, JiraTicket.key.in_(open_ki))))
+            if KEY_RE.match(k)]
         ki_keys = set(db.scalars(select(KnownIssue.jira_key).where(KnownIssue.jira_key != "")))
     client = JiraClient()
     checked = assigned = resolved = reopened = 0

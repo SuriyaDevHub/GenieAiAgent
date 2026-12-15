@@ -29,8 +29,8 @@ export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { 
   const d = i.decision;
   const answer = i.answered_by ?? SOURCE[i.source] ?? i.source;
   const k = ki.data;
-  const jiraKey = i.ticket_request?.jira_key || k?.jira_key || "";
-  const jiraStatus = i.ticket_request?.jira?.status || "";
+  const jiraKey = i.jira?.key || i.ticket_request?.jira_key || k?.jira_key || "";
+  const jiraStatus = i.jira?.status || i.ticket_request?.jira?.status || "";
   const tabs: { k: DetailTab; label: string; show: boolean }[] = [
     { k: "resolution", label: "Resolution", show: true },
     { k: "impact", label: "Impact", show: true },
@@ -60,7 +60,7 @@ export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { 
             <Stat l="Runs" v={k.runs} /><Stat l="Users" v={k.users} /><Stat l="Tasks" v={k.tasks.length} />
           </> : <Stat l="User" v={i.user_id ? <span className="mono">{i.user_id}</span> : "–"} />}
           <Stat l="Jira" v={jiraKey ? <JiraLink k={jiraKey} className="" /> : <span className="muted">none</span>} />
-          <Stat l="Jira status" v={jiraStatus || (jiraKey ? "open" : "–")} />
+          <Stat l="Jira status" v={jiraStatus || "–"} />
           <Stat l={k ? "First seen" : "Failed at"} v={fmt(k?.first_seen ?? i.created_at)} />
           <Stat l="Last seen" v={fmt(k?.last_seen ?? i.created_at)} />
           <Stat l="AI cost" v={i.tokens ? `$${i.cost_usd.toFixed(4)}` : "none"} />
