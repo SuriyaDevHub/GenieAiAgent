@@ -1,4 +1,4 @@
-"""W5: Jira tickets, duplicate linking, status sync and Microsoft 365 email (mocked Jira + Graph)."""
+"""W5: Jira tickets, duplicate linking, status sync and email from the shared mailbox (mocked Jira + EWS)."""
 
 import json
 import re
@@ -9,7 +9,6 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from genie_ai.config import Settings, get_settings
-from genie_ai.connectors import graph
 from genie_ai.connectors.http import set_test_transport
 from genie_ai.connectors.storage import get_store
 from genie_ai.contracts import IntegrationError
@@ -32,12 +31,6 @@ class FakeServices:
         path, body = req.url.path, req.content
         data = json.loads(body) if body and req.headers.get("content-type", "").startswith("application/json") else None
         self.calls.append((req.method, path, data))
-        if path.endswith("/oauth2/v2.0/token"):
-            return httpx.Response(200, json={"access_token": "graph-token", "expires_in": 3600})
-        if path.endswith("/sendMail"):
-            assert req.headers["authorization"] == "Bearer graph-token"
-            self.mail.append(data["message"])
-            return httpx.Response(202)
         if path.startswith("/rest/api/2/"):
             assert req.headers["authorization"] == "Bearer jira-pat"
         if path == "/rest/api/2/issue" and req.method == "POST":
@@ -86,8 +79,8 @@ def services(monkeypatch, tmp_path):
     users = tmp_path / "users.yaml"
     users.write_text("u1: {email: u1@allowed.test, name: User One}\nu2: real.user@company.test\n")
     env = {"JIRA_ENABLED": "true", "JIRA_BASE_URL": "https://jira.test", "JIRA_PROJECT_KEY": "GEN",
-           "JIRA_PAT": "jira-pat", "NOTIFY_PROVIDER": "graph", "GRAPH_TENANT_ID": "tenant", "GRAPH_CLIENT_ID": "app",
-           "GRAPH_CLIENT_SECRET": "graph-secret", "GRAPH_SENDER": "genie@allowed.test",
+           "JIRA_PAT": "jira-pat", "NOTIFY_PROVIDER": "ews", "EWS_MAILBOX": "genie@allowed.test", "EWS_DOMAIN": "CORP",
+           "EWS_USERNAME": "svc", "EWS_PASSWORD": "pw", "EWS_ENDPOINT": "https://mail.test/EWS/Exchange.asmx",
            "UAT_TEST_USERS": '["u1"]',
            "PROD_SUPPORT_EMAIL": "support@allowed.test", "DIRECTORY_PROVIDER": "static",
            "DIRECTORY_STATIC_FILE": str(users), "DIRECTORY_CACHE_HOURS": "0",
@@ -95,15 +88,17 @@ def services(monkeypatch, tmp_path):
     for k, v in env.items():
         monkeypatch.setenv(f"GENIE_{k}", v)
     get_settings.cache_clear()
-    graph.reset_token()
+    from genie_ai.connectors import ews_mail
+
+    fake = FakeServices()
+    monkeypatch.setattr(ews_mail, "send_mail", lambda to, subject, html, cc=None: fake.mail.append(
+        {"subject": subject, "toRecipients": [{"emailAddress": {"address": a}} for a in to], "cc": cc or []}))
     with session_scope() as s:  # ticket requests left by other test files are not this test's business
         for t in s.scalars(select(TicketRequest).where(TicketRequest.status.in_(["pending", "failed"]))):
             t.status = "rejected"
-    fake = FakeServices()
     set_test_transport(httpx.MockTransport(fake))
     yield fake
     set_test_transport(None)
-    graph.reset_token()
     monkeypatch.undo()
     get_settings.cache_clear()
 
@@ -308,8 +303,8 @@ def test_tester_listed_by_email_and_dev_prod_rules(services, monkeypatch):
 
 def test_uat_refuses_real_email_without_test_users():
     with pytest.raises(RuntimeError, match="UAT_TEST_USERS"):
-        Settings(env="uat", notify_provider="graph", uat_test_users=[], notify_allowlist=[]).safety_check()
-    Settings(env="uat", notify_provider="graph", notify_allowlist=["90000001"], auth_mode="login",
+        Settings(env="uat", notify_provider="ews", uat_test_users=[], notify_allowlist=[]).safety_check()
+    Settings(env="uat", notify_provider="ews", notify_allowlist=["90000001"], auth_mode="login",
              sso_token_url="https://sso.test/t", role_groups={"admin": ["g"]}).safety_check()  # old name still works
 
 
@@ -420,3 +415,25 @@ def test_jira_400_shows_jiras_reason_and_field_check(monkeypatch):
     finally:
         set_test_transport(None)
         get_settings.cache_clear()
+
+
+def test_known_issue_ticket_mails_the_team_in_dev(services):
+    """One Jira ticket for a known issue: the Genie team mailbox is told, even in DEV."""
+    from genie_ai import known_issues
+
+    tag = rid()[:6]
+    services.next_key = 9000  # keys from earlier tests in the shared database must not collide
+    incs = [process_run(rid(), {"bot": "KI_MAIL", "task": "T", "user_id": u}, defect_log(tag)) for u in ("u1", "u2", "u3")]
+    known_issues.rebuild("test")
+    with session_scope() as s:
+        ki_id = s.get(Incident, incs[0].id).known_issue_id
+    assert ki_id
+    d = known_issues.confirm(ki_id, "l2", raise_jira=True)
+    key = d["jira_key"]
+    assert key.startswith("GEN-")
+    n = [x for x in notes(kind="ticket_l2") if x.ref == key]
+    assert len(n) == 1 and n[0].targets == ["prod_support"]
+    worker.run_once()
+    assert any(f"New Genie ticket {key}" in m["subject"] and
+               [r["emailAddress"]["address"] for r in m["toRecipients"]] == ["support@allowed.test"]
+               for m in services.mail)

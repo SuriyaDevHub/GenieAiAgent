@@ -46,10 +46,9 @@ def status() -> dict:
                  "attach_raw_log": s.jira_attach_raw_log, "add_watcher": s.jira_add_watcher,
                  "sync_interval_s": s.jira_sync_interval_s, "tickets": tickets, "failed_requests": failed_requests},
         "email": {"provider": s.notify_provider,
-                  "sender": _shown(s, "ews_mailbox") if s.notify_provider == "ews" else s.graph_sender,
+                  "sender": _shown(s, "ews_mailbox") if s.notify_provider == "ews" else "",
                   "configured": bool(s.ews_mailbox and s.ews_username and s.ews_password)
-                  if s.notify_provider == "ews" else bool(
-                      s.graph_tenant_id and s.graph_client_id and s.graph_client_secret and s.graph_sender),
+                  if s.notify_provider == "ews" else False,
                   "endpoint": (_shown(s, "ews_endpoint") if s.ews_endpoint else "autodiscover")
                   if s.notify_provider == "ews" else "",
                   "cc": s.prod_support_cc,

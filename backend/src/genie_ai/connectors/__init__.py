@@ -1,4 +1,4 @@
-"""Connectivity layer: the ONLY code that talks to S3, the AI platform, Jira and Microsoft Graph.
+"""Connectivity layer: the ONLY code that talks to S3, the AI platform, Jira, Exchange and Genie Auth.
 
 Each site may keep its own version of this folder. When taking a new release, copy everything EXCEPT this folder.
 The functions the core calls are listed in docs/CONNECTORS.md and checked by tests/test_connector_contract.py;

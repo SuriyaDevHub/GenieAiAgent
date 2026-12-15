@@ -4,9 +4,9 @@ import { api, Role } from "../api/client";
 import { ROLE_LABEL } from "../api/auth";
 import { ErrorBar, Kpi } from "./common";
 
-interface ActiveSession { id: number; user_id: string; display_name: string; role: Role; signed_in_at: string;
+interface ActiveSession { id: number; user_id: string; display_name: string; email: string; role: Role; signed_in_at: string;
                           last_seen: string; expires_at: string; idle_ends_at: string; this_session: boolean }
-interface SignInEvent { at: string; user_id: string; event: string; action: string; role: string; reason: string; by: string }
+interface SignInEvent { at: string; user_id: string; email: string; event: string; action: string; role: string; reason: string; by: string }
 interface Sessions { auth_mode: string; idle_minutes: number; session_hours: number; active: ActiveSession[];
                      active_users: number; by_role: Record<Role, number>; events: SignInEvent[] }
 
@@ -59,6 +59,7 @@ export default function Users() {
             {d?.active.map((s) => (
               <tr key={s.id}>
                 <td><strong>{s.display_name}</strong> <span className="muted mono">{s.user_id}</span>
+                  {s.email && <div className="small"><a href={`mailto:${s.email}`}>{s.email}</a></div>}
                   {s.this_session && <> <Badge appearance="outline">you</Badge></>}</td>
                 <td><Badge appearance="tint" color={ROLE_COLOR[s.role]}>{ROLE_LABEL[s.role]}</Badge></td>
                 <td>{time(s.signed_in_at)}</td>
@@ -83,7 +84,7 @@ export default function Users() {
             {d?.events.map((e, i) => (
               <tr key={i}>
                 <td>{time(e.at)}</td>
-                <td className="mono">{e.user_id}</td>
+                <td><span className="mono">{e.user_id}</span>{e.email && <div className="small muted">{e.email}</div>}</td>
                 <td><Badge appearance="tint" color={EVENT_COLOR[e.action] ?? "subtle"}>{e.event}</Badge></td>
                 <td className="muted">{e.role && `role ${e.role}`}{e.reason}{e.action === "auth.session_ended" && `by ${e.by}`}</td>
               </tr>

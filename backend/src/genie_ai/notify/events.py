@@ -174,6 +174,35 @@ def known_issue_matched(inc_id: int, ki_id: int) -> None:
                  raw_html=f"Ticket: {jira_link(key)}"), incident_id=inc_id, ref=key)
 
 
+@_safe
+def known_issue_ticket_raised(ki_id: int, key: str, regression_of: str = "") -> None:
+    """Prod Support: a Jira ticket was raised for a known issue (one ticket for many failures)."""
+    if not get_settings().notify_l2_on_ticket:
+        return
+    with session_scope() as db:
+        ki = db.get(KnownIssue, ki_id)
+        if ki is None:
+            return
+        rows = db.execute(select(Incident.bot, Incident.task, Incident.category, Run.user_id)
+                          .join(Run, Run.run_id == Incident.run_id, isouter=True)
+                          .where(Incident.known_issue_id == ki_id)).all()
+        title = ki.title
+    bots = sorted({r[0] for r in rows if r[0]})
+    tasks = sorted({r[1] for r in rows if r[1]})
+    category = next((r[2] for r in rows if r[2]), "")
+    users = len({r[3] for r in rows if r[3]})
+    subject = (f"Regression {key} (of {regression_of}): {title}" if regression_of else f"New Genie ticket {key}: {title}")
+    enqueue("ticket_l2", f"ticket_l2:{key}", ["prod_support"], subject,
+            page(subject, "bad" if regression_of else "info",
+                 [f"One Jira ticket was raised for known issue KI-{ki_id}"
+                  + (f", a regression of {regression_of}." if regression_of else ".")],
+                 facts={"Bot": ", ".join(bots), "Task": ", ".join(tasks[:5]),
+                        "Diagnosis": CATEGORY_LABEL.get(category, category), "Runs": str(len(rows)),
+                        "Users": str(users)},
+                 raw_html=f"{jira_link(key)} {_link(f'/incidents/known/{ki_id}', 'Open in the Genie AI console')}"),
+            ref=key)
+
+
 def _known_issue_users(ki_id: int) -> tuple[KnownIssue | None, list[str]]:
     with session_scope() as db:
         ki = db.get(KnownIssue, ki_id)

@@ -10,7 +10,7 @@ from sqlalchemy import select
 from genie_ai import auth
 from genie_ai.api.deps import User, current_user
 from genie_ai.config import get_settings
-from genie_ai.db import AuditLog, UserSession, audit, session_scope, utcnow
+from genie_ai.db import AuditLog, DirectoryEntry, UserSession, audit, session_scope, utcnow
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -41,6 +41,11 @@ def sessions(request: Request, days: int = Query(7, ge=1, le=90)) -> dict:
                   for a in db.scalars(select(AuditLog).where(AuditLog.action.in_(list(EVENT)),
                                                              AuditLog.at >= now - timedelta(days=days))
                                       .order_by(AuditLog.id.desc()).limit(200))]
+        ids = {a["user_id"] for a in active} | {e["user_id"] for e in events}
+        mails = {d.user_id: d.email for d in db.scalars(select(DirectoryEntry).where(
+            DirectoryEntry.user_id.in_(ids), DirectoryEntry.found.is_(True)))} if ids else {}
+    for row in active + events:
+        row["email"] = mails.get(row["user_id"], "")
     users = {a["user_id"] for a in active}
     return {"auth_mode": s.auth_mode, "idle_minutes": s.session_idle_minutes, "session_hours": s.session_hours,
             "active": active, "active_users": len(users),

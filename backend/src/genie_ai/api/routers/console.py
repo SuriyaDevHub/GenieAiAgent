@@ -68,7 +68,7 @@ def summary(user: User = Depends(current_user)) -> dict:
          "detail": f"v{idx.get('version')}" if idx.get("state") == "loaded" else (idx.get("reason") or "not built")},
         {"name": "AI", "state": "ok" if s.llm_provider != "none" else "off", "detail": s.llm_model if s.llm_provider != "none" else "off"},
         {"name": "Jira", "state": "ok" if s.jira_enabled else "off", "detail": "on" if s.jira_enabled else "off"},
-        {"name": "Mail", "state": "warn" if mail_failed else ("ok" if s.notify_provider in ("graph", "ews") else "off"),
+        {"name": "Mail", "state": "warn" if mail_failed else ("ok" if s.notify_provider == "ews" else "off"),
          "detail": f"{mail_failed} failed" if mail_failed else s.notify_provider},
         {"name": "Systems", "state": "down" if down else "ok", "detail": f"{len(down)} down" if down else "all up"},
     ]

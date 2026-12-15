@@ -19,7 +19,7 @@ this guide, so note every difference you find and fix this document.
                                            ├─ API + web console  127.0.0.1:8000    ──────────► S3 bucket, uat/ prefix
  Reviewers' browsers ─HTTPS 443─► IIS ────►├─ S3 intake poller (every 20 s)        ──────────► AI platform (OpenAM → gateway → GPT / embeddings)
           (login page,                     ├─ integrations worker (every 15 s)     ──────────► gojira TEST project
-           AD group → role)               └─ FAISS index  D:\genie-ai\data\index  ──────────► Microsoft Graph (email, user lookup)
+           AD group → role)               └─ FAISS index  D:\genie-ai\data\index  ──────────► Exchange EWS (email, user lookup)
 ```
 
 | Piece | Runs as | Notes |
@@ -63,7 +63,7 @@ Several of these take more than a week to come back, and the Christmas break is 
 | R7 | **S3 access** for the service: read/write on `s3://<bucket>/uat/*`, ideally through IAM Roles Anywhere | Cloud team | intake |
 | R8 | **AI platform** OpenAM service account (password as a Genie Auth passkey), AI user / use-case ID, gateway host | AI platform team | triage, embeddings |
 | R9 | **gojira** service account + personal access token (PAT) for the TEST project | Jira admins | tickets |
-| R10 | **Entra app registration** with `Mail.Send` (limited to the UAT shared mailbox) and `User.Read.All`, plus a client secret | M365 / Entra team | email, user lookup |
+| R10 | ~~Entra app registration~~ – not needed any more: email and user lookup use the shared Outlook mailbox (EWS) | – | – |
 | R11 | **Approval to install software:** Python 3.13, ODBC Driver 18, IIS URL Rewrite + ARR, and WinSW (an open-source service wrapper) | Security / server team | install |
 | R12 | **Vault entry** (or agreed place) for the 4 secrets in §7.2 | Security | secrets |
 
@@ -243,7 +243,6 @@ GENIE_PASSKEYS={"s3_access_key_id":"<passkey>","s3_secret_access_key":"<passkey>
 | Secret | Setting name | Source |
 |---|---|---|
 | Jira service account PAT | `GENIE_JIRA_PAT` | Jira admins (R9) |
-| Entra app client secret | `GENIE_GRAPH_CLIENT_SECRET` | Entra team (R10) |
 | OpenAM service account password | `GENIE_OPENAM_PASSWORD` | AI platform team (R8) |
 
 - Put them in `D:\genie-ai\service\GenieAI-UAT.xml` (§8). **Never put them in `.env`, Git, email or chat.**
@@ -258,7 +257,7 @@ GENIE_PASSKEYS={"s3_access_key_id":"<passkey>","s3_secret_access_key":"<passkey>
 ### 7.3 Certificates, proxy and S3 credentials
 
 - **Internal CA:** save the corporate root and intermediate certificates as one PEM file at
-  `D:\genie-ai\config\corp-ca.pem`. `GENIE_CA_BUNDLE` (used for the AI platform, Jira and Graph) and `AWS_CA_BUNDLE`
+  `D:\genie-ai\config\corp-ca.pem`. `GENIE_CA_BUNDLE` (used for the AI platform, Jira and Exchange) and `AWS_CA_BUNDLE`
   (used for S3) both point at it.
 - **Proxy:** set `HTTPS_PROXY` / `NO_PROXY` in the service definition. `NO_PROXY` must include the SQL host and
   internal hosts that are reached without the proxy.
@@ -359,7 +358,6 @@ highest matching role is used:
 | UAT server | OpenAM, AI gateway (JWT translator), AI platform API | 443 | AI calls (masked text only) |
 | UAT server | gojira | 443 | tickets |
 | UAT server | Genie Auth | 443 | secrets by passkey |
-| UAT server (via proxy) | `login.microsoftonline.com`, `graph.microsoft.com` | 443 | email, user lookup |
 | UAT server | Exchange server (`GENIE_EWS_ENDPOINT` host) | 443 | email from the shared Outlook mailbox (`GENIE_NOTIFY_PROVIDER=ews`) |
 | UAT server | IAM Roles Anywhere endpoint `rolesanywhere.<region>.amazonaws.com` | 443 | S3 credentials (if used) |
 

@@ -9,14 +9,14 @@ backend/src/genie_ai/connectors/
     embeddings.py   text-embedding calls
     llm.py          GPT chat/completions call
     jira.py         Jira (gojira) REST calls
-    graph.py        Microsoft Graph: send email, look up a user's email
+    ews_mail.py     shared Outlook mailbox (EWS): send email, look up a user's email
     http.py         shared HTTP client: proxy, CA certificate, timeouts
     sso.py          console login: username + password → JWT → user and AD groups
     genie_auth.py   Genie Auth: PSID → token → secret value by passkey
 ```
 
 You can keep **your own version of this folder**. When a new release arrives, copy everything **except**
-`connectors/`. No other file talks to S3, the AI platform, Jira or Graph directly.
+`connectors/`. No other file talks to S3, the AI platform, Jira or Exchange directly.
 
 ---
 
@@ -138,14 +138,8 @@ Without `search_page` the Jira epic import says so and the CSV import still work
 The core builds `fields` (project, issue type, summary, description, labels, priority) in Jira REST v2 format.
 If your Jira needs something different, adapt it here.
 
-### `graph.py`
-| Function | Returns / does |
-|---|---|
-| `send_mail(to, subject, html)` | Send one email. `to` is already filtered by the UAT allow-list. |
-| `find_user(odata_filter)` | `(email, display_name)` when **exactly one** user matches, otherwise `None`. |
-| `check_signin()` | Readiness check: sign in once. Raise `IntegrationError` on failure. |
-
-If your company sends email another way, such as an SMTP relay, implement these three with that.
+### `graph.py` (removed)
+Microsoft Graph is no longer used. Delete `graph.py` from your own `connectors/` folder; nothing imports it.
 
 ### `ews_mail.py` (new – only needed with `GENIE_NOTIFY_PROVIDER=ews` or `GENIE_DIRECTORY_PROVIDER=ews`)
 Sends from the shared Outlook mailbox over Exchange Web Services, the same way the Genie bots' `SendMail` class does

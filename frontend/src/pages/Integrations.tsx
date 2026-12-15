@@ -129,9 +129,9 @@ export default function Integrations() {
         <div className="card">
           <h3 style={{ marginTop: 0 }}>Email</h3>
           <table className="t"><tbody>
-            <tr><th>Mode</th><td>{{ none: "Off", log: "Log only – emails are shown in Notifications but not sent", graph: "Sending via Microsoft Graph", ews: "Sending from the shared Outlook mailbox (Exchange Web Services)" }[s.email.provider]}</td></tr>
+            <tr><th>Mode</th><td>{{ none: "Off", log: "Log only – emails are shown in Notifications but not sent", ews: "Sending from the shared Outlook mailbox (Exchange Web Services)" }[s.email.provider]}</td></tr>
             {s.email.provider === "ews" && <tr><th>Exchange endpoint</th><td>{s.email.endpoint}</td></tr>}
-            <tr><th>Sender mailbox</th><td>{s.email.sender || "–"} {["graph", "ews"].includes(s.email.provider) && !s.email.configured && <Badge color="danger">incomplete</Badge>}</td></tr>
+            <tr><th>Sender mailbox</th><td>{s.email.sender || "–"} {s.email.provider === "ews" && !s.email.configured && <Badge color="danger">incomplete</Badge>}</td></tr>
             <tr><th>Genie team / L2 (To)</th><td>{s.email.prod_support_email || <Badge color="warning">not set</Badge>}</td></tr>
             <tr><th>Genie team / L2 (Cc)</th><td>{s.email.cc?.length ? s.email.cc.join(", ") : "–"}</td></tr>
             <tr><th>Who gets mail here</th><td>

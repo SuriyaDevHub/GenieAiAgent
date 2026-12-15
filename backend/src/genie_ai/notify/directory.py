@@ -11,7 +11,7 @@ from genie_ai.config import get_settings
 from genie_ai.contracts import IntegrationError
 from genie_ai.db import DirectoryEntry, session_scope, utcnow
 
-USER_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")  # also blocks OData injection in the Graph filter
+USER_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")  # also keeps lookups to plain IDs
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
@@ -49,14 +49,10 @@ def lookup(user_id: str, *, refresh: bool = False) -> tuple[str, str] | None:
                 return (e.email, e.display_name) if e.found else None
     if s.directory_provider == "static":
         found = _static(user_id)
-    elif s.directory_provider == "ews":
+    else:  # ews
         from genie_ai.connectors.ews_mail import find_user as ews_find
 
         found = ews_find(user_id)
-    else:
-        from genie_ai.connectors.graph import find_user
-
-        found = find_user(s.directory_graph_filter.format(user_id=user_id))
     if found and not EMAIL_RE.match(found[0] or ""):
         found = None
     with session_scope() as db:

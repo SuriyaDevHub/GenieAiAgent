@@ -341,7 +341,7 @@ class Notification(Base):
 
 
 class DirectoryEntry(Base):
-    """Cached employee number → email lookups (Active Directory / Graph)."""
+    """Cached employee number → email lookups (sign-in token / Exchange / static file)."""
 
     __tablename__ = "directory_cache"
 

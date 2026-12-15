@@ -138,14 +138,9 @@ def send_one(n: Notification) -> None:
         n.status, n.sent_at = "logged", utcnow()
         return
     try:
-        if s.notify_provider == "ews":
-            from genie_ai.connectors.ews_mail import send_mail as ews_send
+        from genie_ai.connectors.ews_mail import send_mail as ews_send
 
-            ews_send(addresses, subject, n.body_html, cc=cc)
-        else:
-            from genie_ai.connectors.graph import send_mail
-
-            send_mail(addresses + cc, subject, n.body_html)  # Graph connector has no cc: they go in To
+        ews_send(addresses, subject, n.body_html, cc=cc)
         n.status, n.sent_at = "sent", utcnow()
     except IntegrationError as e:
         n.error = str(e)[:1000]

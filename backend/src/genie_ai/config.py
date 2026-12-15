@@ -231,10 +231,10 @@ class Settings(BaseSettings):
     jira_max_attempts: int = 5
     jira_timeout_s: float = 20.0
 
-    # ── Notifications (Microsoft 365 / Graph) ─────────────────────────────────────
-    # none = nothing queued · log = queued and shown in the console, never sent · graph = sent via Microsoft Graph
+    # ── Notifications (shared Outlook mailbox over Exchange Web Services) ─────────────────
+    # none = nothing queued · log = queued and shown in the console, never sent
     # ews = sent from the shared Outlook mailbox over Exchange Web Services (as the Genie bots do)
-    notify_provider: Literal["none", "log", "graph", "ews"] = "log"
+    notify_provider: Literal["none", "log", "ews"] = "log"
     # ── Exchange Web Services (notify_provider=ews) – username/password normally from Genie Auth passkeys ──
     ews_endpoint: str = ""  # "Email endpoint", e.g. https://mail.<company>/EWS/Exchange.asmx (blank = autodiscover)
     ews_mailbox: str = ""  # "Email mail id" – the shared mailbox the mail is sent from
@@ -242,13 +242,6 @@ class Settings(BaseSettings):
     ews_username: str = ""
     ews_password: SecretStr | None = None  # never in .env: GENIE_PASSKEYS={"ews_password": "<passkey>"}
     ews_timeout_s: int = 30
-    graph_tenant_id: str = ""
-    graph_client_id: str = ""
-    graph_client_secret: SecretStr | None = None  # Entra app secret – service env / credential store only
-    graph_sender: str = ""  # shared mailbox the service sends from, e.g. genie-support@<company>
-    graph_authority: str = "https://login.microsoftonline.com"
-    graph_base_url: str = "https://graph.microsoft.com/v1.0"
-    graph_timeout_s: float = 20.0
     # Who gets mail: DEV – only the Genie team mailbox (user mails are previews); UAT – the team mailbox + the UAT test
     # users below (everyone else: preview); PROD (and the pilot) – the team mailbox + the real users.
     uat_test_users: list[str] = []  # UAT only: employee numbers and/or e-mail addresses of the testers
@@ -262,10 +255,9 @@ class Settings(BaseSettings):
     console_base_url: str = ""  # links in emails, e.g. https://genie-ai-uat.<company>
 
     # ── User directory: employee number (AD login) → email ────────────────────────
-    # ews = look the employee number up in the company directory through the shared-mailbox account (no Graph app)
-    directory_provider: Literal["none", "static", "graph", "ews"] = "none"
+    # ews = look the employee number up in the company directory through the shared-mailbox account
+    directory_provider: Literal["none", "static", "ews"] = "none"
     directory_static_file: Path | None = None  # YAML {user_id: {email, name}} – kept outside Git
-    directory_graph_filter: str = "onPremisesSamAccountName eq '{user_id}'"
     directory_cache_hours: int = 24
 
     # ── Pilot (W6) ─────────────────────────────────────────────────────────────────
@@ -359,7 +351,7 @@ class Settings(BaseSettings):
         if self.notify_redirect_to:
             logging.getLogger(__name__).warning("GENIE_NOTIFY_REDIRECT_TO is no longer used – remove it")
         # UAT emails real people only from its tester list; DEV never emails users, PROD emails everyone
-        if self.env == "uat" and self.notify_provider in ("graph", "ews") and not self.test_users:
+        if self.env == "uat" and self.notify_provider == "ews" and not self.test_users:
             raise RuntimeError("UAT with real email needs GENIE_UAT_TEST_USERS (employee numbers or e-mails of the testers)")
         if self.env != "dev" and self.auth_mode == "dev":
             raise RuntimeError("UAT/PROD need GENIE_AUTH_MODE=login or trusted_header (the dev sign-in stub trusts anyone)")

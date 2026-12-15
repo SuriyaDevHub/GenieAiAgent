@@ -130,12 +130,12 @@ def readiness(live: bool = False) -> list[dict]:
 
     out.append(_c("Jira", "Jira integration", "ok" if s.jira_enabled else "warn",
                   f"{s.jira_base_url} · {s.jira_project_key} · {s.jira_create_mode}" if s.jira_enabled else "off – L2 records keys by hand"))
-    out.append(_c("Email", "Email provider", "ok" if s.notify_provider in ("graph", "ews") else "warn",
-                  {"graph": f"Microsoft Graph from {s.graph_sender}", "ews": "Exchange (EWS) from the shared mailbox",
+    out.append(_c("Email", "Email provider", "ok" if s.notify_provider == "ews" else "warn",
+                  {"ews": "Exchange (EWS) from the shared mailbox",
                    "log": "log only – nothing is sent", "none": "off"}[s.notify_provider]))
     out.append(_c("Email", "Prod Support mailbox", "ok" if s.prod_support_email else "fail", s.prod_support_email or "GENIE_PROD_SUPPORT_EMAIL not set"))
     if s.env == "uat":
-        out.append(_c("Email", "UAT test users", "ok" if s.test_users or s.notify_provider not in ("graph", "ews") else "fail",
+        out.append(_c("Email", "UAT test users", "ok" if s.test_users or s.notify_provider != "ews" else "fail",
                       ", ".join(s.test_users) or "GENIE_UAT_TEST_USERS empty"))
     out.append(_c("Email", "User directory", "ok" if s.directory_provider != "none" else "warn",
                   s.directory_provider if s.directory_provider != "none" else "off – users get no email"))
@@ -168,14 +168,6 @@ def readiness(live: bool = False) -> list[dict]:
                 out.append(_c("Email", "Exchange (EWS) sign-in", "ok", "shared mailbox resolved"))
             except IntegrationError as e:
                 out.append(_c("Email", "Exchange (EWS) sign-in", "fail", str(e)))
-        if s.notify_provider == "graph":
-            from genie_ai.connectors import graph
-
-            try:
-                graph.check_signin()
-                out.append(_c("Email", "Microsoft Entra sign-in", "ok", "token issued"))
-            except IntegrationError as e:
-                out.append(_c("Email", "Microsoft Entra sign-in", "fail", str(e)))
         if s.directory_provider != "none" and s.pilot_users:
             from genie_ai.notify import directory
 

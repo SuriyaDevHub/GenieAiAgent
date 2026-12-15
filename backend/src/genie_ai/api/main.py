@@ -61,7 +61,7 @@ async def lifespan(_: FastAPI):
         except Exception:  # noqa: BLE001 – S3 down at start: the next status change publishes it
             pass
         poller.start()
-    if settings.intake_enabled or settings.jira_enabled or settings.notify_provider in ("graph", "ews"):
+    if settings.intake_enabled or settings.jira_enabled or settings.notify_provider == "ews":
         worker.start()  # Jira tickets, emails, Jira status sync – also when logs are only fetched by hand
     yield
     poller.stop()

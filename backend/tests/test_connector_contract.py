@@ -26,13 +26,13 @@ def test_contract_check_reports_a_broken_connector(monkeypatch):
 
 
 def test_startup_refuses_broken_connectors(monkeypatch):
-    from genie_ai.connectors import graph
+    from genie_ai.connectors import sso
 
-    monkeypatch.delattr(graph, "check_signin")
+    monkeypatch.delattr(sso, "authenticate")
     from fastapi.testclient import TestClient
 
     from genie_ai.api.main import create_app
 
-    with pytest.raises(RuntimeError, match="check_signin"):
+    with pytest.raises(RuntimeError, match="authenticate"):
         with TestClient(create_app()):
             pass

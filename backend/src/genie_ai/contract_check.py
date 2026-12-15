@@ -17,7 +17,6 @@ CONTRACT: dict[str, dict[str, list[str]]] = {
     "embeddings": {"get_embedder": ["settings"]},
     "llm": {"ChatClient": ["settings"]},
     "jira": {"JiraClient": []},
-    "graph": {"send_mail": ["to", "subject", "html"], "find_user": ["odata_filter"], "check_signin": []},
     "http": {"make_client": ["timeout"], "safe_error": ["service", "r"]},
     "sso": {"authenticate": ["username", "password"]},
     "genie_auth": {"get_genie_auth_client": ["settings", "psid"], "clear_genie_auth_cache": []},

@@ -52,14 +52,12 @@ response was lost is never created twice.
 3. Set `GENIE_JIRA_BASE_URL`, `GENIE_JIRA_PROJECT_KEY`, `GENIE_JIRA_ISSUE_TYPE`, then **Test Jira connection**.
 4. Optional: `GENIE_JIRA_PRIORITY_URGENT`, `GENIE_JIRA_COMPONENTS`.
 
-### Microsoft 365 email (Graph)
-1. Entra ID app registration (needs a tenant admin): application permission **Mail.Send**; restrict it to the
-   sender mailbox with an *application access policy* so the app cannot send as anyone else.
-2. Shared mailbox to send from, e.g. a Genie support no-reply mailbox → `GENIE_GRAPH_SENDER`.
-3. `GENIE_GRAPH_TENANT_ID`, `GENIE_GRAPH_CLIENT_ID`; client secret → `GENIE_GRAPH_CLIENT_SECRET` in the service
-   environment. Rotate before it expires.
-4. `GENIE_NOTIFY_PROVIDER=log` first: emails appear in **Notifications** with a preview but are not sent. Switch to
-   `graph` once the content is approved.
+### Email (shared Outlook mailbox over EWS)
+1. The shared mailbox and service account the Genie bots already use for `SendMail`.
+2. `GENIE_EWS_ENDPOINT` (blank = autodiscover), `GENIE_EWS_MAILBOX`, `GENIE_EWS_DOMAIN`; username and password from
+   Genie Auth passkeys (`ews_username`, `ews_password`).
+3. `GENIE_NOTIFY_PROVIDER=log` first: emails appear in **Notifications** with a preview but are not sent. Switch to
+   `ews` once the content is approved. Microsoft Graph is no longer supported.
 
 ### Who receives mail in each environment
 
@@ -75,8 +73,8 @@ Subjects outside PROD are prefixed `[DEV]` / `[UAT]`. The old `GENIE_NOTIFY_ALLO
 
 ### Employee number → email
 * `static` (POC): a YAML file outside Git, `<employee no>: {email: ..., name: ...}`, for the 10 pilot users.
-* `graph`: needs **User.Read.All** on the same app. Filter `onPremisesSamAccountName eq '{user_id}'` by default
-  (AD login = employee number); change `GENIE_DIRECTORY_GRAPH_FILTER` if the number is held in `employeeId`.
+* Console users: the `mail` value of the sign-in token is stored at login and always wins.
+* `ews`: bot users (who never sign in) are looked up in the Exchange directory with the shared mailbox account.
   Exactly one match is required – the service never guesses a recipient. Results are cached for 24 h.
 
 ## 4. Open questions

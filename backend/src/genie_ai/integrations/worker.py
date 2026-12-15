@@ -60,7 +60,7 @@ class IntegrationWorker:
         while not self._stop.is_set():
             try:
                 self.run_once()
-            except Exception as e:  # noqa: BLE001 – Jira / Graph down: retry next tick
+            except Exception as e:  # noqa: BLE001 – Jira / Exchange down: retry next tick
                 self.status["last_error"] = f"{type(e).__name__}: {str(e)[:300]}"
                 log.warning("integration worker: %s", self.status["last_error"])
             self._stop.wait(TICK_S)

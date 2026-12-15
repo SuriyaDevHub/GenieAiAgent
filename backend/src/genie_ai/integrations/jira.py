@@ -504,6 +504,9 @@ def create_known_issue_ticket(ki_id: int, actor: str, regression_of: str = "") -
     with session_scope() as db:
         mark_layout(db, key, bot=fields["summary"].split(" - ")[0], signature=f"ki-{ki_id}", summary=fields["summary"])
         audit(db, actor, "jira.raised", "known_issue", ki_id, jira_key=key)
+    from genie_ai.notify import events
+
+    events.known_issue_ticket_raised(ki_id, key, regression_of)  # the Genie team hears about every new ticket
     return key
 
 

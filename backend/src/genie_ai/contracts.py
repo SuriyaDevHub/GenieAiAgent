@@ -19,7 +19,7 @@ import numpy as np
 
 # ── errors (messages must be safe to show: no secrets, no response bodies) ─────────────
 class IntegrationError(Exception):
-    """Jira, Microsoft Graph, S3 and other integrations: a safe, short message for the console."""
+    """Jira, Exchange, S3 and other integrations: a safe, short message for the console."""
 
 
 class AiAuthError(RuntimeError):
