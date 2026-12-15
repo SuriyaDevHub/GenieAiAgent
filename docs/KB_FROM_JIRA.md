@@ -116,7 +116,7 @@ unknown), the AI is asked once for: likely root cause, workaround to unblock the
 and what to check first. Input: the masked error, stack, last log lines, the diagnosis, Tier A past fixes for similar
 problems and the exception glossary.
 
-- Shown to L2 only (admin / manager) in the incident's right-hand column, with **Suggest again**; also added to the
-  Jira ticket's AI-RCA section as “not verified”. Never sent to users and never a verified fix.
+- Shown to L2 only (admin / manager) in the incident's right-hand column, with **Suggest again**. Never added to Jira
+  (the AI-RCA section was dropped in Dec 2026). Never sent to users and never a verified fix.
 - Same guardrails as diagnosis: leak gate before and after the call, JSON answer, at most 20 % of the daily AI token
   cap, one suggestion per incident unless L2 asks again. Cost is about $0.001 per incident.

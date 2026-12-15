@@ -8,7 +8,7 @@ interface Status {
   env: string;
   jira: { enabled: boolean; base_url: string; project: string; auth: string; credentials_set: boolean;
           epic: string; epic_link_field: string; username: string; create_mode: string;
-          link_duplicates: boolean; attach_raw_log: boolean; add_watcher: boolean; sync_interval_s: number;
+          link_duplicates: boolean; add_watcher: boolean; sync_interval_s: number;
           tickets: Record<string, number>; failed_requests: number };
   email: { provider: string; sender: string; configured: boolean; env: string; test_users: string[]; prod_support_email: string; endpoint?: string; cc?: string[]; outbox: Record<string, number> };
   directory: { provider: string; cache_hours: number };
@@ -103,7 +103,6 @@ export default function Integrations() {
             <tr><th>Login</th><td>{s.jira.auth === "pat" ? "Personal access token" : `Username + password${s.jira.username ? ` (${s.jira.username})` : ""}`} · {s.jira.credentials_set ? "set" : <Badge color="danger">missing</Badge>}</td></tr>
             <tr><th>Creating tickets</th><td>{s.jira.create_mode === "auto" ? "Automatically after the user submits" : "After Genie L2 approves in the console"}</td></tr>
             <tr><th>Link duplicates</th><td>{yes(s.jira.link_duplicates)}</td></tr>
-            <tr><th>Attach unmasked log</th><td>{yes(s.jira.attach_raw_log)}</td></tr>
             <tr><th>User as watcher</th><td>{yes(s.jira.add_watcher)}</td></tr>
             <tr><th>Status sync</th><td>every {Math.round(s.jira.sync_interval_s / 60)} min</td></tr>
           </tbody></table>

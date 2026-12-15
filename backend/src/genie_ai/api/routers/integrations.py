@@ -43,7 +43,7 @@ def status() -> dict:
                  "username": _shown(s, "jira_username") if s.jira_auth == "basic" else "",
                  "credentials_set": bool(s.jira_pat if s.jira_auth == "pat" else s.jira_password),
                  "create_mode": s.jira_create_mode, "link_duplicates": s.jira_link_duplicates,
-                 "attach_raw_log": s.jira_attach_raw_log, "add_watcher": s.jira_add_watcher,
+                 "add_watcher": s.jira_add_watcher,
                  "sync_interval_s": s.jira_sync_interval_s, "tickets": tickets, "failed_requests": failed_requests},
         "email": {"provider": s.notify_provider,
                   "sender": _shown(s, "ews_mailbox") if s.notify_provider == "ews" else "",
@@ -213,7 +213,6 @@ def ticket_preview(incident_id: int) -> dict:
         "components": [c["name"] for c in fields.get("components", [])],
         "epic": s.jira_epic_key,
         "unmask_types": s.jira_unmask_types,
-        "attach_raw_log": s.jira_attach_raw_log,
     }
 
 

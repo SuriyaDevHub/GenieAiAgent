@@ -207,6 +207,7 @@ const OUTCOME: Record<string, string> = {
   success: "Rerun succeeded – the advice fixed it",
   failed: "Rerun failed again – the advice did not fix it",
   not_rerun: "No rerun – closed automatically",
+  clean_run: "Task ran cleanly – not counted as proof (the user had not seen the advice, or L2 has a ticket)",
 };
 
 function FollowUp({ detail }: { detail: Detail }) {
@@ -295,7 +296,7 @@ const TRIGGER: Record<string, string> = {
 type Preview = {
   draft: boolean; recommended: boolean; duplicate_of: string | null; project: string; issue_type: string;
   jira_enabled: boolean; summary: string; description: string; labels: string[]; priority: string;
-  components: string[]; unmask_types: string[]; attach_raw_log: boolean; epic: string;
+  components: string[]; unmask_types: string[]; epic: string;
 };
 
 function TicketPreview({ detail }: { detail: Detail }) {
@@ -338,7 +339,7 @@ function TicketPreview({ detail }: { detail: Detail }) {
           <MessageBar intent="info" style={{ marginTop: 8 }}><MessageBarBody>
             This preview keeps everything masked. In the real ticket the failed items' business ids
             ({v.unmask_types.join(", ") || "none"}) are shown with their real values from the raw log (decision D-16);
-            all other personal data stays masked{v.attach_raw_log ? ", and the raw log is attached" : ""}.
+            all other personal data stays masked. No log lines go to Jira – L2 opens the logs from the console links.
           </MessageBarBody></MessageBar>
           <div className="row" style={{ marginTop: 8 }}>
             <Button onClick={copy}>{copied ? "Copied" : "Copy summary + description"}</Button>

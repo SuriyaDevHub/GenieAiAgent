@@ -110,8 +110,6 @@ def test_l2_suggestion_is_masked_advice(monkeypatch, client):
     # stored: asking again without force does not call the AI
     client.post(f"/api/v1/incidents/{inc.id}/l2-suggestion")
     assert len(prompts) == 1
-    from genie_ai.db import Incident
-    from genie_ai.integrations.jira import _ai_rca
-
-    with session_scope() as s:
-        assert "AI suggestion for L2" in _ai_rca(s.get(Incident, inc.id))
+    # console only: the Jira ticket carries no AI analysis
+    preview = client.get(f"/api/v1/incidents/{inc.id}/ticket-preview").json()
+    assert "AI suggestion" not in preview["description"] and "AI-RCA" not in preview["description"]

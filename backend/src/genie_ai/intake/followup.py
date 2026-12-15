@@ -19,7 +19,7 @@ from genie_ai.masking.masker import get_masker
 
 log = logging.getLogger(__name__)
 MAX_DOC_BYTES = 64 * 1024
-OUTCOME_RESULTS = {"success", "failed", "not_rerun"}
+OUTCOME_RESULTS = {"success", "failed", "not_rerun", "clean_run"}
 
 
 def apply_outcome(doc: dict, actor: str = "guard") -> int | None:
@@ -39,6 +39,11 @@ def apply_outcome(doc: dict, actor: str = "guard") -> int | None:
                        "exit_code": doc.get("exit_code"), "at": utcnow().isoformat()}
         from genie_ai.intake import lifecycle
 
+        if result == "clean_run":  # the task ran cleanly, but it proves nothing about the advice
+            if inc.state in ("DIAGNOSED", "AWAITING_RERUN") and not lifecycle._with_l2(s, inc):
+                inc.state, inc.closed_reason, inc.closed_at = "CLOSED", lifecycle.CLEAN_RUN, utcnow()
+            audit(s, actor, "incident.outcome", "incident", inc.id, result=result, trigger=inc.outcome["trigger"])
+            return inc.id
         if inc.state not in ("TICKET_REQUESTED", "TICKET_RAISED", "CLOSED"):
             inc.state = {"success": "RESOLVED", "failed": "FIX_FAILED"}.get(result, inc.state)
         elif result == "failed" and lifecycle.reopen_allowed(inc):  # closed by hand too early: the advice did not work

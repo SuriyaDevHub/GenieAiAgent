@@ -153,12 +153,12 @@ def test_ticket_created_linked_synced_and_users_told(services, monkeypatch):
     f = created["fields"]
     assert f["summary"] == f"{bot} - We could not identify the cause" and f["project"] == {"key": "GEN"}
     assert f["labels"] == ["GENIE-AI-Support"]
-    for h in ("Problem statement", "AI-RCA", "L1 Resolution Provided", "Users Affected", "Log File Path(s)",
+    for h in ("Problem statement", "L1 Resolution Provided", "Users Affected", "Log File Path(s)",
               "L2 RCA", "L2 Resolution"):
         assert f"h3. {h}:" in f["description"]
     assert "*1 user*" in f["description"] and "u1" not in f["description"]  # users as a count only
     # D-16: the failed item's ISIN is real in Jira (log + comments); other personal data stays masked
-    assert f["description"].count("US0378331005") >= 2
+    assert f["description"].count("US0378331005") >= 1 and "Log excerpt" not in f["description"]  # error line only
     assert "jane.doe@example.com" not in f["description"] and "john.roe@example.com" not in f["description"]
     assert "US0378331005" not in f["summary"]
     assert f"incidents/incoming/{first}/log.txt" not in f["description"]  # S3 names carry employee numbers
@@ -346,7 +346,8 @@ def test_ticket_preview_stays_masked_and_simulate_requests_it(services):
         assert "h3. Problem statement:" in p["description"] and "h3. L2 Resolution:" in p["description"]
         assert p["labels"] == ["GENIE-AI-Support"] and f"Genie reference: R-{run_id}"[:30] in p["description"]
         body = p["summary"] + p["description"]
-        assert "US0378331005" not in body and "jane.doe" not in body and "<ISIN_" in body  # preview never unmasks
+        assert "US0378331005" not in body and "jane.doe" not in body and "<ISIN" in body  # preview never unmasks
+        assert "Log excerpt" not in body and "AI-RCA" not in body and "Rerun after" not in body  # no logs, no AI
         assert c.post(f"/api/v1/intake/simulate-submission/{inc_id}").status_code == 200
         assert c.get(f"/api/v1/incidents/{inc_id}/ticket-preview").json()["draft"] is False
     with session_scope() as s:  # leave nothing pending for the other tests

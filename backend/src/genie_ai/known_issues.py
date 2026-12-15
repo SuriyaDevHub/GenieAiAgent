@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import numpy as np
 from sqlalchemy import func, select
@@ -657,14 +657,24 @@ def digest(client=None) -> dict:
                               .where(Incident.known_issue_id == ki_id,
                                      Incident.created_at > (last or utcnow() - timedelta(days=36500)))).all()
             total = _stats(db, ki_id)
-        if not rows:
+            since = (_aware(last) if last else None)
+            clean = {u for u, o in db.execute(select(Run.user_id, Incident.outcome).join(Run, Run.run_id == Incident.run_id)
+                                              .where(Incident.known_issue_id == ki_id))
+                     if (o or {}).get("result") == "clean_run" and (o or {}).get("at")
+                     and (since is None or datetime.fromisoformat(o["at"]) > since)}
+        if not rows and not clean:
             continue
         users = len({u for _, u, _ in rows if u})
         tasks = sorted({t for t, _, _ in rows if t})
-        text = (f"Genie AI Support Service – update on this known issue: {len(rows)} more failed run(s) since the last "
-                f"update, {users} user(s)" + (f", task(s): {', '.join(tasks)}" if tasks else "") +
-                f". Total so far: {total['runs']} runs, {total['users']} users. Affected users were told this is a known "
-                f"issue and that L2 is working on it.")
+        parts = ["Genie AI Support Service – update on this known issue:"]
+        if rows:
+            parts.append(f"{len(rows)} more failed run(s) since the last update, {users} user(s)"
+                         + (f", task(s): {', '.join(tasks)}" if tasks else "") + ".")
+        if clean:
+            parts.append(f"{len(clean)} affected user(s) have since run the task cleanly.")
+        parts.append(f"Total so far: {total['runs']} runs, {total['users']} users. Affected users were told this is a "
+                     "known issue and that L2 is working on it.")
+        text = " ".join(parts)
         try:
             if client is None:
                 from genie_ai.connectors.jira import JiraClient

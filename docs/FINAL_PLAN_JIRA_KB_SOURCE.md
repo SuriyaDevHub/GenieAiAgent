@@ -29,8 +29,8 @@ a regression adds ` (regression of GIAT-77)` at the end.
 h3. Problem statement:
 <error, last step, failed items – masked except real ISIN/SEDOL/CUSIP/trade/account IDs (D-16)>
 
-h3. AI-RCA:
-<root cause from the rule / KB / AI, its category, confidence and "Answered by: …" (see C)>
+(Dec 2026: the AI-RCA section and the log excerpt were removed – no AI analysis and no log lines go to Jira.
+Older tickets that still have an AI-RCA heading keep updating; that section is left as it is.)
 
 h3. L1 Resolution Provided:
 <the steps the user was shown, or L2's workaround for a known issue>

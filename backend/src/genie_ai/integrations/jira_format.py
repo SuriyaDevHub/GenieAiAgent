@@ -3,13 +3,14 @@
     Summary:  <Bot> - <Task> - <one-line issue>
     Labels:   GENIE-AI-Support (+ KI-<n> when the ticket belongs to a known issue)
     Description, in this order:
-        Problem statement / AI-RCA / L1 Resolution Provided / Users Affected / Log File Path(s) / L2 RCA / L2 Resolution
+        Problem statement / L1 Resolution Provided / Users Affected / Log File Path(s) / L2 RCA / L2 Resolution
         ----
         Genie reference: KI-12 | R-<run>      (lets the service find its own ticket again without extra labels)
 
-The service owns the first five sections. L2 owns "L2 RCA" and "L2 Resolution" – the service never writes them after
+No log lines and no AI analysis go to Jira (the AI-RCA section was dropped in Dec 2026; tickets created with it keep
+updating – that old section is left exactly as it is). The service owns the first four sections. L2 owns "L2 RCA" and "L2 Resolution" – the service never writes them after
 creation. When more incidents join a ticket, merge() rewrites only Users Affected and Log File Path(s) (and the first
-three while they are still empty) and keeps every other character of the description as it is in Jira.
+two while they are still empty) and keeps every other character of the description as it is in Jira.
 
 Users are shown as counts only (user IDs stay in the console); log paths are console links because the S3 file names
 start with the employee number.
@@ -30,7 +31,6 @@ MAX_LOG_LINES = 50
 
 SECTIONS: list[tuple[str, str]] = [
     ("problem", "Problem statement"),
-    ("ai_rca", "AI-RCA"),
     ("l1", "L1 Resolution Provided"),
     ("users", "Users Affected"),
     ("logs", "Log File Path(s)"),
@@ -38,10 +38,12 @@ SECTIONS: list[tuple[str, str]] = [
     ("l2_fix", "L2 Resolution"),
 ]
 ALWAYS = {"users", "logs"}  # rewritten on every update
-IF_EMPTY = {"problem", "ai_rca", "l1"}  # filled only while still empty
+IF_EMPTY = {"problem", "l1"}  # filled only while still empty
 L2_OWNED = {"l2_rca", "l2_fix"}  # never written after creation
-_HEAD = re.compile(r"(?im)^h3\.\s*(" + "|".join(re.escape(t) for _, t in SECTIONS) + r")\s*:\s*$")
-_TITLE_TO_ID = {t.lower(): i for i, t in SECTIONS}
+LEGACY = {"ai_rca": "AI-RCA"}  # older tickets: recognised and kept, never written
+_HEAD = re.compile(r"(?im)^h3\.\s*(" + "|".join(re.escape(t) for _, t in [*SECTIONS, *LEGACY.items()]) + r")\s*:\s*$")
+_TITLE_TO_ID = {t.lower(): i for i, t in [*SECTIONS, *LEGACY.items()]}
+_TITLES = dict([*SECTIONS, *LEGACY.items()])
 FOOTER_RE = re.compile(r"\n-{4,}\s*\nGenie reference:[^\n]*\s*$")
 
 
@@ -77,9 +79,12 @@ def parse(description: str) -> dict[str, str] | None:
     text = description or ""
     heads = list(_HEAD.finditer(text))
     found = [_TITLE_TO_ID[m.group(1).lower()] for m in heads]
-    if [s for s, _ in SECTIONS if s in found] != [s for s, _ in SECTIONS] or len(found) != len(SECTIONS):
+    current = [f for f in found if f not in LEGACY]
+    if current != [s for s, _ in SECTIONS] or len(set(found)) != len(found):
         return None
-    bodies: dict[str, str] = {"_lead": text[: heads[0].start()]}
+    if "ai_rca" in found and found.index("ai_rca") != 1:  # the old layout had it right after the problem
+        return None
+    bodies: dict[str, str] = {"_lead": text[: heads[0].start()], "_order": found}  # type: ignore[dict-item]
     for n, m in enumerate(heads):
         stop = heads[n + 1].start() if n + 1 < len(heads) else len(text)
         bodies[_TITLE_TO_ID[m.group(1).lower()]] = text[m.end():stop]
@@ -97,12 +102,12 @@ def merge(current: str, new: dict[str, str]) -> str | None:
     if bodies is None:
         return None
     out = [bodies["_lead"]]
-    for sid, title in SECTIONS:
-        body = bodies[sid]
+    for sid in bodies["_order"]:
+        title, body = _TITLES[sid], bodies[sid]
         footer = FOOTER_RE.search(body)
         tail = footer.group(0) if footer else ""
         core = body[: footer.start()] if footer else body
-        if sid in ALWAYS or (sid in IF_EMPTY and _empty(core)):
+        if sid not in LEGACY and (sid in ALWAYS or (sid in IF_EMPTY and _empty(core))):
             if new.get(sid):
                 core = "\n" + new[sid].strip() + "\n\n"
         out.append(f"h3. {title}:" + core + tail)

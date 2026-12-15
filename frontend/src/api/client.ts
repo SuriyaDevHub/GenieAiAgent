@@ -161,7 +161,7 @@ export interface NotificationItem {
   sent_at: string | null; body_html?: string;
 }
 
-export interface Outcome { result: "success" | "failed" | "not_rerun"; rerun_run_id: string | null; trigger: string;
+export interface Outcome { result: "success" | "failed" | "not_rerun" | "clean_run"; rerun_run_id: string | null; trigger: string;
                            exit_code: number | null; at: string }
 
 export interface QueueItem extends IncidentSummary {

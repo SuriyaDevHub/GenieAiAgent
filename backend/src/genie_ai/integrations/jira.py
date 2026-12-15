@@ -112,41 +112,14 @@ def _problem(inc: Incident, run: Run | None, real, comments: str, unmask, previe
         f"*Last step:* {_inline(run.last_step if run else '')} | "
         f"*Write step reached:* {'yes' if run and run.write_step_reached else 'no'}",
     ]
-    if inc.outcome and inc.outcome.get("result"):
-        lines.append(f"*Rerun after the L1 advice:* {_inline(inc.outcome['result'])}")
+    out = inc.outcome or {}
+    if out.get("result") == "failed" and out.get("at"):  # happened before the ticket – a fact that cannot go stale
+        lines.append(f"*L1 advice already tried:* the user reran the task on {_inline(str(out['at'])[:10])} "
+                     "and it failed again with the same error.")
     if comments:
         lines += ["*User comments:*", _block(comments)]
-    excerpt = (inc.evidence or {}).get("log_excerpt") or []
-    if excerpt:
-        lines += ["*Log excerpt*" + (" (failed item identifiers shown; other personal data masked):" if unmask
-                                     else " (personal data masked):"),
-                  _block("\n".join(f"{x.get('line')}  {x.get('level', '')}  {real(x.get('text', ''))}" for x in excerpt[-40:]))]
-    return "\n".join(lines)
-
-
-def _ai_rca(inc: Incident) -> str:
-    from genie_ai.intake.processor import answered_by
-
-    d = inc.decision or {}
-    who = d.get("answered_by") or answered_by(inc.source, d.get("kb_key", ""))
-    lines = [f"*Category:* {CATEGORY_LABEL.get(inc.category, inc.category)} | *Answered by:* {_inline(who)}"
-             + (f" | *Rule:* {_inline(inc.rule_id)}" if inc.rule_id else "")
-             + (f" | *Confidence:* {inc.confidence:.2f}" if inc.source in ("ai", "ai_reuse", "kb", "history") else "")]
-    if d.get("technical_summary"):
-        lines.append(_inline(d["technical_summary"], 1500))
-    if d.get("trace"):
-        lines.append("_How it was answered:_ " + _inline(" → ".join(d["trace"]), 800))
-    if inc.source in ("ai", "ai_reuse"):
-        lines.append("_AI suggestion – not verified by L2._")
-    sug = d.get("l2_suggestion") or {}
-    if sug:
-        lines.append("*AI suggestion for L2* (not verified, confidence {:.2f}):".format(float(sug.get("confidence", 0))))
-        for label, key in (("Likely root cause", "likely_root_cause"), ("Workaround", "workaround"),
-                           ("Permanent fix", "permanent_fix")):
-            if sug.get(key):
-                lines.append(f"* *{label}:* {_inline(sug[key], 600)}")
-        if sug.get("checks"):
-            lines.append("* *Check first:* " + _inline("; ".join(sug["checks"]), 600))
+    # No log lines here: the logs are reached through "Log File Path(s)" (console links). Rerun results are added
+    # as Jira comments when they happen (rerun_comment), so this snapshot never goes stale.
     return "\n".join(lines)
 
 
@@ -173,7 +146,7 @@ def build_fields(inc: Incident, run: Run | None, tr: TicketRequest, preview: boo
     title = d.get("title") or inc.exception_type or "Bot failure"
     members = members_for([inc.id]) or [jf.Member(inc.id or 0, inc.created_at or utcnow(),
                                                   getattr(tr, "user_id", "") or (run.user_id if run else ""), inc.task or "")]
-    sections = {"problem": _problem(inc, run, real, comments, unmask, preview), "ai_rca": _ai_rca(inc),
+    sections = {"problem": _problem(inc, run, real, comments, unmask, preview),
                 "l1": _l1(inc), "users": jf.users_section(members), "logs": jf.logs_section(members)}
     fields: dict = {
         "project": {"key": s.jira_project_key},
@@ -283,11 +256,6 @@ def process_request(tr_id: int, actor: str = "system") -> dict:
                 key = find_by_reference(client, jf.reference(run_id=inc.run_id)) or ""
             key = key or client.create(build_fields(inc, run, tr))
             status = "raised"
-            if s.jira_attach_raw_log and raw_log_key(run):
-                try:
-                    client.attach(key, f"{inc.run_id}.log", raw_log_store(run).get(raw_log_key(run), s.intake_max_log_bytes))
-                except Exception as e:  # noqa: BLE001 – ticket exists; the attachment is a bonus
-                    log.warning("attachment for %s failed: %s", key, type(e).__name__)
         if s.jira_add_watcher and tr.user_id:
             try:
                 client.add_watcher(key, tr.user_id)
@@ -452,7 +420,7 @@ def known_issue_sections(ki_id: int) -> tuple[dict, dict, Incident, Run | None]:
         f"*Bot:* {_inline(info['bot'])} | *Tasks:* {_inline(', '.join(info['tasks']) or '–')}",
         f"*Error:* {_inline(info['exception_type'])} – {_inline(info['error_message'], 800)}",
         "*Latest run:*", _problem(ex, run, real, "", unmask, False)])
-    sections = {"problem": problem, "ai_rca": _ai_rca(ex), "l1": _l1(ex, workaround),
+    sections = {"problem": problem, "l1": _l1(ex, workaround),
                 "users": jf.users_section(members), "logs": jf.logs_section(members)}
     return sections, info, ex, run
 

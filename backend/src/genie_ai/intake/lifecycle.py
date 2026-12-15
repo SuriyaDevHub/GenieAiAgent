@@ -24,6 +24,7 @@ WAIT_DAYS = 2
 WAITING = ("AWAITING_RERUN", "TICKET_RESOLVED")
 CHECKABLE = ("DIAGNOSED", "AWAITING_RERUN", "TICKET_RESOLVED", "CLOSED")  # states the next run can still settle
 NO_RERUN = f"No rerun within {WAIT_DAYS} days"
+CLEAN_RUN = "Clean run – the user had not seen the advice"  # DEV / shadow: not proof that the advice worked
 STATUS_BUCKETS = {
     "open": ("DIAGNOSED", "FIX_FAILED", "TICKET_REQUESTED", "TICKET_RAISED"),
     "waiting": WAITING,
@@ -151,6 +152,18 @@ def expire_waiting(now: datetime | None = None) -> int:
     return n
 
 
+def _with_l2(s, inc: Incident) -> bool:
+    """The incident belongs to an open L2 ticket (its own or its known issue's)."""
+    from genie_ai.db import KnownIssue, TicketRequest
+
+    if inc.known_issue_id:
+        ki = s.get(KnownIssue, inc.known_issue_id)
+        if ki is not None and ki.jira_key and ki.status == "confirmed":
+            return True
+    return bool(s.scalar(select(TicketRequest.id).where(TicketRequest.incident_id == inc.id,
+                                                       TicketRequest.jira_key != "").limit(1)))
+
+
 def advice_reaches_users() -> bool:
     """Only then can a failed rerun mean "the advice did not fix it"."""
     from genie_ai import pilot
@@ -182,6 +195,45 @@ def repair_false_fix_failed() -> int:
             fixed += 1
     if fixed:
         log.info("repaired %d incidents wrongly marked 'Rerun failed'", fixed)
+    return fixed + repair_false_success()
+
+
+def repair_false_success() -> int:
+    """One-off at startup: a clean next run recorded as "the advice worked" although the user never saw the advice
+    (DEV / shadow), the run started before the advice existed, or an L2 ticket had already taken over."""
+    from genie_ai.db import AiSuggestion
+
+    fixed = 0
+    with session_scope() as s:
+        for inc in s.scalars(select(Incident).where(Incident.state.in_(["RESOLVED", "DIAGNOSED", "AWAITING_RERUN"]))):
+            out = inc.outcome or {}
+            if out.get("trigger") != "next log" or out.get("result") != "success":
+                continue
+            rerun = s.scalar(select(Run).where(Run.run_id == out.get("rerun_run_id"))) if out.get("rerun_run_id") else None
+            st = run_time(rerun.started_at, rerun.source_key or "") if rerun else None
+            ticketed = _with_l2(s, inc)
+            if st is not None and st > _aware(inc.created_at) and advice_reaches_users() and not ticketed:
+                continue  # a real rerun after advice the user saw
+            inc.outcome = {**out, "result": "clean_run"}
+            if ticketed:
+                inc.state = "DIAGNOSED" if inc.state == "RESOLVED" else inc.state
+            else:
+                inc.state, inc.closed_reason, inc.closed_at = "CLOSED", CLEAN_RUN, inc.closed_at or utcnow()
+            va = s.get(VerifiedAnswer, inc.signature) if inc.signature else None
+            if va is not None and (va.proven_count or 0) > 0 and (
+                    inc.source == "verified" or (va.approved_at and _aware(inc.created_at) <= _aware(va.approved_at))):
+                va.proven_count -= 1
+            for sug in s.scalars(select(AiSuggestion).where(AiSuggestion.signature == (inc.signature or ""))):
+                if inc.id in (sug.incident_ids or []):
+                    sug.incident_ids = [x for x in sug.incident_ids if x != inc.id]
+                    sug.proven_count = max(0, (sug.proven_count or 0) - 1)
+                    if not sug.incident_ids and sug.status == "pending":
+                        sug.status, sug.note = "rejected", "No real rerun proved it (repaired automatically)"
+            audit(s, "system", "incident.repair", "incident", inc.id,
+                  note="'Advice worked' undone: the user had not seen the advice, or L2 already had a ticket")
+            fixed += 1
+    if fixed:
+        log.info("repaired %d incidents wrongly marked 'advice worked'", fixed)
     return fixed
 
 
@@ -202,6 +254,7 @@ def settle_from_next_log(bot: str, task: str, user_id: str, run_id: str, started
         rows.sort(key=lambda ir: run_time(ir[1].started_at, ir[1].source_key or "") or datetime.min.replace(tzinfo=UTC),
                   reverse=True)
         prev = None
+        ticketed = False
         for i, r in rows:
             st = run_time(r.started_at, r.source_key or "")
             if not st or st >= started_at:
@@ -213,12 +266,22 @@ def settle_from_next_log(bot: str, task: str, user_id: str, run_id: str, started
                 break  # this run happened before the fix – it says nothing about the fix
             if started_at - anchor <= timedelta(days=WAIT_DAYS) and not (i.outcome or {}).get("result") \
                     and (i.state != "CLOSED" or reopen_allowed(i)):
-                prev = (i.run_id, i.signature)
+                prev = (i.run_id, i.signature, i.state)
+                ticketed = _with_l2(s, i)
             break
     if prev is None:
         return None
     if signature is None:
-        result = "success"
+        # The clean run proves the L1 advice only when the user saw it and no L2 ticket took over.
+        # TICKET_RESOLVED = L2's released fix is being checked: a clean run proves that fix.
+        if prev[2] == "TICKET_RESOLVED":
+            result = "success"
+        elif ticketed or not advice_reaches_users():
+            result = "clean_run"
+        else:
+            result = "success"
+    elif ticketed:
+        return None  # another occurrence of an issue L2 already has – counted on the ticket, not an advice failure
     elif signature == prev[1]:
         if not advice_reaches_users():
             return None  # DEV / shadow mode: the user never saw the advice, so a new failure says nothing about it

@@ -121,3 +121,53 @@ def test_startup_repair_undoes_false_rerun_failed():
     assert _state(first.id) == "FIX_FAILED"
     assert lifecycle.repair_false_fix_failed() >= 1
     assert _state(first.id) == "DIAGNOSED"
+
+
+def _outcome(inc_id):
+    with session_scope() as s:
+        i = s.get(Incident, inc_id)
+        return i.state, (i.outcome or {}).get("result"), i.closed_reason
+
+
+def test_dev_clean_run_is_not_proof_that_the_advice_worked():
+    t0 = utcnow().replace(microsecond=0)
+    first = _inc(bot="LC8", started=t0.isoformat())
+    assert lifecycle.settle_from_next_log("LC8", "Asset Addition", "90000001", rid(), t0 + timedelta(hours=1),
+                                          None) == first.id
+    state, result, reason = _outcome(first.id)
+    assert (state, result, reason) == ("CLOSED", "clean_run", lifecycle.CLEAN_RUN)
+
+
+def test_live_clean_run_proves_the_advice(monkeypatch):
+    monkeypatch.setattr(lifecycle, "advice_reaches_users", lambda: True)
+    t0 = utcnow().replace(microsecond=0)
+    first = _inc(bot="LC9", started=t0.isoformat())
+    lifecycle.settle_from_next_log("LC9", "Asset Addition", "90000001", rid(), t0 + timedelta(hours=1), None)
+    assert _outcome(first.id)[:2] == ("RESOLVED", "success")
+
+
+def test_clean_run_after_an_l2_ticket_is_not_advice_success(monkeypatch):
+    from genie_ai.db import TicketRequest
+
+    monkeypatch.setattr(lifecycle, "advice_reaches_users", lambda: True)
+    t0 = utcnow().replace(microsecond=0)
+    first = _inc(bot="LC10", started=t0.isoformat())
+    with session_scope() as s:
+        s.add(TicketRequest(incident_id=first.id, run_id=first.run_id, source="test", jira_key="GEN-777",
+                            status="raised"))
+    lifecycle.settle_from_next_log("LC10", "Asset Addition", "90000001", rid(), t0 + timedelta(hours=1), None)
+    state, result, _ = _outcome(first.id)
+    assert result == "clean_run" and state == "DIAGNOSED"  # L2 still owns it
+    with session_scope() as s:
+        for tr in s.query(TicketRequest).filter(TicketRequest.jira_key == "GEN-777"):
+            s.delete(tr)
+
+
+def test_startup_repair_undoes_false_advice_worked():
+    t0 = utcnow().replace(microsecond=0)
+    first = _inc(bot="LC11", started=t0.isoformat())
+    apply_outcome({"run_id": first.run_id, "result": "success", "rerun_run_id": rid(), "trigger": "next log"},
+                  actor="log")  # what the old code did in DEV
+    assert _state(first.id) == "RESOLVED"
+    assert lifecycle.repair_false_success() >= 1
+    assert _outcome(first.id) == ("CLOSED", "clean_run", lifecycle.CLEAN_RUN)

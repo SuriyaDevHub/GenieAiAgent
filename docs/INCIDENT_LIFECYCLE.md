@@ -55,3 +55,17 @@ The next log of the same bot, task and user (within 2 days) is treated as the re
 
 Incidents wrongly marked *Rerun failed* by older versions are put back to *Diagnosed* (or *Waiting for rerun* when
 L2 had decided) once at startup; each repair is in the Audit log.
+
+## Clean runs that prove nothing (Dec 2026)
+A clean next run of the same bot, task and user counts as **"the advice worked"** only when the user really saw
+the advice (UAT / pilot / PROD, not in shadow mode) and no L2 ticket has taken over. Otherwise it is recorded as
+**clean_run**:
+* DEV / shadow mode: the incident closes as *"Clean run – the user had not seen the advice"*. No "proven" count,
+  no AI rule suggestion.
+* The incident belongs to an open L2 ticket (its own or its known issue's): the incident stays with L2; the known
+  issue's daily Jira summary says how many affected users have since run the task cleanly. A new failure with the
+  same error is just another occurrence on that ticket, not "advice failed".
+* After a known issue's ticket is moved to Done, a clean run still confirms L2's fix as before.
+
+At startup the service repairs incidents an older release marked "advice worked" in these cases, and gives back
+the "proven" counts and AI suggestions they created (Audit log: `incident.repair`).
