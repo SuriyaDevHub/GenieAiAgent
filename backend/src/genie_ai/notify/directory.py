@@ -32,7 +32,13 @@ def lookup(user_id: str, *, refresh: bool = False) -> tuple[str, str] | None:
     """(email, display name) or None. Raises IntegrationError when the directory itself fails."""
     s = get_settings()
     user_id = (user_id or "").strip()
-    if not USER_ID_RE.match(user_id) or s.directory_provider == "none":
+    if not USER_ID_RE.match(user_id):
+        return None
+    with session_scope() as db:  # the address from the user's own sign-in token wins and does not expire
+        e = db.get(DirectoryEntry, user_id)
+        if e is not None and e.source == "sso" and e.found and e.email:
+            return e.email, e.display_name
+    if s.directory_provider == "none":
         return None
     if not refresh:
         with session_scope() as db:

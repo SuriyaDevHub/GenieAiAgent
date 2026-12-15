@@ -187,3 +187,42 @@ def test_user_ids_shown_to_l2_and_managers_only(client):
     found = c.get("/api/v1/incidents", params={"q": "90000042"}).json()["items"]
     assert [i["user_id"] for i in found] == ["90000042"]
     assert c.get(f"/api/v1/incidents/{found[0]['id']}").json()["user_id"] == "90000042"
+
+
+def test_client_credentials_are_sent_and_mail_claim_is_kept(monkeypatch):
+    """genie-client / genie-secret go with the user's password; the token's "mail" becomes the user's e-mail."""
+    from genie_ai.connectors import sso
+    from genie_ai.notify import directory
+
+    seen: dict = {}
+
+    def server(request: httpx.Request) -> httpx.Response:
+        seen["form"] = dict(x.split("=", 1) for x in request.content.decode().split("&"))
+        seen["auth"] = request.headers.get("Authorization", "")
+        return httpx.Response(200, json={"access_token": _jwt({"user_name": "90000077", "name": "Test User",
+                                                               "authorities": ["GG-GENIE-VIEW"],
+                                                               "mail": "test.user@example.com"})})
+
+    monkeypatch.setenv("GENIE_SSO_TOKEN_URL", "https://sso.test/oauth/token")
+    monkeypatch.setenv("GENIE_SSO_CLIENT_ID", "genie-client")
+    monkeypatch.setenv("GENIE_SSO_CLIENT_SECRET", "genie-secret")
+    get_settings.cache_clear()
+    set_test_transport(httpx.MockTransport(server))
+    try:
+        u = sso.authenticate("90000077", PASSWORD)
+        assert u.email == "test.user@example.com" and u.authorities == ["GG-GENIE-VIEW"]
+        assert seen["form"]["client_id"] == "genie-client" and seen["form"]["client_secret"] == "genie-secret"
+        monkeypatch.setenv("GENIE_SSO_CLIENT_AUTH", "basic")
+        get_settings.cache_clear()
+        sso.authenticate("90000077", PASSWORD)
+        assert "client_id" not in seen["form"]
+        assert base64.b64decode(seen["auth"].split()[1]).decode() == "genie-client:genie-secret"
+        from genie_ai.api.routers.auth import _remember_email
+
+        _remember_email(u)
+        assert directory.lookup("90000077") == ("test.user@example.com", "Test User")
+    finally:
+        set_test_transport(None)
+        for k in ("GENIE_SSO_TOKEN_URL", "GENIE_SSO_CLIENT_ID", "GENIE_SSO_CLIENT_SECRET", "GENIE_SSO_CLIENT_AUTH"):
+            monkeypatch.delenv(k, raising=False)
+        get_settings.cache_clear()

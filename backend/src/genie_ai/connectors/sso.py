@@ -3,6 +3,8 @@
 Contract (docs/CONNECTORS.md): authenticate(username, password) -> SsoUser, raising AuthFailed for wrong
 credentials and IntegrationError when the identity service cannot be used. The password is used for this one
 request only – never stored, logged or put in an error message. The JWT is not returned to the browser.
+The console's OAuth client id / secret (GENIE_SSO_CLIENT_ID / _SECRET, normally Genie Auth passkeys) are sent with
+it, in the form or as HTTP Basic (GENIE_SSO_CLIENT_AUTH). The "mail" claim becomes SsoUser.email.
 
 The JWT payload is read without checking its signature. That is safe ONLY because this service receives the
 token directly from the token URL over a verified TLS connection (make_client uses the CA bundle; never disable
@@ -41,9 +43,20 @@ def authenticate(username: str, password: str) -> SsoUser:
     if not s.sso_token_url:
         raise IntegrationError("Sign-in is not configured (GENIE_SSO_TOKEN_URL)")
     form = {"grant_type": "password", "response_type": "token", "username": username, "password": password}
+    headers = {"Accept": "application/json"}
+    from genie_ai.secrets import sso_client_credentials
+
+    client_id, client_secret = sso_client_credentials(username)  # e.g. genie-client, from Genie Auth passkeys
+    if client_id and s.sso_client_auth == "basic":
+        pair = f"{client_id}:{client_secret}".encode()
+        headers["Authorization"] = "Basic " + base64.b64encode(pair).decode("ascii")
+    elif client_id:
+        form["client_id"] = client_id
+        if client_secret:
+            form["client_secret"] = client_secret
     try:
         with make_client(s.sso_timeout_s) as c:
-            r = c.post(s.sso_token_url, data=form, headers={"Accept": "application/json"})
+            r = c.post(s.sso_token_url, data=form, headers=headers)
     except httpx.HTTPError as e:
         raise IntegrationError(f"Sign-in service unreachable ({type(e).__name__})") from None
     if r.status_code in (400, 401, 403):
@@ -61,4 +74,9 @@ def authenticate(username: str, password: str) -> SsoUser:
         auth = [auth]
     user_id = next((str(claims[c]) for c in s.sso_user_claims if claims.get(c)), username)
     name = next((str(claims[c]) for c in s.sso_name_claims if claims.get(c)), user_id)
-    return SsoUser(user_id=user_id[:100], display_name=name[:200], authorities=[str(a) for a in auth if a])
+    mail = next((claims[c] for c in s.sso_email_claims if claims.get(c)), "")
+    if isinstance(mail, list):  # some token services send a list
+        mail = next((m for m in mail if m), "")
+    mail = str(mail).strip()
+    return SsoUser(user_id=user_id[:100], display_name=name[:200], authorities=[str(a) for a in auth if a],
+                   email=mail[:255] if "@" in mail else "")

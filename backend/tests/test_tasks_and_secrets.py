@@ -425,3 +425,13 @@ def test_utf16_logs_are_read_and_bot_task_split_and_recheck(monkeypatch, tmp_pat
     assert run(recheck=True)["processed"] == 1
     monkeypatch.undo()
     get_settings.cache_clear()
+
+
+def test_sso_client_credentials_before_the_first_sign_in(genie_auth):
+    """login_user mode on a fresh start: the client id / secret are fetched with the PSID of the person signing in."""
+    genie_auth.setenv("GENIE_GENIE_AUTH_PSID_MODE", "login_user")
+    genie_auth.setenv("GENIE_PASSKEYS", json.dumps({"sso_client_id": "GENIE_CLIENT", "sso_client_secret": "GENIE_SECRET"}))
+    get_settings.cache_clear()
+    s = get_settings()
+    assert s.sso_client_id == "" and s.sso_client_secret is None  # nobody signed in yet
+    assert secrets.sso_client_credentials("12345678") == ("value-of-GENIE_CLIENT", "value-of-GENIE_SECRET")

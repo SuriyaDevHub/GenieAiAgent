@@ -58,6 +58,7 @@ def login(body: LoginIn, request: Request, response: Response) -> dict:
         _denied(user.user_id, "no Genie AI group")
         raise HTTPException(403, "You don't have access to Genie AI. Ask for one of the Genie AI AD groups.")
     auth.clear_failures(username)
+    _remember_email(user)
     token, su = auth.create_session(user.user_id, user.display_name, role)
     secrets.set_login_psid(user.user_id)  # DEV/UAT: Genie Auth passkeys are fetched with the signed-in user's PSID
     _reload_index_in_background()
@@ -93,3 +94,18 @@ def _reload_index_in_background() -> None:
 
     if not active_index.loaded:
         threading.Thread(target=load_active_index, name="kb-reload", daemon=True).start()
+
+
+def _remember_email(user) -> None:
+    """The token's e-mail address: used for this user's e-mails instead of a directory lookup."""
+    email = getattr(user, "email", "") or ""
+    if not email:
+        return
+    from genie_ai.db import DirectoryEntry, session_scope, utcnow
+
+    try:
+        with session_scope() as s:
+            s.merge(DirectoryEntry(user_id=user.user_id[:100], email=email[:255], display_name=user.display_name[:200],
+                                   found=True, source="sso", fetched_at=utcnow()))
+    except Exception as e:  # noqa: BLE001 – never block a sign-in for this
+        log.warning("could not store the signed-in user's e-mail: %s", type(e).__name__)

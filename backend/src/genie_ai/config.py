@@ -39,6 +39,12 @@ class Settings(BaseSettings):
     sso_authorities_claim: str = "authorities"
     sso_user_claims: list[str] = ["user_name", "preferred_username", "username", "sub"]  # first present wins
     sso_name_claims: list[str] = ["name", "display_name", "given_name"]
+    sso_email_claims: list[str] = ["mail", "email"]  # first present wins; kept as the user's e-mail address
+    # OAuth client of the console (e.g. genie-client); usually from Genie Auth: GENIE_PASSKEYS={"sso_client_id": …,
+    # "sso_client_secret": …}. Sent with the username + password of the person signing in. Empty = not sent.
+    sso_client_id: str = ""
+    sso_client_secret: SecretStr | None = None
+    sso_client_auth: Literal["body", "basic"] = "body"  # client id/secret in the form, or as HTTP Basic
     # role -> AD groups (exact strings from "authorities"); highest role wins: manager > admin > viewer
     role_groups: dict[str, list[str]] = {"manager": [], "admin": [], "viewer": []}
     session_hours: float = 8.0
@@ -383,7 +389,7 @@ class Settings(BaseSettings):
 # Settings that may be filled from Genie Auth passkeys (all SecretStr).
 SECRET_FIELDS = {name for name, f in Settings.model_fields.items() if "SecretStr" in str(f.annotation)}
 # Plain settings that may also be kept in the password repository (their values are hidden in the console too).
-PLAIN_PASSKEY_FIELDS = {"s3_bucket", "s3_log_bucket", "s3_region", "s3_endpoint_url", "openam_username", "ai_user", "gateway_fqdn",
+PLAIN_PASSKEY_FIELDS = {"sso_client_id", "s3_bucket", "s3_log_bucket", "s3_region", "s3_endpoint_url", "openam_username", "ai_user", "gateway_fqdn",
                         "jira_username", "ews_username", "ews_mailbox", "ews_domain", "ews_endpoint",
                         "prod_support_email"}
 PASSKEY_FIELDS = SECRET_FIELDS | PLAIN_PASSKEY_FIELDS

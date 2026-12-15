@@ -89,6 +89,32 @@ def set_login_psid(user_id: str) -> None:
     apply(s, force=True)
 
 
+def sso_client_credentials(username: str) -> tuple[str, str]:
+    """Client id + secret for the sign-in request. In PSID mode login_user nobody has signed in yet on a fresh start,
+    so a value still missing is fetched once with the PSID of the person signing in (used for this request only)."""
+    from genie_ai.config import get_settings
+    from genie_ai.connectors.genie_auth import get_genie_auth_client
+
+    s = get_settings()
+    cid = s.sso_client_id or ""
+    sec = s.sso_client_secret.get_secret_value() if s.sso_client_secret else ""
+    mapping = s.passkey_map()
+    missing = [f for f, v in (("sso_client_id", cid), ("sso_client_secret", sec)) if not v and f in mapping]
+    if missing and s.genie_auth_url and s.genie_auth_psid_mode == "login_user" and username:
+        client = get_genie_auth_client(s, username)
+        for f in missing:
+            try:
+                v = client.get_pass_value(mapping[f])
+            except Exception as e:  # noqa: BLE001 – the sign-in then fails with the token service's own answer
+                log.warning("Genie Auth: passkey for %s failed at sign-in: %s", f, type(e).__name__)
+                continue
+            if f == "sso_client_id":
+                cid = v
+            else:
+                sec = v
+    return cid, sec
+
+
 def refresh() -> None:
     from genie_ai.config import get_settings
 

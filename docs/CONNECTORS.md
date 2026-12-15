@@ -171,6 +171,11 @@ another way, read the employee number from it.
 The built-in version sends the password grant (`grant_type=password`, `response_type=token`, username, password)
 to `GENIE_SSO_TOKEN_URL`. It reads the JWT payload: `authorities` (setting `GENIE_SSO_AUTHORITIES_CLAIM`), then
 the user ID and display name from the first claim present in `GENIE_SSO_USER_CLAIMS` and `GENIE_SSO_NAME_CLAIMS`.
+It also sends the console's OAuth client (`GENIE_SSO_CLIENT_ID` / `GENIE_SSO_CLIENT_SECRET`, normally Genie Auth
+passkeys) – in the form, or as HTTP Basic with `GENIE_SSO_CLIENT_AUTH=basic` – and returns the token's `mail` claim
+(`GENIE_SSO_EMAIL_CLAIMS`) as `SsoUser.email`; the console keeps it as that user's e-mail address. In PSID mode
+`login_user` the client values are fetched with the PSID of the person signing in until the first sign-in has
+loaded them (`secrets.sso_client_credentials(username)`). **If you use your own `sso.py`, copy these two changes.**
 
 **Rules for your version:**
 - Never log the password or put it in an error message.

@@ -40,6 +40,7 @@ class SsoUser:
     user_id: str  # login / employee number, as the audit log should show it
     display_name: str
     authorities: list[str]  # AD groups (exact strings); the core maps them to a role
+    email: str = ""  # from the token's "mail" claim, when present
 
 
 # ── object storage (S3 mailbox, FAISS snapshots) ──────────────────────────────────────
