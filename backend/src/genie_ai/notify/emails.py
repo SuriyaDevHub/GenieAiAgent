@@ -158,9 +158,9 @@ def new_ticket_team(*, key: str, bot: str, tasks: list[str], title: str, diagnos
                     regression_of: str = "", known_issue: str = "", record: dict | None = None,
                     incident_ids: list[int] | None = None) -> Mail:
     if record:  # raised by L2 after every affected user reran OK – nothing is failing now
-        subject = f"Ticket for the record {key}: {known_issue} – {bot} (resolved by L1 advice)"
+        subject = f"Ticket for the record {key}: {known_issue} – {bot} (resolved by L1 resolution)"
         e = Email("team", "ok", "Resolved – ticket for the record",
-                  f"{known_issue} · {len(incident_ids or []) or runs} incident(s) resolved by L1 advice",
+                  f"{known_issue} · {len(incident_ids or []) or runs} incident(s) resolved by L1 resolution",
                   preheader=f"All {record.get('users', users)} user(s) reran OK · review and close",
                   intro=[f"Every affected user ({record.get('users', users)}) reran the task successfully after the L1 "
                          "advice – nothing is failing now. L2 raised this ticket to record the issue."],
@@ -237,20 +237,44 @@ def reruns_ok_team(*, key: str, bot: str, title: str, users: int, runs: int, tas
         steps = [f"Review {key} (fill L2 RCA / L2 Resolution if needed).", f"Move {key} to Done in Jira."]
         pre = "Genie Pulse does not change the ticket status – close it in Jira."
     else:
-        subject = f"[Action] Resolved by L1 advice – {ki_ref} ({bot}) – close or raise a ticket"
+        subject = f"[Action] Resolved by L1 resolution – {ki_ref} ({bot}) – close or raise a ticket"
         steps = ["Open the known issue in Genie Pulse.", "Close it (no ticket needed), or",
                  "raise a Jira ticket for the record – e.g. a repeat user-side problem the bot should handle."]
         pre = "No Jira ticket exists yet – you decide whether one is needed."
     e = Email("team", "ok", "All reruns passed",
               f"{ki_ref} · {len(incident_ids or []) or runs} incident(s) – every affected user reran OK",
               preheader=pre,
-              intro=["Every affected user has run the task again without the error after the L1 advice."
-                     + (f" L1 advice given: “{l1_title}”." if l1_title else "")],
+              intro=["Every affected user has run the task again without the error after the L1 resolution."
+                     + (f" L1 resolution given: “{l1_title}”." if l1_title else "")],
               steps_title="Please decide", steps=steps,
               tiles=[("Users OK", f"{users}/{users}"), ("Failed runs before", str(runs)), ("Tasks", str(tasks))],
               facts={"Known issue": ki_ref, "Ticket": key if has_ticket else "", "Incidents": _incidents(incident_ids),
                      "Bot": bot, "Problem": title},
               buttons=_team_buttons(key if has_ticket else "", console_path), ref=key)
+    return subject, e.html()
+
+
+def incident_rerun_ok_team(*, inc_id: int, bot: str, task: str, title: str, category: str, case: str, key: str,
+                           proof: bool, console_path: str) -> Mail:
+    ref = f"INC-{inc_id}"
+    if case == "jira":
+        subject = f"[Action] Rerun OK – move {key} to Done ({ref} – {bot})"
+        steps = [f"Review {key}.", f"Move {key} to Done in Jira – the user is not emailed again."]
+        lead = f"{ref} · {key} – rerun OK after the L1 resolution"
+    else:
+        subject = f"Rerun OK after the L1 resolution – {ref} ({bot}{' – ' + task if task else ''})"
+        steps = (["The user's ticket request was marked “not needed” – no Jira ticket was raised."] if case == "request"
+                 else []) + ["No action needed. If you still want a Jira ticket (e.g. a repeat problem the bot should "
+                             "handle itself), raise it from the incident page in the console."]
+        lead = f"{ref} – rerun OK after the L1 resolution"
+    e = Email("team", "ok", "Resolved by the L1 resolution", lead,
+              preheader="The user ran the task again without the error.",
+              intro=["The user ran the task again without the error after the L1 resolution."
+                     + ("" if proof else " (The user may not have seen the L1 resolution – test or shadow mode – so it is "
+                                         "not counted as proof of the answer.)")],
+              steps_title="Next", steps=steps,
+              facts={"Incident": ref, "Ticket": key, "Bot": bot, "Task": task, "Problem": title, "Diagnosis": category},
+              buttons=_team_buttons(key, console_path), ref=key or ref)
     return subject, e.html()
 
 
@@ -400,6 +424,9 @@ def samples() -> list[dict]:
                                                          has_ticket=False, l1_title="Close the input workbook and rerun",
                                                          console_path="/incidents/known/12", ki_ref="KI-12",
                                                          incident_ids=[41, 42, 45, 47, 48, 50, 51])),
+        ("incident_rerun_ok", "team", incident_rerun_ok_team(inc_id=45, bot=bot, task=task, title=title,
+                                                             category="User's PC", case="none", key="", proof=True,
+                                                             console_path="/incidents/45")),
         ("known_issue_regression", "team", regression_team(key=k, bot=bot, title=title, users=2,
                                                            console_path="/incidents/known/12")),
         ("outage_opened", "team", outage_opened_team(system="ICON", detected_by="3 failures in 10 minutes",

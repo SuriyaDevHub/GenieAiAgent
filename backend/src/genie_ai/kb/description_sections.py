@@ -43,7 +43,7 @@ RESOLUTION = [
     "permanent fix", "temporary fix", "workaround", "solution", "resolution", "fix",
 ]
 OTHER = [  # end the previous section; never used
-    # Genie AI tickets: the AI's own guess and the L1 advice must never come back as a fix / root cause
+    # Genie AI tickets: the AI's own guess and the L1 resolution must never come back as a fix / root cause
     "ai-rca", "ai rca", "l1 resolution provided", "l1 resolution", "log or logs file path", "log file paths",
     "log file path", "logs file path", "genie reference",
     "steps to reproduce", "steps to replicate", "reproduction steps", "business impact", "impact", "environment",

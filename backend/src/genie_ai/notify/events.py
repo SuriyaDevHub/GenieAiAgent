@@ -70,7 +70,14 @@ def ticket_assigned(key: str) -> None:
 @_safe
 def ticket_resolved(key: str, resolution: str = "") -> None:
     users = _users_for_key(key)
+    with session_scope() as db:
+        done = {u for u, o in db.execute(select(TicketRequest.user_id, Incident.outcome)
+                                         .join(Incident, Incident.id == TicketRequest.incident_id)
+                                         .where(TicketRequest.jira_key == key)).all()
+                if (o or {}).get("result") in ("success", "clean_run")}
     for uid, bot in users:
+        if uid in done:  # already reran OK after the L1 resolution – no second "please rerun"
+            continue
         subject, html = em.fixed_please_rerun_user(key=key, bot=bot, tasks=[], fix_text="", resolution=resolution,
                                                    ref=key)
         enqueue("ticket_resolved", f"ticket_resolved:{key}:{uid}", [f"user:{uid}"], subject, html, ref=key)
@@ -244,6 +251,24 @@ def known_issue_regression(ki_id: int) -> None:
                                        console_path=f"/incidents/known/{ki_id}")
     enqueue("known_issue_regression", f"known_issue_regression:{ki_id}:{(ki.resolved_at or ki.last_seen):%Y%m%d%H%M}",
             ["prod_support"], subject, html, ref=ki.jira_key)
+
+
+@_safe
+def incident_rerun_ok(inc_id: int, case: str) -> None:
+    """A single incident (no known issue): the user's rerun after the L1 resolution passed – tell Prod Support once.
+    case: none (no ticket) | request (ticket request not needed any more) | jira (ticket open – move it to Done)."""
+    with session_scope() as db:
+        inc = db.get(Incident, inc_id)
+        if inc is None:
+            return
+        tr = db.scalar(select(TicketRequest).where(TicketRequest.incident_id == inc_id))
+        d = inc.decision or {}
+        key = tr.jira_key if tr is not None else ""
+        subject, html = em.incident_rerun_ok_team(
+            inc_id=inc_id, bot=inc.bot, task=inc.task or "", title=d.get("title", "") or inc.exception_type,
+            category=CATEGORY_LABEL.get(inc.category, inc.category), case=case, key=key,
+            proof=(inc.outcome or {}).get("result") == "success", console_path=f"/incidents/{inc_id}")
+    enqueue("incident_rerun_ok", f"incident_rerun_ok:{inc_id}", ["prod_support"], subject, html, ref=key or f"INC-{inc_id}")
 
 
 @_safe

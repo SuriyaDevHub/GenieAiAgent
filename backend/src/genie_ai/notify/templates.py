@@ -81,7 +81,7 @@ def _header() -> str:
     chip = (f'<span style="display:inline-block;margin-left:8px;padding:1px 7px;border:1px solid #ffffff;'
             f'border-radius:3px;font-size:11px;font-weight:700;letter-spacing:.04em">{escape(env.upper())}</span>')
     return (f'<tr><td style="background:{TOPBAR.get(env, BRAND)};color:#ffffff;padding:14px 20px;font-family:{FONT}">'
-            f'<span style="font-size:18px;font-weight:700;letter-spacing:.01em">Genie Pulse</span>{chip}'
+            f'<span style="font-size:18px;font-weight:700;letter-spacing:.01em">{"" if env == "prod" else "[TEST] "}Genie Pulse</span>{chip}'
             f'<span style="font-size:13px;opacity:.85;margin-left:10px">AI L1 Production Support</span></td></tr>')
 
 

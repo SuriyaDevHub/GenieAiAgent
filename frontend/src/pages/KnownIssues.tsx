@@ -20,7 +20,7 @@ export const KI_STATUS: Record<KnownIssueStatus, { label: string; color: "warnin
   in_testing: { label: "In testing – waiting for reruns", color: "warning" },
   testing_failed: { label: "Failed in testing – L2 to act", color: "danger" },
   ready_to_close: { label: "All reruns passed – move to Done", color: "success" },
-  l1_resolved: { label: "Resolved by L1 advice – L2 to close", color: "success" },
+  l1_resolved: { label: "Resolved by L1 resolution – L2 to close", color: "success" },
   reruns_ok: { label: "All reruns passed – move to Done", color: "success" },
 };
 const MATCH: Record<string, string> = { rule: "same known-error rule", error: "same error", similar: "similar error" };
@@ -159,7 +159,7 @@ function KnownIssuePage({ id }: { id: number }) {
         )}
         <p className="muted">
           First seen {ago(k.first_seen)} · last seen {ago(k.last_seen)}
-          {k.confirmed_by && ` · confirmed by ${k.confirmed_by}`}{k.resolved_at && ["fix_released", "resolved", "closed_not_fixed", "regression"].includes(k.status) && (k.jira_key ? ` · Jira closed ${ago(k.resolved_at)}` : ` · closed ${ago(k.resolved_at)} (resolved by L1 advice, no ticket)`)}
+          {k.confirmed_by && ` · confirmed by ${k.confirmed_by}`}{k.resolved_at && ["fix_released", "resolved", "closed_not_fixed", "regression"].includes(k.status) && (k.jira_key ? ` · Jira closed ${ago(k.resolved_at)}` : ` · closed ${ago(k.resolved_at)} (resolved by L1 resolution, no ticket)`)}
           {k.tasks.length > 0 && ` · tasks: ${k.tasks.join(", ")}`}
         </p>
         {k.status === "confirmed" && k.jira_key && (
@@ -659,7 +659,7 @@ function RerunsOk({ k, canAct, onDone }: { k: KnownIssueDetail; canAct: boolean;
         <Badge color="success">{r.users} user(s) · {r.tasks} task(s)</Badge>
       </div>
       <p>
-        Every affected user ran the task again without the error after the L1 advice
+        Every affected user ran the task again without the error after the L1 resolution
         {c?.at && ` (since ${ago(c.at)})`}. {r.runs} failed run(s) were grouped here before.
       </p>
       {k.status === "reruns_ok" ? (

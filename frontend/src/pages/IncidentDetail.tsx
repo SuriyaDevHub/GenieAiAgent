@@ -217,6 +217,7 @@ const ORIGIN: Record<string, string> = { guard: "from GenieGuard", log_fallback:
 const TICKET_STATUS: Record<string, string> = {
   pending: "waiting to be raised", raised: "raised in Jira", linked: "added to an open ticket",
   handled: "raised by hand", rejected: "rejected", failed: "Jira creation failed",
+  not_needed: "not needed – the rerun after the L1 resolution passed",
 };
 
 const OUTCOME: Record<string, string> = {
@@ -326,6 +327,12 @@ function TicketPreview({ detail }: { detail: Detail }) {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["incident", String(detail.id)] });
                        qc.invalidateQueries({ queryKey: ["ticket-preview", detail.id] }); },
   });
+  const canRaise = useCan("admin");
+  const raise = useMutation({
+    mutationFn: () => api.post<{ jira_key?: string }>(`/incidents/${detail.id}/raise-ticket`, {}),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["incident", String(detail.id)] });
+                       qc.invalidateQueries({ queryKey: ["ticket-preview", detail.id] }); },
+  });
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     if (!p.data) return;
@@ -359,6 +366,9 @@ function TicketPreview({ detail }: { detail: Detail }) {
           </MessageBarBody></MessageBar>
           <div className="row" style={{ marginTop: 8 }}>
             <Button onClick={copy}>{copied ? "Copied" : "Copy summary + description"}</Button>
+            {canRaise && v.jira_enabled && !detail.known_issue_id && !(detail as { ticket_request?: { jira_key?: string } }).ticket_request?.jira_key && (
+              <Button appearance="primary" disabled={raise.isPending} onClick={() => raise.mutate()}>Raise Jira ticket (L2)</Button>
+            )}
             {v.draft && meta.data && meta.data.env !== "prod" && (
               <Button appearance="primary" disabled={simulate.isPending} onClick={() => simulate.mutate()}>
                 Simulate user "Raise ticket" (dev/UAT)</Button>
@@ -369,6 +379,8 @@ function TicketPreview({ detail }: { detail: Detail }) {
             </span>
           </div>
           <ErrorBar error={simulate.error} />
+          {raise.error && <ErrorBar error={raise.error} />}
+          {raise.data?.jira_key && <MessageBar intent="success"><MessageBarBody>Raised <JiraLink k={raise.data.jira_key} />.</MessageBarBody></MessageBar>}
         </>
       )}
     </div>

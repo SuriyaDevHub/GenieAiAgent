@@ -14,6 +14,7 @@ from sqlalchemy import and_, case, func, or_, select
 from genie_ai.api.deps import User, current_user, sees_user_ids
 from genie_ai.api.routers.rules import DeclareIn, declare_outage, recover_outage
 from genie_ai.config import get_settings
+from genie_ai.contracts import IntegrationError
 from genie_ai.db import (
     DependencyIncident,
     Incident,
@@ -542,6 +543,40 @@ def update_ticket(ticket_id: int, body: TicketUpdateIn, user: User = Depends(cur
         register_manual(ticket_id, body.jira_key)
         events.ticket_raised(ticket_id)
     return {"id": ticket_id, "status": body.status}
+
+
+@router.post("/incidents/{incident_id}/raise-ticket")
+def raise_ticket(incident_id: int, user: User = Depends(current_user)) -> dict:
+    """L2 raises a Jira ticket for an incident the user did not ask for (e.g. rerun OK, but the bot should handle it)."""
+    from genie_ai.intake.followup import create_ticket_request
+    from genie_ai.integrations import jira
+
+    with session_scope() as s:
+        i = s.get(Incident, incident_id)
+        if i is None:
+            raise HTTPException(404, "Incident not found")
+        run_id, state = i.run_id, i.state
+    tid = create_ticket_request(run_id, source="l2", comments="Raised by L2 from the Genie Pulse console", actor=user.id)
+    with session_scope() as s:
+        tr = s.get(TicketRequest, tid)
+        if tr.jira_key:
+            return {"ticket_request_id": tid, "jira_key": tr.jira_key}
+        if tr.status in ("not_needed", "failed"):
+            tr.status = "pending"
+        i = s.get(Incident, incident_id)
+        if state in ("RESOLVED", "CLOSED"):  # the run is fixed – the ticket is for the record; keep the incident's state
+            i.state = state
+    if not get_settings().jira_enabled:
+        return {"ticket_request_id": tid, "jira_key": ""}
+    try:
+        out = jira.process_request(tid, actor=user.id)
+    except IntegrationError as e:
+        raise HTTPException(502, str(e)) from None
+    with session_scope() as s:
+        i = s.get(Incident, incident_id)
+        if state in ("RESOLVED", "CLOSED"):
+            i.state = state
+    return {"ticket_request_id": tid, **(out or {})}
 
 
 @router.post("/intake/simulate-submission/{incident_id}")

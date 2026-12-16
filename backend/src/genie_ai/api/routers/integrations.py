@@ -255,7 +255,7 @@ def create_in_jira(tr_id: int, user: User = Depends(current_user)) -> dict:
         tr = db.get(TicketRequest, tr_id)
         if tr is None:
             raise HTTPException(404, "Ticket request not found")
-        if tr.status == "failed":
+        if tr.status in ("failed", "not_needed"):  # not_needed: the rerun passed, but L2 wants a ticket anyway
             tr.status = "pending"
     try:
         return jira.process_request(tr_id, actor=user.id)

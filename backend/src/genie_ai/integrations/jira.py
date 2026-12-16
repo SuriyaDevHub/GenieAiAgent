@@ -103,21 +103,40 @@ def members_for(incident_ids: list[int] | None = None, ki_id: int | None = None,
     return [jf.Member(i, c, u or "", t or "") for i, c, u, t in rows]
 
 
-def _problem(inc: Incident, run: Run | None, real, comments: str, unmask, preview: bool) -> str:
-    lines = [
-        f"*Bot:* {_inline(inc.bot or 'unknown bot')} {_inline(run.bot_version) if run and run.bot_version else ''}"
-        + (f" | *Task:* {_inline(inc.task)}" if inc.task else "")
-        + f" | *Mode:* {_inline(run.mode if run else '')} | *Run:* {_inline(inc.run_id)}",
-        f"*Error:* {_inline(inc.exception_type)} – {_inline(real(inc.error_message), 800)}",
-        f"*Last step:* {_inline(run.last_step if run else '')} | "
-        f"*Write step reached:* {'yes' if run and run.write_step_reached else 'no'}",
+CATEGORY_NAMES = {"EXTERNAL_DEPENDENCY": "System / API down", "ENVIRONMENT": "User's PC", "ACCESS": "Access",
+                  "DATA": "Input data", "BOT_DEFECT": "Bot defect", "UNKNOWN": "Not identified"}
+SOURCE_NAMES = {"dependency": "Outage detection", "verified": "Approved answer (L2)", "rule": "Known-error rule",
+                "history": "Knowledge base", "kb": "Knowledge base", "ai": "AI", "ai_reuse": "AI (earlier answer)",
+                "none": "Not identified"}
+
+
+def _row(name: str, value: str) -> str:
+    """One row of a two-column Jira table: ||Field|Value|."""
+    return f"||{name}|{value or '–'}|"
+
+
+def _problem(inc: Incident, run: Run | None, real, comments: str, unmask, preview: bool, heading: bool = True) -> str:
+    err = f"{{{{{_inline(inc.exception_type)}}}}}" if inc.exception_type else ""
+    msg = _inline(real(inc.error_message), 800)
+    rows = [
+        _row("Bot", _inline(inc.bot or "unknown") + (f" (version {_inline(run.bot_version)})" if run and run.bot_version else "")),
+        _row("Task", _inline(inc.task or "–")),
+        _row("Error", f"{err} {msg}".strip()),
+        _row("Last step reached", _inline(run.last_step if run and run.last_step else "–")),
+        _row("Records written before the failure", "Yes" if run and run.write_step_reached else "No"),
+        _row("Incident", f"INC-{inc.id}" if inc.id else "–"),
+        _row("Run reference", _inline(inc.run_id)),
     ]
+    if run and run.mode and run.mode != "unknown":
+        rows.insert(2, _row("Run mode", _inline(run.mode)))
+    lines = (["The Genie bot run below failed and was diagnosed by Genie Pulse (AI L1 Production Support)."]
+             if heading else []) + rows
     out = inc.outcome or {}
     if out.get("result") == "failed" and out.get("at"):  # happened before the ticket – a fact that cannot go stale
-        lines.append(f"*L1 advice already tried:* the user reran the task on {_inline(str(out['at'])[:10])} "
-                     "and it failed again with the same error.")
+        lines.append(f"\n*Note:* the user applied the L1 resolution and reran the task on "
+                     f"{_inline(str(out['at'])[:10])}; it failed again with the same error.")
     if comments:
-        lines += ["*User comments:*", _block(comments)]
+        lines += ["\n*Comments from the user:*", _block(comments)]
     # No log lines here: the logs are reached through "Log File Path(s)" (console links). Rerun results are added
     # as Jira comments when they happen (rerun_comment), so this snapshot never goes stale.
     return "\n".join(lines)
@@ -125,15 +144,18 @@ def _problem(inc: Incident, run: Run | None, real, comments: str, unmask, previe
 
 def _l1(inc: Incident, workaround: str = "") -> str:
     d = inc.decision or {}
-    lines = []
-    if workaround:
-        lines.append(f"*Workaround from L2:* {_inline(workaround, 800)}")
-    if d.get("title"):
-        lines.append(f"*{_inline(d['title'])}*")
+    rows = [_row("Diagnosis", CATEGORY_NAMES.get(inc.category, _inline(inc.category or "–"))),
+            _row("Identified by", SOURCE_NAMES.get(inc.source, _inline(inc.source or "–"))),
+            _row("Summary", _inline(d.get("title") or "–"))]
+    lines = ["The following L1 resolution was provided to the user:", *rows]
     if d.get("message"):
-        lines.append(_inline(d["message"], 1200))
-    lines += [f"# {_inline(x)}" for x in d.get("user_steps") or []]
-    return "\n".join(lines) or "–"
+        lines += ["", _inline(d["message"], 1200)]
+    steps = d.get("user_steps") or []
+    if workaround:
+        lines += ["", f"*Workaround from L2:* {_inline(workaround, 800)}"]
+    if steps:
+        lines += ["", "*Steps given to the user:*", *[f"# {_inline(x)}" for x in steps]]
+    return "\n".join(lines)
 
 
 def build_fields(inc: Incident, run: Run | None, tr: TicketRequest, preview: bool = False) -> dict:
@@ -385,7 +407,8 @@ def sync(actor: str = "system") -> dict:
                     for inc in db.scalars(select(Incident).join(TicketRequest, TicketRequest.incident_id == Incident.id)
                                           .where(TicketRequest.jira_key == jt.key)):
                         if inc.state == "TICKET_RAISED":
-                            inc.state = "TICKET_RESOLVED"
+                            ok = (inc.outcome or {}).get("result") in ("success", "clean_run")
+                            inc.state = "RESOLVED" if ok else "TICKET_RESOLVED"  # already reran OK: nothing to wait for
                     audit(db, actor, "jira.resolved", "jira_ticket", jt.key, resolution=resolution)
             checked += 1
             if newly_assigned and not newly_done:
@@ -442,11 +465,17 @@ def known_issue_sections(ki_id: int) -> tuple[dict, dict, Incident, Run | None]:
     unmask = log_unmasker(run)
     real = unmask or (lambda x: str(x or ""))
     members = members_for(ki_id=ki_id)
+    match = {"rule": "a known-error rule", "error": "the same error", "similar": "a similar error"}.get(
+        info["match_kind"], _inline(info["match_kind"]))
+    err = f"{{{{{_inline(info['exception_type'])}}}}}" if info["exception_type"] else ""
     problem = "\n".join([
-        f"_Known issue KI-{ki_id}, grouped by the Genie AI Support Service (matched by {_inline(info['match_kind'])})._",
-        f"*Bot:* {_inline(info['bot'])} | *Tasks:* {_inline(', '.join(info['tasks']) or '–')}",
-        f"*Error:* {_inline(info['exception_type'])} – {_inline(info['error_message'], 800)}",
-        "*Latest run:*", _problem(ex, run, real, "", unmask, False)])
+        f"Genie Pulse grouped {info['runs']} failed run(s) of {info['users']} user(s) into known issue *KI-{ki_id}* "
+        f"(matched by {match}). One ticket covers all of them.",
+        _row("Known issue", f"KI-{ki_id}"),
+        _row("Bot", _inline(info["bot"])),
+        _row("Task(s)", _inline(", ".join(info["tasks"]) or "–")),
+        _row("Error", f"{err} {_inline(info['error_message'], 800)}".strip()),
+        "", "*Most recent run:*", _problem(ex, run, real, "", unmask, False, heading=False)])
     sections = {"problem": problem, "l1": _l1(ex, workaround),
                 "users": jf.users_section(members), "logs": jf.logs_section(members)}
     return sections, info, ex, run
@@ -460,8 +489,8 @@ def build_known_issue_fields(ki_id: int, regression_of: str = "", record: dict |
         sections["problem"] = (f"*Regression:* the same error came back after {regression_of} was closed.\n"
                                + sections["problem"])
     if record:  # every affected user already reran OK – raised by L2 for the record, nothing is broken now
-        sections["problem"] = (f"*Resolved by L1 advice – raised for the record:* all {record.get('users', 0)} affected "
-                               f"user(s) reran the task successfully after the L1 advice ({record.get('runs', 0)} "
+        sections["problem"] = (f"*Resolved by L1 resolution – raised for the record:* all {record.get('users', 0)} affected "
+                               f"user(s) reran the task successfully after the L1 resolution ({record.get('runs', 0)} "
                                f"failed run(s) before, {record.get('tasks', 0)} task(s)). Nothing is failing now. "
                                "Raised for the record – review and close.\n"
                                + sections["problem"])
@@ -472,7 +501,7 @@ def build_known_issue_fields(ki_id: int, regression_of: str = "", record: dict |
         "issuetype": {"name": s.jira_issue_type},
         "summary": jf.summary(info["bot"], tasks[0] if len(tasks) == 1 else "", info["title"] or ex.exception_type,
                               suffix=f"(regression of {regression_of})" if regression_of else
-                              "(resolved by L1 advice – for the record)" if record else ""),
+                              "(resolved by L1 resolution – for the record)" if record else ""),
         "description": jf.render(sections, jf.reference(ki_id=ki_id)),
         "labels": jf.labels(ki_id),
     }

@@ -182,10 +182,20 @@ Runs that join the known issue later take the same verdict. A run L2 already rev
 
 Genie Pulse follows each known issue per user and task: did the user's latest rerun after the failure pass? (Replays never count; uploaded test reruns do, in DEV/UAT.) When **every** pair has passed:
 
-- **Proposed issue, no Jira ticket yet** → status **Resolved by L1 advice – L2 to close**, and one team email. On the known issue page L2 chooses:
+- **Proposed issue, no Jira ticket yet** → status **Resolved by L1 resolution – L2 to close**, and one team email. On the known issue page L2 chooses:
   - **Close – no ticket needed:** the issue is resolved, its open runs are closed, and the L1 answer is marked correct (unless L2 already checked it).
   - **Raise Jira for the record:** one ticket in the standard layout plus a counts-only rerun comment; the status becomes **All reruns passed – move to Done**. When L2 moves the ticket to Done the issue resolves, with no user emails.
 - **Confirmed issue with an open ticket (not In Testing)** → **All reruns passed – move to Done**, one counts-only Jira comment and one team email. Genie Pulse never changes the ticket status.
 - **The same error comes back before L2 closes it:** the issue returns to its previous status and the team gets a short email.
 
 These issues appear under **Known issues to decide** in L2 Review with an **All reruns OK** badge. Users are not emailed – they have already rerun successfully.
+
+### Single incidents (not in a known issue): rerun OK after the L1 resolution
+
+When the user's rerun passes after the L1 resolution, Prod Support gets **one** green email per incident ("INC-45 – rerun OK after the L1 resolution"):
+- **No ticket:** no action needed. If L2 still wants a Jira ticket (e.g. a repeat problem the bot should handle itself), use **Raise Jira ticket (L2)** on the incident page; the incident stays resolved.
+- **Jira ticket open:** one counts-only Jira comment and the email asks L2 to move it to Done. When it reaches Done the incident is resolved and the user is not emailed again.
+
+A user's ticket request makes the incident a one-run known issue, so it follows the known-issue flow above; its pending request is marked **not needed – the rerun after the L1 resolution passed**.
+
+In DEV, UAT and pilot, email subjects start with `[TEST] [ENV]` and the email header reads **[TEST] Genie Pulse**. PROD emails have neither.

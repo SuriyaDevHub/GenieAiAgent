@@ -22,10 +22,10 @@ def test_summary_and_labels():
 def test_users_are_counts_and_logs_are_links():
     m = _members(4, 2)
     u, logs = jf.users_section(m), jf.logs_section(m)
-    assert "*2 users* · 4 failed runs" in u and "90000000" not in u and "90000000" not in logs
-    assert logs.count("* Incident") == 4
+    assert "|2|4|" in u and "90000000" not in u and "90000000" not in logs
+    assert logs.count("|INC-") == 4
     many = jf.logs_section(_members(60, 3))
-    assert many.count("* Incident") == jf.MAX_LOG_LINES and "… and 10 more" in many
+    assert many.count("|INC-") == jf.MAX_LOG_LINES and "… and 10 more" in many
 
 
 def test_merge_keeps_l2_sections_and_everything_l2_typed():
@@ -37,11 +37,11 @@ def test_merge_keeps_l2_sections_and_everything_l2_typed():
                   .replace("h3. Problem statement:\nP", "h3. Problem statement:\nP\nL2 note: seen on Citrix only"))
     merged = jf.merge(edited, {"problem": "NEW", "users": jf.users_section(_members(5, 3)),
                                "logs": jf.logs_section(_members(5, 3))})
-    assert "*3 users* · 5 failed runs" in merged and merged.count("* Incident") == 5
+    assert "|3|5|" in merged and merged.count("|INC-") == 5
     assert "L2 note: seen on Citrix only" in merged and "NEW" not in merged  # filled section untouched
     assert "Race condition in split" in merged and "Bot 2.4.1 deployed" in merged
-    assert merged.rstrip().endswith("created by the Genie AI Support Service")
-    # the knowledge base reads only L2's sections as cause / fix – never the AI-RCA or the L1 advice
+    assert merged.rstrip().endswith("created by Genie Pulse (AI L1 Production Support)")
+    # the knowledge base reads only L2's sections as cause / fix – never the AI-RCA or the L1 resolution
     sec = split_sections(clean_jira_markup(merged))
     assert sec.cause == "Race condition in split" and sec.resolution == "Bot 2.4.1 deployed"
     assert "P" in sec.problem

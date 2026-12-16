@@ -27,7 +27,7 @@ from genie_ai.config import get_settings
 LAYOUT = "v2"
 DEFAULT_LABEL = "GENIE-AI-Support"
 L2_PLACEHOLDER = "To be filled by L2"
-L2_NOT_REQUIRED = "Not required – resolved by L1 advice (every affected user reran the task successfully)."
+L2_NOT_REQUIRED = "Not required – resolved by L1 resolution (every affected user reran the task successfully)."
 MAX_LOG_LINES = 50
 
 SECTIONS: list[tuple[str, str]] = [
@@ -71,7 +71,7 @@ def render(sections: dict[str, str], ref: str) -> str:
     for sid, title in SECTIONS:
         body = (sections.get(sid) or "").strip() or (L2_PLACEHOLDER if sid in L2_OWNED else "–")
         out += [f"h3. {title}:", body, ""]
-    out += ["----", f"Genie reference: {ref} · created by the Genie AI Support Service"]
+    out += ["----", f"Genie reference: {ref} · created by Genie Pulse (AI L1 Production Support)"]
     return "\n".join(out)
 
 
@@ -133,11 +133,11 @@ def users_section(members: list[Member]) -> str:
     tasks = sorted({m.task for m in members if m.task})
     first, last = min(m.created_at for m in members), max(m.created_at for m in members)
     link = get_settings().console_base_url.rstrip("/")
-    return (f"*{len(users)} user{'s' if len(users) != 1 else ''}* · {len(members)} failed run"
-            f"{'s' if len(members) != 1 else ''} · first {first:%d %b %Y %H:%M} · last {last:%d %b %Y %H:%M}"
-            + (f"\nTasks: {', '.join(tasks)}" if tasks else "")
-            + "\n_User IDs are shown to L2 in the Genie AI console"
-            + (f": {link}/incidents" if link else "") + "_")
+    return "\n".join([
+        "||Users||Failed runs||Task(s)||First seen||Last seen||",
+        f"|{len(users)}|{len(members)}|{', '.join(tasks) or '–'}|{first:%d %b %Y %H:%M}|{last:%d %b %Y %H:%M}|",
+        "_For privacy, user IDs are not shown in Jira. L2 can see them in the Genie Pulse console"
+        + (f": {link}/incidents" if link else "") + "._"])
 
 
 def logs_section(members: list[Member]) -> str:
@@ -145,8 +145,11 @@ def logs_section(members: list[Member]) -> str:
         return "–"
     link = get_settings().console_base_url.rstrip("/")
     latest = sorted(members, key=lambda m: m.created_at, reverse=True)
-    lines = [f"* Incident {m.incident_id} – {m.created_at:%d %b %Y %H:%M}" + (f" – {m.task}" if m.task else "")
-             + (f" – {link}/incidents/{m.incident_id}" if link else "") for m in latest[:MAX_LOG_LINES]]
+    lines = ["||Incident||Date / time||Task||Log||"]
+    lines += [f"|INC-{m.incident_id}|{m.created_at:%d %b %Y %H:%M}|{m.task or '–'}|"
+              + (f"[Open in console|{link}/incidents/{m.incident_id}]" if link else "Console – incident page") + "|"
+              for m in latest[:MAX_LOG_LINES]]
     if len(latest) > MAX_LOG_LINES:
-        lines.append(f"… and {len(latest) - MAX_LOG_LINES} more (see the console)")
-    return "\n".join(lines) + "\n_The full log (S3 path) is on each incident page in the console._"
+        lines.append(f"_… and {len(latest) - MAX_LOG_LINES} more incident(s) – see the console._")
+    lines.append("_L2 can download the original log file from each incident page in the console._")
+    return "\n".join(lines)

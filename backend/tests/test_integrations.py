@@ -156,7 +156,7 @@ def test_ticket_created_linked_synced_and_users_told(services, monkeypatch):
     for h in ("Problem statement", "L1 Resolution Provided", "Users Affected", "Log File Path(s)",
               "L2 RCA", "L2 Resolution"):
         assert f"h3. {h}:" in f["description"]
-    assert "*1 user*" in f["description"] and "u1" not in f["description"]  # users as a count only
+    assert "|1|1|" in f["description"] and "u1" not in f["description"]  # users as a count only
     # D-16: the failed item's ISIN is real in Jira (log + comments); other personal data stays masked
     assert f["description"].count("US0378331005") >= 1 and "Log excerpt" not in f["description"]  # error line only
     assert "jane.doe@example.com" not in f["description"] and "john.roe@example.com" not in f["description"]
@@ -167,7 +167,7 @@ def test_ticket_created_linked_synced_and_users_told(services, monkeypatch):
         assert "US0378331005" not in json.dumps(inc.evidence) + inc.error_message
     assert "https://genie-ai.test/incidents/" in f["description"]
     subjects = [m["subject"] for m in services.mail]
-    assert any(s.startswith("[UAT] Ticket GEN-1 raised") for s in subjects)
+    assert any(s.startswith("[TEST] [UAT] Ticket GEN-1 raised") for s in subjects)
     assert any("New Genie ticket GEN-1" in s for s in subjects)
     to = {m["subject"]: [r["emailAddress"]["address"] for r in m["toRecipients"]] for m in services.mail}
     assert next(v for k, v in to.items() if "Ticket GEN-1 raised" in k) == ["u1@allowed.test"]
@@ -188,7 +188,7 @@ def test_ticket_created_linked_synced_and_users_told(services, monkeypatch):
     assert any(m == "PUT" and p == "/rest/api/2/issue/GEN-1" for m, p, _ in services.calls)  # done by the worker
     jira_mod.refresh_descriptions(force_key="GEN-1")  # again, after L2 edited: nothing of L2's is lost
     d1 = services.issues["GEN-1"]["description"]
-    assert "*2 users* · 2 failed runs" in d1 and "Locked file on share" in d1 and "u2" not in d1
+    assert "|2|2|" in d1 and "Locked file on share" in d1 and "u2" not in d1
     from genie_ai import known_issues
 
     kis = [k for k in known_issues.listing() if k["jira_key"] == "GEN-1"]

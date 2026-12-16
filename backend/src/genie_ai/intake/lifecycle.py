@@ -284,7 +284,7 @@ def settle_from_next_log(bot: str, task: str, user_id: str, run_id: str, started
     if prev is None:
         return None
     if signature is None:
-        # The clean run proves the L1 advice only when the user saw it and no L2 ticket took over.
+        # The clean run proves the L1 resolution only when the user saw it and no L2 ticket took over.
         # TICKET_RESOLVED = L2's released fix is being checked: a clean run proves that fix.
         if prev[2] == "TICKET_RESOLVED":
             result = "success"

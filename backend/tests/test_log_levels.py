@@ -145,10 +145,10 @@ def test_all_reruns_ok_proposed_issue_l2_closes_or_raises_jira(client, monkeypat
     assert r.status_code == 200 and r.json()["status"] == "reruns_ok" and r.json()["jira_key"] == "GIAT-960"
     assert seen["record"]["users"] == 2 and seen["record"]["all_ok"]
     f = jira.build_known_issue_fields(ki_id, record=seen["record"])
-    assert "for the record" in f["summary"] and "Resolved by L1 advice" in f["description"]
-    assert f["description"].count("Not required – resolved by L1 advice") == 2 and "To be filled by L2" not in f["description"]
+    assert "for the record" in f["summary"] and "Resolved by L1 resolution" in f["description"]
+    assert f["description"].count("Not required – resolved by L1 resolution") == 2 and "To be filled by L2" not in f["description"]
     from genie_ai.kb.description_sections import split_sections
-    assert not split_sections("Problem statement: x\nL2 Resolution: Not required – resolved by L1 advice.").resolution
+    assert not split_sections("Problem statement: x\nL2 Resolution: Not required – resolved by L1 resolution.").resolution
     from genie_ai.notify import emails
     subj, html = emails.new_ticket_team(key="GIAT-960", bot="RROK2", tasks=["T"], title="x", diagnosis="Bot defect", runs=2,
                                         users=2, first_seen="16 Dec", console_path="/", record=seen["record"],
@@ -172,3 +172,31 @@ def test_all_reruns_ok_proposed_issue_l2_closes_or_raises_jira(client, monkeypat
     with session_scope() as s:
         k = s.get(KnownIssue, ki_id)
         assert k.status == "confirmed" and k.rerun_check is None
+
+
+def test_single_incident_rerun_ok_tells_prod_support_once(client, monkeypatch):
+    from genie_ai.db import Notification, TicketRequest
+    from genie_ai.intake.followup import create_ticket_request
+
+    h = {"X-Requested-With": "genie"}
+    # no ticket: one team email, incident resolved
+    a = process_run(rid(), {"bot": "SOK1", "task": "T", "user_id": "s1"}, ERR, origin="log_fallback")
+    client.post(f"/api/v1/incidents/{a.id}/rerun-log", files={"file": ("ok.log", CLEAN, "text/plain")})
+    client.post(f"/api/v1/incidents/{a.id}/rerun-log", files={"file": ("ok.log", CLEAN, "text/plain")})
+    with session_scope() as s:
+        n = list(s.scalars(select(Notification).where(Notification.dedupe_key == f"incident_rerun_ok:{a.id}")))
+        assert len(n) == 1 and "L1 resolution" in n[0].subject and n[0].targets == ["prod_support"]
+        assert s.get(Incident, a.id).state == "RESOLVED"
+    # ticket requested (that makes it a one-run known issue): the request is no longer needed, L2 decides on the KI
+    b = process_run(rid(), {"bot": "SOK2", "task": "T", "user_id": "s2"}, ERR, origin="log_fallback")
+    tid = create_ticket_request(b.run_id, source="user", user_id="s2")
+    client.post(f"/api/v1/incidents/{b.id}/rerun-log", files={"file": ("ok.log", CLEAN, "text/plain")})
+    with session_scope() as s:
+        assert s.get(TicketRequest, tid).status == "not_needed"
+        assert s.get(KnownIssue, s.get(Incident, b.id).known_issue_id).status == "l1_resolved"
+    # L2 can still raise a ticket for the single incident from the console (Jira off here: a request is created)
+    r = client.post(f"/api/v1/incidents/{a.id}/raise-ticket", headers=h)
+    assert r.status_code == 200
+    with session_scope() as s:
+        tr = s.scalar(select(TicketRequest).where(TicketRequest.incident_id == a.id))
+        assert tr is not None and tr.source == "l2" and s.get(Incident, a.id).state == "RESOLVED"

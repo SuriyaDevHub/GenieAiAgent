@@ -11,7 +11,7 @@ When an issue is proposed to L2 (who confirms it during the POC):
   • user's PC / access / data: only as a pattern – 3 users or 5 runs within 7 days (e.g. the bot leaves Excel open)
 
 Once confirmed with a Jira ticket, every matching run tells its user "known issue <KEY>, L2 is working on it" (on top of
-the L1 advice and any L2 workaround), "Raise ticket" adds the user to the issue instead of raising another ticket, new
+the L1 resolution and any L2 workaround), "Raise ticket" adds the user to the issue instead of raising another ticket, new
 runs reach Jira as one summary comment per day, and everyone affected is emailed when the ticket is resolved.
 A resolved issue that comes back is flagged as a regression on the same record.
 """
@@ -1116,6 +1116,47 @@ def check_reruns_for_incident(inc_id: int) -> None:
         ki_id = db.scalar(select(Incident.known_issue_id).where(Incident.id == inc_id))
     if ki_id:
         check_reruns(ki_id)
+    else:
+        single_rerun_ok(inc_id)
+
+
+def single_rerun_ok(inc_id: int) -> bool:
+    """An incident outside any known issue reran OK after the L1 resolution: a pending ticket request is no longer
+    needed, an open ticket can be moved to Done (one counts-only comment), and Prod Support gets ONE email."""
+    from genie_ai.db import TicketRequest
+    from genie_ai.notify import events
+
+    with session_scope() as db:
+        inc = db.get(Incident, inc_id)
+        if inc is None or inc.known_issue_id:
+            return False
+        out = dict(inc.outcome or {})
+        if out.get("result") not in OK_RESULTS or out.get("team_told"):
+            return False
+        run = db.get(Run, inc.run_id)
+        if run is None or run.origin == "replay":
+            return False
+        tr = db.scalar(select(TicketRequest).where(TicketRequest.incident_id == inc_id))
+        case, key = "none", ""
+        if tr is not None and tr.jira_key:
+            case, key = "jira", tr.jira_key
+        elif tr is not None and tr.status in ("pending", "failed"):
+            case = "request"
+            tr.status, tr.handled_by = "not_needed", "rerun-ok"
+            if inc.state == "TICKET_REQUESTED":
+                inc.state = "RESOLVED"
+        inc.outcome = {**out, "team_told": True}
+        audit(db, "system", "incident.rerun_ok", "incident", inc_id, case=case, jira_key=key)
+    events.incident_rerun_ok(inc_id, case)
+    if key and get_settings().jira_enabled:
+        try:
+            from genie_ai.connectors.jira import JiraClient
+
+            JiraClient().comment(key, f"Genie Pulse – the user reran the task successfully after the L1 resolution "
+                                      f"(INC-{inc_id}). Please review and move the ticket to Done. (Counts only.)")
+        except Exception as e:  # noqa: BLE001 – the comment is informational
+            log.warning("rerun-ok comment on %s failed: %s", key, type(e).__name__)
+    return True
 
 
 def check_all_reruns() -> int:
@@ -1138,6 +1179,14 @@ def check_reruns(ki_id: int) -> bool:
             return False
         before = ki.status
         ki.status = "l1_resolved" if before == "proposed" else "reruns_ok"
+        from genie_ai.db import TicketRequest
+
+        for tr in db.scalars(select(TicketRequest).join(Incident, Incident.id == TicketRequest.incident_id)
+                             .where(Incident.known_issue_id == ki_id, TicketRequest.status.in_(("pending", "failed")))):
+            tr.status, tr.handled_by = "not_needed", "rerun-ok"  # every user reran OK – L2 decides on the issue
+            inc = db.get(Incident, tr.incident_id)
+            if inc.state == "TICKET_REQUESTED":
+                inc.state = "RESOLVED"
         ki.rerun_check = {"from": before, "at": utcnow().isoformat(), "users": r["users"], "runs": r["runs"],
                           "tasks": r["tasks"]}
         key = ki.jira_key
@@ -1178,16 +1227,16 @@ def close_after_reruns(ki_id: int, actor: str, action: str) -> None:
     key = jira.create_known_issue_ticket(ki_id, actor, record=r0) if action == "jira" else ""
     with session_scope() as db:
         ki = _get(db, ki_id)
-        if not ki.l1_check:  # every user reran OK after the L1 advice – the answer was right
+        if not ki.l1_check:  # every user reran OK after the L1 resolution – the answer was right
             ki.l1_check = {"verdict": "correct", "corrected_category": "", "steps": [], "by": actor,
-                           "at": utcnow().isoformat(), "note": "All affected users reran OK after the L1 advice"}
+                           "at": utcnow().isoformat(), "note": "All affected users reran OK after the L1 resolution"}
         for inc in db.scalars(select(Incident).where(Incident.known_issue_id == ki_id)):
             _apply_l1_verdict(inc, ki.l1_check)
         if action == "close":
             ki.status, ki.resolved_at, ki.fix_closed_at = "resolved", utcnow(), utcnow()
             for inc in db.scalars(select(Incident).where(Incident.known_issue_id == ki_id,
                                                          Incident.state.notin_(["RESOLVED", "CLOSED"]))):
-                inc.state, inc.closed_reason, inc.closed_at = "CLOSED", "Resolved by L1 advice – all reruns OK", utcnow()
+                inc.state, inc.closed_reason, inc.closed_at = "CLOSED", "Resolved by L1 resolution – all reruns OK", utcnow()
         else:
             ki.jira_key, ki.status = key, "reruns_ok"
             ki.confirmed_by, ki.confirmed_at = actor, utcnow()

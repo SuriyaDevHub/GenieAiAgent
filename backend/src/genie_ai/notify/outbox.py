@@ -129,7 +129,7 @@ def send_one(n: Notification) -> None:
     if not addresses:
         n.status = "preview" if previews and not problems else "skipped"
         return
-    subject = n.subject if s.env == "prod" else f"[{s.env.upper()}] {n.subject}"
+    subject = n.subject if s.env == "prod" else f"[TEST] [{s.env.upper()}] {n.subject}"
     # Genie team / L2 mails also copy the "Email cc recipient" list
     cc = [a for a in dict.fromkeys(x.strip() for x in s.prod_support_cc if x.strip()) if a not in addresses] \
         if "prod_support" in n.targets else []

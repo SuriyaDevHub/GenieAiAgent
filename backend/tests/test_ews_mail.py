@@ -32,7 +32,7 @@ def test_team_mail_goes_to_and_cc_from_the_shared_mailbox(ews):
     nid = outbox.enqueue("t", "ews:team", ["prod_support"], "New ticket", "<p>x</p>")
     outbox.dispatch()
     to, subject, cc = ews[-1]
-    assert to == ["genie.team@allowed.test", "l2@allowed.test"] and subject.startswith("[DEV]")
+    assert to == ["genie.team@allowed.test", "l2@allowed.test"] and subject.startswith("[TEST] [DEV]")
     # DEV: the configured team To/Cc are always delivered, even when not on the allow-list
     assert cc == ["lead@allowed.test", "boss@other.test"]
     with session_scope() as s:
