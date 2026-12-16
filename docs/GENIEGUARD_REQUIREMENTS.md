@@ -45,6 +45,10 @@ GenieGuard only watches, uploads and shows; every decision is made by Genie Puls
 
 Twenty requirements; FR-1 to FR-13 are needed for the pilot.
 
+![GenieGuard in every scenario](images/genieguard-scenarios.png)
+
+Every run passes through these five stages; a clean exit stops after stage 2, and shadow-mode or unattended runs show no window in stages 4 and 5.
+
 | ID | Requirement | Priority |
 | --- | --- | --- |
 | FR-1 | The wrapper starts GenieGuard, and GenieGuard starts the chosen bot task as a child process. One GenieGuard per running task; several tasks may run at once. | MUST |
