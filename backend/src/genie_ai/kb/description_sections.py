@@ -76,7 +76,7 @@ _INLINE = re.compile(rf"(?i)(?<![\w/])(?P<h>{_LABELS})(?:\s*\([^)\n]{{0,40}}\))?
 _PLACEHOLDER = re.compile(
     r"^\W*(n/?a|na|none|nil|tbd|tbc|tbu|to be (updated|filled|added|provided|confirmed|decided)( (in )?by \w+)?|will (update|be updated)|"
     r"pending|in progress|under (analysis|investigation)|yet to (be )?(updated|identified|confirmed)|not (yet )?known|"
-    r"unknown|-+|\.+|\?+|same as above|see (below|above|comments?)|refer comments?|<[^>]*>|\[[^\]]*\])\W*$", re.I)
+    r"unknown|not required\b.*|-+|\.+|\?+|same as above|see (below|above|comments?)|refer comments?|<[^>]*>|\[[^\]]*\])\W*$", re.I)
 
 
 def _norm(h: str) -> str:

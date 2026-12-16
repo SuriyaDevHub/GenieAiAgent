@@ -145,22 +145,32 @@ def unattended_result_user(*, bot: str, task: str, title: str, message: str, ste
 
 
 # ── Genie team ────────────────────────────────────────────────────────────────────────
+def _incidents(ids: list[int] | None) -> str:
+    ids = sorted(ids or [])
+    if not ids:
+        return ""
+    shown = ", ".join(f"#{i}" for i in ids[:10])
+    return shown + (f" +{len(ids) - 10} more" if len(ids) > 10 else "") + f" ({len(ids)})"
+
+
 def new_ticket_team(*, key: str, bot: str, tasks: list[str], title: str, diagnosis: str, runs: int, users: int,
                     first_seen: str, console_path: str, urgent: bool = False, requested_by: str = "",
-                    regression_of: str = "", known_issue: str = "", record: dict | None = None) -> Mail:
+                    regression_of: str = "", known_issue: str = "", record: dict | None = None,
+                    incident_ids: list[int] | None = None) -> Mail:
     if record:  # raised by L2 after every affected user reran OK – nothing is failing now
-        subject = f"Ticket for the record {key}: {bot} – {title} (resolved by L1 advice)"
-        e = Email("team", "ok", "Resolved – ticket for the record", title,
+        subject = f"Ticket for the record {key}: {known_issue} – {bot} (resolved by L1 advice)"
+        e = Email("team", "ok", "Resolved – ticket for the record",
+                  f"{known_issue} · {len(incident_ids or []) or runs} incident(s) resolved by L1 advice",
                   preheader=f"All {record.get('users', users)} user(s) reran OK · review and close",
                   intro=[f"Every affected user ({record.get('users', users)}) reran the task successfully after the L1 "
                          "advice – nothing is failing now. L2 raised this ticket to record the issue."],
                   steps_title="Please do this",
-                  steps=[f"Fill in L2 RCA and L2 Resolution in {key} (e.g. should the bot handle this itself?).",
+                  steps=[f"Review {key} – L2 RCA and L2 Resolution are not required (marked so in the ticket).",
                          f"Move {key} to Done in Jira – users are not emailed again."],
                   tiles=[("Users OK", f"{record.get('users', users)}/{record.get('users', users)}"),
                          ("Failed runs before", str(runs)), ("Tasks", str(len(tasks) or 1)), ("First seen", first_seen)],
-                  facts={"Ticket": key, "Bot": bot, "Tasks": ", ".join(tasks[:5]), "Diagnosis": diagnosis,
-                         "Known issue": known_issue},
+                  facts={"Ticket": key, "Known issue": known_issue, "Incidents": _incidents(incident_ids),
+                         "Bot": bot, "Tasks": ", ".join(tasks[:5]), "Problem": title, "Diagnosis": diagnosis},
                   buttons=_team_buttons(key, console_path), ref=key)
         return subject, e.html()
     if regression_of:
@@ -220,23 +230,26 @@ def testing_passed_team(*, key: str, bot: str, title: str, users: int, ok: int, 
 
 
 def reruns_ok_team(*, key: str, bot: str, title: str, users: int, runs: int, tasks: int, has_ticket: bool,
-                   l1_title: str, console_path: str) -> Mail:
+                   l1_title: str, console_path: str, ki_ref: str = "", incident_ids: list[int] | None = None) -> Mail:
+    ki_ref = ki_ref or key
     if has_ticket:
-        subject = f"[Action] All reruns passed – move {key} to Done ({bot}: {title})"
+        subject = f"[Action] All reruns passed – move {key} to Done ({ki_ref} – {bot})"
         steps = [f"Review {key} (fill L2 RCA / L2 Resolution if needed).", f"Move {key} to Done in Jira."]
         pre = "Genie Pulse does not change the ticket status – close it in Jira."
     else:
-        subject = f"[Action] Resolved by L1 advice – {key} ({bot}: {title})"
+        subject = f"[Action] Resolved by L1 advice – {ki_ref} ({bot}) – close or raise a ticket"
         steps = ["Open the known issue in Genie Pulse.", "Close it (no ticket needed), or",
                  "raise a Jira ticket for the record – e.g. a repeat user-side problem the bot should handle."]
         pre = "No Jira ticket exists yet – you decide whether one is needed."
-    e = Email("team", "ok", "All reruns passed", f"Every affected user reran {bot} successfully",
+    e = Email("team", "ok", "All reruns passed",
+              f"{ki_ref} · {len(incident_ids or []) or runs} incident(s) – every affected user reran OK",
               preheader=pre,
               intro=["Every affected user has run the task again without the error after the L1 advice."
                      + (f" L1 advice given: “{l1_title}”." if l1_title else "")],
               steps_title="Please decide", steps=steps,
               tiles=[("Users OK", f"{users}/{users}"), ("Failed runs before", str(runs)), ("Tasks", str(tasks))],
-              facts={"Known issue": key, "Bot": bot, "Problem": title},
+              facts={"Known issue": ki_ref, "Ticket": key if has_ticket else "", "Incidents": _incidents(incident_ids),
+                     "Bot": bot, "Problem": title},
               buttons=_team_buttons(key if has_ticket else "", console_path), ref=key)
     return subject, e.html()
 
@@ -385,7 +398,8 @@ def samples() -> list[dict]:
                                                                 users=4, console_path="/incidents/known/12")),
         ("known_issue_reruns_ok", "team", reruns_ok_team(key="KI-12", bot=bot, title=title, users=4, runs=7, tasks=2,
                                                          has_ticket=False, l1_title="Close the input workbook and rerun",
-                                                         console_path="/incidents/known/12")),
+                                                         console_path="/incidents/known/12", ki_ref="KI-12",
+                                                         incident_ids=[41, 42, 45, 47, 48, 50, 51])),
         ("known_issue_regression", "team", regression_team(key=k, bot=bot, title=title, users=2,
                                                            console_path="/incidents/known/12")),
         ("outage_opened", "team", outage_opened_team(system="ICON", detected_by="3 failures in 10 minutes",

@@ -27,6 +27,7 @@ from genie_ai.config import get_settings
 LAYOUT = "v2"
 DEFAULT_LABEL = "GENIE-AI-Support"
 L2_PLACEHOLDER = "To be filled by L2"
+L2_NOT_REQUIRED = "Not required – resolved by L1 advice (every affected user reran the task successfully)."
 MAX_LOG_LINES = 50
 
 SECTIONS: list[tuple[str, str]] = [

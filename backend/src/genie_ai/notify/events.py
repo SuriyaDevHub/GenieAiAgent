@@ -167,7 +167,8 @@ def known_issue_ticket_raised(ki_id: int, key: str, regression_of: str = "", rec
         ki = db.get(KnownIssue, ki_id)
         if ki is None:
             return
-        rows = db.execute(select(Incident.bot, Incident.task, Incident.category, Run.user_id, Incident.created_at)
+        rows = db.execute(select(Incident.bot, Incident.task, Incident.category, Run.user_id, Incident.created_at,
+                                 Incident.id)
                           .join(Run, Run.run_id == Incident.run_id, isouter=True)
                           .where(Incident.known_issue_id == ki_id)).all()
         title = ki.title
@@ -179,7 +180,7 @@ def known_issue_ticket_raised(ki_id: int, key: str, regression_of: str = "", rec
                                        users=len({r[3] for r in rows if r[3]}),
                                        first_seen=f"{first:%d %b}" if first else "–",
                                        console_path=f"/incidents/known/{ki_id}", regression_of=regression_of,
-                                       known_issue=f"KI-{ki_id}", record=record)
+                                       known_issue=f"KI-{ki_id}", record=record, incident_ids=[r[5] for r in rows])
     enqueue("ticket_l2", f"ticket_l2:{key}", ["prod_support"], subject, html, ref=key)
 
 
@@ -256,7 +257,9 @@ def known_issue_reruns_ok(ki_id: int) -> None:
         top = db.scalar(select(Incident).where(Incident.known_issue_id == ki_id).order_by(Incident.id.desc()).limit(1))
         l1 = (top.decision or {}).get("title", "") if top else ""
         ref = ki.jira_key or f"KI-{ki.id}"
-        subject, html = em.reruns_ok_team(key=ref, bot=ki.bot, title=ki.title, users=rc.get("users", 0),
+        ids = list(db.scalars(select(Incident.id).where(Incident.known_issue_id == ki_id)))
+        subject, html = em.reruns_ok_team(key=ref, ki_ref=f"KI-{ki.id}", incident_ids=ids, bot=ki.bot, title=ki.title,
+                                          users=rc.get("users", 0),
                                           runs=rc.get("runs", 0), tasks=rc.get("tasks", 0), has_ticket=bool(ki.jira_key),
                                           l1_title=l1, console_path=f"/incidents/known/{ki_id}")
         tag = rc.get("at", "")[:16]

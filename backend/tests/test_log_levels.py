@@ -146,10 +146,15 @@ def test_all_reruns_ok_proposed_issue_l2_closes_or_raises_jira(client, monkeypat
     assert seen["record"]["users"] == 2 and seen["record"]["all_ok"]
     f = jira.build_known_issue_fields(ki_id, record=seen["record"])
     assert "for the record" in f["summary"] and "Resolved by L1 advice" in f["description"]
+    assert f["description"].count("Not required – resolved by L1 advice") == 2 and "To be filled by L2" not in f["description"]
+    from genie_ai.kb.description_sections import split_sections
+    assert not split_sections("Problem statement: x\nL2 Resolution: Not required – resolved by L1 advice.").resolution
     from genie_ai.notify import emails
     subj, html = emails.new_ticket_team(key="GIAT-960", bot="RROK2", tasks=["T"], title="x", diagnosis="Bot defect", runs=2,
-                                        users=2, first_seen="16 Dec", console_path="/", record=seen["record"])
-    assert "for the record" in subj and "nothing is failing now" in html and "needs Genie L2" not in html
+                                        users=2, first_seen="16 Dec", console_path="/", record=seen["record"],
+                                        known_issue=f"KI-{ki_id}", incident_ids=[a.id, b.id])
+    assert "for the record" in subj and f"KI-{ki_id}" in subj and "nothing is failing now" in html
+    assert f"#{a.id}" in html and "needs Genie L2" not in html
     assert known_issues.on_jira_done("GIAT-960", "Fixed") == [ki_id]
     with session_scope() as s:
         assert s.get(KnownIssue, ki_id).status == "resolved"

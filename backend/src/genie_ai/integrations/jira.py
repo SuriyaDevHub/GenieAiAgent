@@ -463,8 +463,9 @@ def build_known_issue_fields(ki_id: int, regression_of: str = "", record: dict |
         sections["problem"] = (f"*Resolved by L1 advice – raised for the record:* all {record.get('users', 0)} affected "
                                f"user(s) reran the task successfully after the L1 advice ({record.get('runs', 0)} "
                                f"failed run(s) before, {record.get('tasks', 0)} task(s)). Nothing is failing now. "
-                               "L2: record the root cause, decide whether the bot should handle this itself, then close.\n"
+                               "Raised for the record – review and close.\n"
                                + sections["problem"])
+        sections["l2_rca"] = sections["l2_fix"] = jf.L2_NOT_REQUIRED
     tasks = info["tasks"]
     fields: dict = {
         "project": {"key": s.jira_project_key},
