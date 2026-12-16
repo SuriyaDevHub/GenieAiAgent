@@ -230,6 +230,46 @@ INCIDENT_STATES = ("DIAGNOSED", "AWAITING_RERUN", "RESOLVED", "FIX_FAILED", "TIC
                    "CLOSED")
 
 
+class CodeFinding(Base):
+    """A [WARN]/[WARNING] line type: a code issue that did not stop the run. L2 only – never a user incident."""
+
+    __tablename__ = "code_findings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    bot: Mapped[str] = mapped_column(String(100), default="", index=True)
+    signature: Mapped[str] = mapped_column(String(40), unique=True, index=True)  # bot + normalised warning
+    message: Mapped[str] = mapped_column(Text, default="")  # masked, normalised
+    sample: Mapped[str] = mapped_column(Text, default="")  # masked first line(s) of one occurrence
+    status: Mapped[str] = mapped_column(String(20), default="new")  # new | acknowledged | fixed | ignored
+    occurrences: Mapped[int] = mapped_column(Integer, default=0)
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    l2_cause: Mapped[str] = mapped_column(Text, default="")  # masked
+    l2_fix: Mapped[str] = mapped_column(Text, default="")  # masked
+    fixed_in: Mapped[str] = mapped_column(String(50), default="")
+    jira_key: Mapped[str] = mapped_column(String(50), default="")
+    kb_doc_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_by: Mapped[str] = mapped_column(String(100), default="")
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class CodeFindingHit(Base):
+    """One run that logged the warning (counts per run, user and task)."""
+
+    __tablename__ = "code_finding_hits"
+    __table_args__ = (UniqueConstraint("finding_id", "run_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    finding_id: Mapped[int] = mapped_column(ForeignKey("code_findings.id", ondelete="CASCADE"), index=True)
+    run_id: Mapped[str] = mapped_column(String(64), index=True)
+    bot: Mapped[str] = mapped_column(String(100), default="")
+    task: Mapped[str] = mapped_column(String(150), default="")
+    user_id: Mapped[str] = mapped_column(String(100), default="")
+    incident_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # the user incident of the same run
+    count: Mapped[int] = mapped_column(Integer, default=1)
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class KnownIssue(Base):
     """One root cause seen in several runs (any user, any task of a bot) – one record and one Jira ticket for all."""
 

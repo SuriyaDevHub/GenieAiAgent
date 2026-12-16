@@ -55,6 +55,7 @@ export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { 
             <Badge appearance="tint" color={STATE[i.state]?.color ?? "subtle"}>{STATE[i.state]?.label ?? i.state}</Badge>
             <Badge appearance="filled" color={answeredColor(answer)}>Answered by: {answer}{i.rule_id ? ` · ${i.rule_id}` : ""}</Badge>
             {i.log_available && <LogDownload incidentId={i.id} />}
+            {d.partial && <Badge color="warning" title="The bot reached its end; only some items failed">Partly completed – {d.partial.failed_items} item(s) failed</Badge>}
           </div>
         </div>
         <div className="stat-tiles">
@@ -95,8 +96,16 @@ export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { 
                 {i.verified_answer && <tr><th>Approved answer<Hint text={TERMS.proven} /></th><td><AnswerProof va={i.verified_answer} /></td></tr>}
               </tbody></table>
             </div>
-            {canAct ? <Decision detail={i} /> : <ReadOnlyNote />}
+            {canAct && k && k.status !== "dismissed"
+              ? <MessageBar intent="info"><MessageBarBody>
+                  <b>Decided on the known issue.</b> This run is one of {k.runs} with the same root cause
+                  (<Link to={`/incidents/known/${k.id}`}>KI-{k.id}</Link> · {KI_STATUS[k.status].label}). Confirm, raise the
+                  Jira ticket and close it there once for all of them – not here one by one.
+                  {canAct && <> If this run does not belong to it, move it out on the Impact tab.</>}
+                </MessageBarBody></MessageBar>
+              : canAct ? <Decision detail={i} /> : <ReadOnlyNote />}
             {canAct && <FollowUp detail={i} />}
+            {canAct && <RerunUpload detail={i} />}
           </>}
 
           {tab === "impact" && <div className="card">
@@ -203,7 +212,7 @@ function Stat({ l, v }: { l: string; v: ReactNode }) {
   return <div className="stat"><span className="l">{l}</span><span className="v">{v}</span></div>;
 }
 
-const ORIGIN: Record<string, string> = { guard: "from GenieGuard", log_fallback: "from the bot log folder", replay: "replayed log" };
+const ORIGIN: Record<string, string> = { guard: "from GenieGuard", log_fallback: "from the bot log folder", replay: "replayed log", rerun_test: "rerun log uploaded for testing" };
 
 const TICKET_STATUS: Record<string, string> = {
   pending: "waiting to be raised", raised: "raised in Jira", linked: "added to an open ticket",
@@ -417,6 +426,46 @@ function L2SuggestionCard({ detail }: { detail: Detail }) {
         </div>
       </>}
       {m.error && <ErrorBar error={m.error} />}
+    </div>
+  );
+}
+
+/** DEV / UAT test aid until GenieGuard exists: a log treated as this user's next run of this task. */
+function RerunUpload({ detail }: { detail: Detail }) {
+  const qc = useQueryClient();
+  const meta = useQuery({ queryKey: ["meta"], queryFn: () => api.get<Meta>("/meta"), staleTime: 300000 });
+  const [file, setFile] = useState<File | null>(null);
+  const m = useMutation({
+    mutationFn: () => {
+      const fd = new FormData();
+      fd.append("file", file!);
+      return api.post<{ result: string; log: string; warnings: number; new_incident_id: number | null; state: string;
+                        known_issue_status: string | null }>(`/incidents/${detail.id}/rerun-log`, fd);
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["incident"] }); qc.invalidateQueries({ queryKey: ["known-issue"] }); },
+  });
+  if (!meta.data || meta.data.env === "prod" || (detail.state === "RESOLVED" && !m.data)) return null;
+  const r = m.data;
+  return (
+    <div className="card">
+      <h3 className="h">Test a rerun (DEV / UAT)<Hint text="Until GenieGuard reports reruns, upload a log as this user's next run of this task. No [ERROR] line = the rerun worked; the same error = it failed (a known issue in testing counts it too); another error = a new incident. Never counts towards answers or AI suggestions." /></h3>
+      <div className="row">
+        <input type="file" accept=".txt,.log" aria-label="Rerun log file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        <Button appearance="primary" disabled={!file || m.isPending} onClick={() => m.mutate()}>{m.isPending ? "Checking…" : "Upload as rerun"}</Button>
+      </div>
+      <ErrorBar error={m.error} />
+      {r && (
+        <MessageBar intent={r.result === "success" ? "success" : r.result === "failed" ? "error" : "warning"} style={{ marginTop: 8 }}>
+          <MessageBarBody>
+            {r.result === "success" && <>Rerun worked{r.warnings ? ` (${r.warnings} [WARN] line(s) recorded as code findings)` : ""}.</>}
+            {r.result === "failed" && <>Rerun failed with the same error.</>}
+            {r.result === "other_error" && <>The rerun failed with a different error – not counted against this advice.</>}
+            {" "}Incident now: {STATE[r.state]?.label ?? r.state}.
+            {r.known_issue_status && <> Known issue: {KI_STATUS[r.known_issue_status as keyof typeof KI_STATUS]?.label ?? r.known_issue_status}.</>}
+            {r.new_incident_id && <> New incident: <Link to={`/incidents/${r.new_incident_id}`}>#{r.new_incident_id}</Link>.</>}
+          </MessageBarBody>
+        </MessageBar>
+      )}
     </div>
   );
 }

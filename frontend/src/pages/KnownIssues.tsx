@@ -165,6 +165,7 @@ function KnownIssuePage({ id }: { id: number }) {
           </MessageBarBody></MessageBar>
         )}
       </div>
+      <WhyGrouped k={k} />
       <TestingPanel k={k} canAct={canAct} onDone={done} />
       <FixPanel k={k} canAct={canAct} onDone={done} />
       <Conditions k={k} canAct={canAct} onDone={done} />
@@ -504,6 +505,31 @@ export function TestingSettingsCard() {
           <Button onClick={() => setDraft(null)}>Cancel</Button>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Why these runs are one known issue: the shared cause, and the error texts grouped under it. */
+function WhyGrouped({ k }: { k: KnownIssueDetail }) {
+  const g = k.grouping;
+  if (!g) return null;
+  return (
+    <div className="card">
+      <h3 style={{ marginTop: 0 }}>Why these runs are grouped</h3>
+      <p>{g.reason}</p>
+      <table className="t"><tbody>
+        <tr><th>Common error</th><td className="mono"><Masked text={g.common_error || "–"} /></td></tr>
+        {g.rule_id && <tr><th>Known-error rule</th><td className="mono">{g.rule_id}</td></tr>}
+        <tr><th>Spread</th><td>{k.runs} run(s) · {k.users} user(s) · {g.tasks} task(s)</td></tr>
+        <tr><th>Diagnosed as</th><td>{Object.entries(g.categories).map(([c, n]) => `${CATEGORY[c as keyof typeof CATEGORY]?.label ?? c} (${n})`).join(", ") || "–"}</td></tr>
+        {g.extra_conditions > 0 && <tr><th>Extra conditions</th><td>{g.extra_conditions} condition(s) added by L2 (below)</td></tr>}
+      </tbody></table>
+      {g.variants.length > 1 && <>
+        <h4 style={{ marginBottom: 4 }}>Error texts in this group</h4>
+        <table className="t"><thead><tr><th>Error</th><th>Runs</th></tr></thead><tbody>
+          {g.variants.map((v, n) => <tr key={n}><td className="mono"><Masked text={`${v.exception_type}${v.message ? `: ${v.message}` : ""}`} /></td><td>{v.runs}</td></tr>)}
+        </tbody></table>
+      </>}
     </div>
   );
 }

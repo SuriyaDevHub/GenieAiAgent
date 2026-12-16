@@ -200,11 +200,13 @@ export interface IncidentDetail extends IncidentSummary {
   closed_at?: string | null;
   decision: { title: string; message: string; user_steps: string[]; owner: string; ai_generated: boolean;
               dependency_incident: { id: number; dependency: string; status: string } | null;
-              l2_suggestion?: L2Suggestion; l2_suggestion_error?: string };
+              l2_suggestion?: L2Suggestion; l2_suggestion_error?: string;
+              partial?: { completed: boolean; failed_items: number; error_kinds: number } };
   evidence: { masking_counts: Record<string, number>; groups: IncidentGroup[]; breadcrumbs: string[];
               error_text: string; log_excerpt: { line: number; ts: string; level: string; text: string }[];
               similar: { jira_key: string; score: number; band: string; summary: string; tier?: string; fix?: string }[];
-              notes: string[]; technical_summary: string };
+              notes: string[]; technical_summary: string;
+              outcome?: { kind: string; completed: boolean; partial: boolean; errors: number; warnings: number } };
   run: { parent_run_id: string | null; bot_version: string; machine: string; exit_code: number | null;
          last_step: string; write_step_reached: boolean; started_at: string; ended_at: string } | null;
 }
@@ -246,6 +248,8 @@ export interface KnownIssueDetail extends KnownIssue {
   fix_check: { waiting: number; rerun_ok: number; rerun_failed: number; no_rerun: number };
   jira: { status: string; assignee: boolean; resolution: string } | null;
   testing?: KiTesting;
+  grouping?: { kind: string; reason: string; common_error: string; rule_id: string; extra_conditions: number; tasks: number;
+               variants: { exception_type: string; message: string; runs: number }[]; categories: Record<string, number> };
 }
 export interface KnownIssueList {
   enabled: boolean; jira_enabled: boolean;
@@ -270,4 +274,14 @@ export interface ConsoleSummary {
 export interface L2Suggestion {
   likely_root_cause: string; workaround: string; permanent_fix: string; checks: string[];
   confidence: number; based_on: string[]; model: string; at: string; tokens: number; cost_usd: number;
+}
+
+export interface CodeFinding {
+  id: number; bot: string; message: string; status: "new" | "acknowledged" | "fixed" | "ignored"; occurrences: number;
+  runs: number; users: number; tasks: string[]; first_seen: string; last_seen: string; jira_key: string; fixed_in: string;
+  has_fix: boolean; in_kb: boolean;
+}
+export interface CodeFindingDetail extends CodeFinding {
+  sample: string; l2_cause: string; l2_fix: string; updated_by: string; updated_at: string | null; signature: string;
+  recent_runs: { run_id: string; task: string; count: number; seen_at: string; incident_id: number | null; user: string }[];
 }

@@ -394,6 +394,13 @@ def sync(actor: str = "system") -> dict:
             from genie_ai import known_issues
 
             if newly_done:
+                from genie_ai.db import CodeFinding
+
+                with session_scope() as db:  # a code finding's ticket closed → the finding is fixed
+                    for cf in db.scalars(select(CodeFinding).where(CodeFinding.jira_key == issue["key"],
+                                                                   CodeFinding.status.in_(("new", "acknowledged")))):
+                        cf.status = "fixed"
+                        audit(db, actor, "code_finding.fixed_in_jira", "code_finding", cf.id, jira_key=issue["key"])
                 if issue["key"] not in ki_keys:  # a known issue's users get one email with the fix (below)
                     events.ticket_resolved(issue["key"], resolution)
                 known_issues.on_jira_done(issue["key"], resolution, f.get("description") or "")

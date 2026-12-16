@@ -96,6 +96,9 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
     parsed = parse_log(masked.text, settings.library_namespaces, markers)
     ms_parse = round((time.perf_counter() - t_parse) * 1000)
 
+    from genie_ai.intake.log_outcome import classify
+
+    outcome = classify(masked.text)  # [ERROR] = user end, [WARN] = code finding, "Bot Run Completed" = finished
     runs = parsed.runs
     run = next((r for r in reversed(runs) if r.errors), runs[-1] if runs else None)
     groups = sorted(run.groups, key=lambda g: g.first_line) if run else []
@@ -164,9 +167,17 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
         except Exception as e:  # noqa: BLE001 – never break triage
             log.warning("closed-ticket check failed: %s", type(e).__name__)
     status_doc = known_issues.apply_to_status(build_status(run_id, decision), ki_info)
+    if outcome.partial:  # the bot finished: only some items failed
+        n = sum(g.occurrences for g in groups) or len(outcome.errors)
+        status_doc["partial"] = {"completed": True, "failed_items": n, "error_kinds": len(groups)}
+        status_doc["title"] = f"Partly completed – {status_doc.get('title', '')}".strip(" –")[:200]
+        status_doc["message"] = (f"The bot run finished, but {n} item(s) reported an error and were not processed. "
+                                 + status_doc.get("message", "")).strip()
     evidence = {
         "masking_counts": masked.counts,
         "groups": [asdict(g) for g in groups],
+        "outcome": {"kind": outcome.kind, "completed": outcome.completed, "partial": outcome.partial,
+                    "errors": len(outcome.errors), "warnings": len(outcome.warnings)},
         "breadcrumbs": inp.breadcrumbs,
         "error_text": inp.error_text[:4000],
         "log_excerpt": _excerpt(run),
@@ -203,6 +214,13 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
               source=decision.source, origin=origin)
         inc_id = inc.id
     record_usage("diagnosis", settings.llm_model, decision.tokens_in, decision.tokens_out, decision.cost_usd, inc_id)
+    if outcome.warnings and origin != "replay":  # [WARN] lines of the same run → code findings for L2
+        from genie_ai import code_findings
+
+        try:
+            code_findings.record(inp.bot, inp.task, inp.user_id, run_id, outcome.warnings, inc_id, masked=True)
+        except Exception as e:  # noqa: BLE001 – findings are a side track
+            log.warning("code findings failed: %s", type(e).__name__)
     from genie_ai import ai_log
 
     ai_log.link_run(run_id, inc_id)
@@ -237,7 +255,7 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
 
 
 ORIGIN_LABEL = {"guard": "GenieGuard upload", "log_fallback": "S3 bot log folder", "replay": "Replay (console)",
-                "manual": "Uploaded in the console"}
+                "manual": "Uploaded in the console", "rerun_test": "Rerun log uploaded for testing"}
 
 
 def _pipeline(origin, size, parsed, runs, groups, mask_counts, d: Decision, ms_mask, ms_parse, ms_triage) -> list[dict]:

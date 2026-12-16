@@ -48,6 +48,9 @@ def apply_outcome(doc: dict, actor: str = "guard") -> int | None:
             inc.state = {"success": "RESOLVED", "failed": "FIX_FAILED"}.get(result, inc.state)
         elif result == "failed" and lifecycle.reopen_allowed(inc):  # closed by hand too early: the advice did not work
             inc.state, inc.closed_reason, inc.closed_at = "FIX_FAILED", "", None
+        if doc.get("test"):  # a rerun log uploaded by a tester: never counts towards answers or AI suggestions
+            audit(s, actor, "incident.outcome", "incident", inc.id, result=result, trigger=inc.outcome["trigger"])
+            return inc.id
         lifecycle.track_answer(s, inc, result)
         if result == "success":
             from genie_ai import learning

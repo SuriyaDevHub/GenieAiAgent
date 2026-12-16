@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 
 from genie_ai.api.deps import User, current_user, sees_user_ids
 from genie_ai.api.routers.rules import DeclareIn, declare_outage, recover_outage
@@ -265,6 +265,15 @@ async def replay(files: list[UploadFile] = File(...), bot: str = Form(""), task:
         if len(data) > MAX_REPLAY_BYTES:
             results.append({"file": f.filename, "error": "larger than 5 MB"})
             continue
+        from genie_ai.intake.log_outcome import classify
+        from genie_ai.intake.log_text import decode_log
+
+        oc = classify(decode_log(data))
+        if not oc.is_error:  # no [ERROR] line: the run did not fail – nothing to diagnose
+            results.append({"file": f.filename, "outcome": oc.kind, "warnings": len(oc.warnings),
+                            "note": "No [ERROR] line – no incident" + (f" ({len(oc.warnings)} [WARN] line(s))"
+                                                                        if oc.warnings else "")})
+            continue
         run_id = f"replay-{uuid.uuid4().hex[:20]}"
         meta = {"bot": bot, "task": task, "mode": mode, "failure_type": failure_type, "user_id": user.id}
         try:
@@ -279,6 +288,70 @@ async def replay(files: list[UploadFile] = File(...), bot: str = Form(""), task:
     with session_scope() as s:
         audit(s, user.id, "incident.replay", "incident", "", files=len(files))
     return {"results": results}
+
+
+@router.post("/incidents/{incident_id}/rerun-log")
+async def rerun_log(incident_id: int, file: UploadFile = File(...), user: User = Depends(current_user)) -> dict:
+    """DEV/UAT test aid until GenieGuard exists: a log file treated as this user's next run of this task.
+
+    No [ERROR] → the rerun worked; the same error → the rerun failed (counts for a known issue in testing too);
+    another error → a new incident only. Never counts towards answers or AI suggestions."""
+    from genie_ai.intake.followup import apply_outcome
+    from genie_ai.intake.log_outcome import classify
+    from genie_ai.intake.log_text import decode_log
+
+    if get_settings().env not in ("dev", "uat"):
+        raise HTTPException(403, "Uploading a rerun log is a test aid for DEV and UAT only")
+    data = await file.read(MAX_REPLAY_BYTES + 1)
+    if len(data) > MAX_REPLAY_BYTES:
+        raise HTTPException(400, "larger than 5 MB")
+    with session_scope() as s:
+        inc = s.get(Incident, incident_id)
+        if inc is None:
+            raise HTTPException(404, "Incident not found")
+        run = s.get(Run, inc.run_id)
+        meta = {"bot": inc.bot, "task": inc.task, "user_id": run.user_id if run else "", "mode": "attended",
+                "started_at": utcnow().isoformat()}
+        signature, state = inc.signature, inc.state
+    if state in ("RESOLVED",):
+        raise HTTPException(400, "This incident is already resolved")
+    oc = classify(decode_log(data))
+    run_id = f"rerun-{uuid.uuid4().hex[:24]}"
+    new_id = None
+    result = "success"
+    if oc.is_error:
+        try:
+            new = process_run(run_id, meta, data, origin="rerun_test", source_key=file.filename or "")
+        except IntakeError as e:
+            raise HTTPException(400, str(e)) from e
+        new_id = new.id
+        result = "failed" if new.signature and new.signature == signature else ""
+    elif oc.warnings:
+        from genie_ai import code_findings
+
+        code_findings.record(meta["bot"], meta["task"], meta["user_id"], run_id, oc.warnings)
+    if result:
+        with session_scope() as s:
+            parent = s.get(Incident, incident_id)
+            run_ref = parent.run_id
+        apply_outcome({"run_id": run_ref, "result": result, "rerun_run_id": run_id, "trigger": "uploaded rerun (test)",
+                       "test": True}, actor=user.id)
+    from genie_ai import ki_testing
+
+    ki_testing.tick()  # a known issue in testing sees the result at once
+    with session_scope() as s:
+        audit(s, user.id, "incident.rerun_uploaded", "incident", incident_id, result=result or "other_error",
+              outcome=oc.kind, new_incident=new_id)
+        parent = s.get(Incident, incident_id)
+        ki_status = None
+        if parent.known_issue_id:
+            from genie_ai.db import KnownIssue
+
+            k = s.get(KnownIssue, parent.known_issue_id)
+            ki_status = k.status if k else None
+        state = parent.state
+    return {"result": result or "other_error", "log": oc.kind, "partial": oc.partial, "warnings": len(oc.warnings),
+            "new_incident_id": new_id, "state": state, "known_issue_status": ki_status}
 
 
 def _answer_info(va: VerifiedAnswer | None) -> dict | None:
@@ -348,8 +421,16 @@ QUEUES = {
 }
 
 
+KI_NEEDS_L2 = ("proposed", "regression", "closed_not_fixed", "testing_failed", "ready_to_close")
+
+
 def _queue_filter(kind: str):
-    open_ = Incident.state != "CLOSED"
+    from genie_ai.db import KnownIssue
+
+    # incidents grouped into a known issue are decided once, on the known issue (not one by one here)
+    open_ = and_(Incident.state != "CLOSED", or_(
+        Incident.known_issue_id.is_(None),
+        Incident.known_issue_id.in_(select(KnownIssue.id).where(KnownIssue.status == "dismissed"))))
     if kind == "tickets":
         return [open_, TicketRequest.status.in_(["pending", "failed"])]
     if kind == "fix_failed":
@@ -380,8 +461,15 @@ def review_queue(kind: str = "tickets", include_replays: bool = False, limit: in
             item = _summary(i, r, sees_user_ids(user))
             item.update(ticket_request=_ticket(t), outcome=i.outcome or None, review_verdict=i.review_verdict)
             items.append(item)
+        from genie_ai.db import KnownIssue
+
+        kis = [{"id": k.id, "bot": k.bot, "title": k.title, "status": k.status, "jira_key": k.jira_key,
+                "incidents": s.scalar(select(func.count()).select_from(Incident)
+                                      .where(Incident.known_issue_id == k.id, Incident.state != "CLOSED"))}
+               for k in s.scalars(select(KnownIssue).where(KnownIssue.status.in_(KI_NEEDS_L2))
+                                  .order_by(KnownIssue.last_seen.desc()).limit(50))]
     return {"kind": kind, "queues": [{"kind": k, "label": v, "count": counts[k]} for k, v in QUEUES.items()],
-            "items": items}
+            "items": items, "known_issues": kis}
 
 
 class ReviewIn(BaseModel):

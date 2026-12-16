@@ -92,8 +92,12 @@ def test_run_time_from_the_log_file_name():
 
 
 def test_old_logs_loaded_later_are_not_reruns(monkeypatch):
-    """Both runs happened before the diagnosis (logs loaded into a new database): no 'Rerun failed'."""
+    """Both runs happened before the diagnosis (logs loaded into a new database): no 'Rerun failed' – in pilot/PROD.
+    DEV and UAT order test logs by their file time instead (testers load them after the fact)."""
+    from genie_ai.config import get_settings
+
     monkeypatch.setattr(lifecycle, "advice_reaches_users", lambda: True)
+    monkeypatch.setattr(get_settings(), "env", "prod")
     t0 = utcnow().replace(microsecond=0) - timedelta(days=1)
     first = _inc(bot="LC5", started=t0.isoformat())
     second = _inc(bot="LC5", started=(t0 + timedelta(hours=1)).isoformat())

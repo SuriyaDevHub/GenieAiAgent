@@ -22,7 +22,8 @@ from genie_ai.db import IntakeObject, session_scope
 from genie_ai.intake import lifecycle
 from genie_ai.intake.followup import poll_outcomes, poll_submissions
 from genie_ai.intake.log_keys import FolderCache, LogKeyPattern, default_bot, relative_key
-from genie_ai.intake.log_text import decode_log, has_error
+from genie_ai.intake.log_outcome import classify
+from genie_ai.intake.log_text import decode_log
 from genie_ai.intake.processor import IntakeError, process_run, validate_run_id
 
 log = logging.getLogger("genie_ai.intake")
@@ -142,8 +143,13 @@ def process_log(store: ObjectStore, obj, lk) -> str:
     run_id = log_run_id(obj.key)
     try:
         data = _read(store, obj.key, settings)
-        if not has_error(decode_log(data)):
+        outcome = classify(decode_log(data))
+        if not outcome.is_error:  # clean, or [WARN] only: the run worked – warnings become code findings for L2
             bot_tasks.touch(lk.bot, lk.task)  # a successful run still shows the task is alive
+            if outcome.warnings:
+                from genie_ai import code_findings
+
+                code_findings.record(lk.bot, lk.task, lk.user_id, run_id, outcome.warnings)
             _mark(obj.key, "log", "skipped", obj.etag, run_id)
             lifecycle.settle_from_next_log(lk.bot, lk.task, lk.user_id, run_id, lk.started_at, None, obj.key)  # rerun worked
             return "skipped"

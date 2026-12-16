@@ -78,8 +78,11 @@ def test_review_queue_review_ticket_and_close_api():
         q = c.get("/api/v1/review/queue?kind=unknown").json()
         assert iid in [i["id"] for i in q["items"]] and {x["kind"] for x in q["queues"]} >= {"tickets", "ai"}
         assert c.post(f"/api/v1/intake/simulate-submission/{iid}").status_code == 200
-        tickets = c.get("/api/v1/review/queue?kind=tickets").json()["items"]
-        tr = next(i["ticket_request"] for i in tickets if i["id"] == iid)
+        q = c.get("/api/v1/review/queue?kind=tickets").json()
+        ki = c.get(f"/api/v1/incidents/{iid}").json().get("known_issue_id")
+        if ki:  # the request made it a known issue: decided once on the known issue, not in the incident list
+            assert iid not in [i["id"] for i in q["items"]] and ki in [k["id"] for k in q["known_issues"]]
+        tr = c.get(f"/api/v1/incidents/{iid}").json()["ticket_request"]
         assert c.post(f"/api/v1/incidents/{iid}/review", json={"verdict": "wrong"}).status_code == 400
         assert c.post(f"/api/v1/incidents/{iid}/review",
                       json={"verdict": "wrong", "corrected_category": "DATA", "note": "empty file"}).status_code == 200

@@ -132,3 +132,37 @@ flowchart TD
 Settings live in the database, under **Known issues → In Testing settings** (managers): the Jira status name(s), the
 reminder delay and the team notice delay. No `.env` change is needed. Moving a ticket straight to Done still works the
 old way ("fixed – please rerun" to every user).
+
+## Log levels, partial success and code findings (Dec 2026)
+
+The Genie team's logging convention, as read by Genie Pulse:
+
+| Line after the timestamp | Meaning | What Genie Pulse does |
+|---|---|---|
+| `[ERROR]` or `[FATAL]` | User-end problem that stopped an item or the run | Incident, as before |
+| `[WARN]` / `[WARNING]` | Code issue that did not stop the run | **Code finding** for L2 – no user incident, no user message |
+| none of the above | Clean run | Counts as a rerun for an earlier incident of the same user and task |
+
+Only the level counts. The words "error" or "exception" inside an `[INFO]` message never fail a run.
+
+**Partial success.** If the log has `[ERROR]` lines *and* a completion line ("Bot Run Completed", "Partially Completed", "Process completed", "Task finished" …), the incident is marked **Partly completed**. The user message starts "The bot run finished, but N item(s) reported an error and were not processed", and the incident page shows a *Partly completed* badge.
+
+**Code findings** (Incidents → Code findings, L2 and managers):
+- `[WARN]` lines are grouped by bot and normalised message (one finding per distinct warning), with counts, users, tasks and recent runs.
+- L2 can add a cause and fix, then **Acknowledge**, **Mark fixed** or **Ignore (noise)**.
+- **Raise Jira ticket** creates one ticket per finding in the standard layout, counts only, reference `CF-<n>`. When that ticket reaches Done the finding becomes *fixed*; if the warning shows up again it reopens as *acknowledged*.
+- A finding with an L2 fix becomes a Tier A knowledge-base document (import "Code findings (L2)"). It is used for answers after the next **Build index**, and removed again if the fix is cleared or the finding ignored.
+
+## Testing reruns without GenieGuard (DEV / UAT)
+
+- **By S3 file time:** in DEV and UAT, the next log for the same user and task, ordered by the time in the log file name, counts as the rerun, even when it is loaded later. Put a clean log in the same task folder with the same employee number and a later time, then Scan → Process. Pilot and PROD keep the stricter rule (only logs that arrive after the incident).
+- **Upload as rerun:** on the incident page, *Test a rerun (DEV / UAT)* (L2 and managers). The uploaded file is treated as this user's next run of this task:
+  - clean or warnings only → **rerun worked**; the incident resolves and, for a known issue in testing, the user counts as passed;
+  - the same `[ERROR]` → **rerun failed** (In Testing failure emails go out);
+  - a different `[ERROR]` → a **new incident**, not counted against the fix.
+  Uploads are recorded in the Audit log and never count towards "proven" answers or AI learning.
+
+## Known issues are decided in one place
+
+- An incident that belongs to a known issue (not dismissed) no longer appears on its own in L2 Review. L2 Review shows a **Known issues to decide** table instead, and the incident page links to the known issue rather than showing the decision panel.
+- The known issue page has a **Why these runs are grouped** card: the matching rule or error, the common error text, how far it has spread (runs, users, tasks), the diagnosed categories, and the error variants when they were grouped by similarity.

@@ -891,6 +891,7 @@ def get(ki_id: int, show_users: bool = False) -> dict:
         out["affected_users"] = sorted(({**e, "tasks": sorted(e["tasks"])} for e in per_user.values()),
                                        key=lambda e: -e["runs"])
         out["user_ids_shown"] = show_users
+        out["grouping"] = grouping(k, [i for i, _ in rows])
         out["fix_check"] = fix_counts(db, ki_id)
         if k.testing:
             from genie_ai import ki_testing
@@ -904,6 +905,29 @@ def get(ki_id: int, show_users: bool = False) -> dict:
         jt = db.get(JiraTicket, k.jira_key) if k.jira_key else None
         out["jira"] = {"status": jt.status, "assignee": bool(jt.assignee), "resolution": jt.resolution} if jt else None
         return out
+
+
+def grouping(k: KnownIssue, incs: list[Incident]) -> dict:
+    """Why these incidents are one known issue: the shared root cause, and the error texts grouped under it."""
+    s = get_settings()
+    head = f"{k.exception_type}: {k.error_message}".strip(": ")[:300]
+    reason = {
+        "rule": f"Same known-error rule “{k.match_key}” in bot {k.bot} – whatever the task or user.",
+        "error": f"Same error in bot {k.bot} – the same exception type and message, whatever the task or user.",
+        "similar": f"Similar error wording in bot {k.bot} (masked error texts at least "
+                   f"{s.known_issue_similarity:.0%} alike), whatever the task or user.",
+    }.get(k.match_kind, "Grouped by L2.")
+    variants: dict[tuple[str, str], int] = {}
+    cats: dict[str, int] = {}
+    for i in incs:
+        key = (i.exception_type or "", (i.error_message or "")[:300])
+        variants[key] = variants.get(key, 0) + 1
+        cats[i.category] = cats.get(i.category, 0) + 1
+    return {"kind": k.match_kind, "reason": reason, "common_error": head, "rule_id": k.match_key if k.match_kind == "rule" else "",
+            "extra_conditions": len(k.conditions or []),
+            "variants": [{"exception_type": e, "message": m, "runs": n}
+                         for (e, m), n in sorted(variants.items(), key=lambda kv: -kv[1])][:10],
+            "categories": cats, "tasks": len({i.task for i in incs if i.task})}
 
 
 def listing(status: str = "", bot: str = "") -> list[dict]:

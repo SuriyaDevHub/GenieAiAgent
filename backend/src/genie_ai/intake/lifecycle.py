@@ -261,14 +261,17 @@ def settle_from_next_log(bot: str, task: str, user_id: str, run_id: str, started
                   reverse=True)
         prev = None
         ticketed = False
+        from genie_ai.config import get_settings
+
+        by_file_time = get_settings().env in ("dev", "uat")  # test logs are loaded after the fact: order by log time
         for i, r in rows:
             st = run_time(r.started_at, r.source_key or "")
             if not st or st >= started_at:
                 continue  # a later run (logs can be processed out of order)
-            if started_at <= _aware(i.created_at):
+            if not by_file_time and started_at <= _aware(i.created_at):
                 break  # this run started before the advice existed (e.g. old logs loaded later) – not a rerun
             anchor = max(st, _aware(i.wait_from)) if i.wait_from else st  # a released fix restarts the clock
-            if i.wait_from and started_at < _aware(i.wait_from):
+            if not by_file_time and i.wait_from and started_at < _aware(i.wait_from):
                 break  # this run happened before the fix – it says nothing about the fix
             limit = timedelta(days=14 if i.state == "TICKET_RESOLVED" else WAIT_DAYS)  # a fix in testing waits longer
             if started_at - anchor <= limit and not (i.outcome or {}).get("result") \
