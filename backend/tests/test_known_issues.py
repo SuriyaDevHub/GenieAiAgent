@@ -353,3 +353,9 @@ def test_l2_checks_the_l1_answer_once_for_the_whole_group(client):
     r = client.post(f"/api/v1/known-issues/{ki_id}/l1-check", headers=h,
                     json={"verdict": "partial", "steps": ["Ask john.smith@example.com to unlock it"]})
     assert r.status_code == 200 and "john.smith" not in r.json()["workaround"]
+    # don't let the approved answer leak into other tests that use the same error text
+    with session_scope() as s:
+        for sig in r.json()["l1_check"].get("approved", []) or out["l1_check"]["approved"]:
+            va = s.get(VerifiedAnswer, sig)
+            if va is not None:
+                s.delete(va)
