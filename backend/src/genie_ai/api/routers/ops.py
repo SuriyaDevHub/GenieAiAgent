@@ -464,9 +464,13 @@ def review_queue(kind: str = "tickets", include_replays: bool = False, limit: in
         from genie_ai.db import KnownIssue
 
         kis = [{"id": k.id, "bot": k.bot, "title": k.title, "status": k.status, "jira_key": k.jira_key,
+                "l1_checked": (k.l1_check or {}).get("verdict", ""),
                 "incidents": s.scalar(select(func.count()).select_from(Incident)
                                       .where(Incident.known_issue_id == k.id, Incident.state != "CLOSED"))}
-               for k in s.scalars(select(KnownIssue).where(KnownIssue.status.in_(KI_NEEDS_L2))
+               for k in s.scalars(select(KnownIssue).where(or_(
+                   KnownIssue.status.in_(KI_NEEDS_L2),
+                   # the L1 answer users got has not been checked yet (once per known issue)
+                   and_(KnownIssue.l1_check.is_(None), KnownIssue.status.not_in(("dismissed", "resolved")))))
                                   .order_by(KnownIssue.last_seen.desc()).limit(50))]
     return {"kind": kind, "queues": [{"kind": k, "label": v, "count": counts[k]} for k, v in QUEUES.items()],
             "items": items, "known_issues": kis}

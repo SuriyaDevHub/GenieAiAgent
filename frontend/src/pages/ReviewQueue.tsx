@@ -9,7 +9,7 @@ import { ErrorBar, JiraLink, Masked } from "./common";
 import { KI_STATUS } from "./KnownIssues";
 import { KnownIssueStatus } from "../api/client";
 
-interface KiToDecide { id: number; bot: string; title: string; status: KnownIssueStatus; jira_key: string; incidents: number }
+interface KiToDecide { id: number; bot: string; title: string; status: KnownIssueStatus; jira_key: string; incidents: number; l1_checked: string }
 
 interface Queue { kind: string; label: string; count: number }
 
@@ -39,14 +39,16 @@ export default function ReviewQueue() {
       {!!q.data?.known_issues?.length && (
         <div style={{ margin: "10px 0" }}>
           <h3 style={{ margin: "4px 0" }}>Known issues to decide ({q.data.known_issues.length})</h3>
-          <p className="muted small" style={{ marginTop: 0 }}>Runs grouped into a known issue are decided once, on the known issue – they are not listed below one by one.</p>
+          <p className="muted small" style={{ marginTop: 0 }}>Runs grouped into a known issue are decided once, on the known issue – confirm it, and check the L1 answer users got. They are not listed below one by one.</p>
           <table className="t">
-            <thead><tr><th>#</th><th>Status</th><th>Bot</th><th>Problem</th><th>Open runs</th><th>Jira</th></tr></thead>
+            <thead><tr><th>#</th><th>Status</th><th>Bot</th><th>Problem</th><th>L1 answer</th><th>Open runs</th><th>Jira</th></tr></thead>
             <tbody>{q.data.known_issues.map((k) => (
               <tr key={k.id}>
                 <td><Link to={`/incidents/known/${k.id}`}>KI-{k.id}</Link></td>
                 <td><Badge color={KI_STATUS[k.status]?.color}>{KI_STATUS[k.status]?.label ?? k.status}</Badge></td>
                 <td>{k.bot}</td><td><Link to={`/incidents/known/${k.id}`}>{k.title}</Link></td>
+                <td>{k.l1_checked ? <Badge appearance="outline" color={k.l1_checked === "wrong" ? "danger" : "success"}>{k.l1_checked === "wrong" ? "✗ wrong" : k.l1_checked === "partial" ? "partly right" : "✓ correct"}</Badge>
+                  : <Badge color="warning">not checked</Badge>}</td>
                 <td>{k.incidents}</td><td><JiraLink k={k.jira_key} /></td>
               </tr>))}
             </tbody>

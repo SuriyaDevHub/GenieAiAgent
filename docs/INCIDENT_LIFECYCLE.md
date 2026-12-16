@@ -166,3 +166,14 @@ Only the level counts. The words "error" or "exception" inside an `[INFO]` messa
 
 - An incident that belongs to a known issue (not dismissed) no longer appears on its own in L2 Review. L2 Review shows a **Known issues to decide** table instead, and the incident page links to the known issue rather than showing the decision panel.
 - The known issue page has a **Why these runs are grouped** card: the matching rule or error, the common error text, how far it has spread (runs, users, tasks), the diagnosed categories, and the error variants when they were grouped by similarity.
+
+### Checking the L1 answer of a known issue
+
+On the known issue page, **L1 answer check** shows the L1 answer(s) the grouped runs got (category, steps, and whether a rule, the KB or the AI answered). L2 judges it once for the whole group:
+
+- **Correct:** every run is marked correct for the accuracy figure.
+- **Partly right:** the answer stands, and L2's extra steps become the workaround users see.
+- **Wrong:** pick the right category and type the corrected steps. Every run is marked wrong with that category, the known issue's category changes, and the steps become the workaround.
+- **Save as the answer for this error** (on by default): the answer, or L2's corrected one, becomes the approved answer for the group's error signature(s), so new runs get it straight away with no AI call.
+
+Runs that join the known issue later take the same verdict. A run L2 already reviewed on its own keeps that review, unless L2 changes the group check. Known issues whose L1 answer isn't checked yet appear under **Known issues to decide** in L2 Review, and the known issues list has an **L1 answer** column.

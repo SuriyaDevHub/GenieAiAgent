@@ -4,8 +4,8 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Dropdown, Field, Input, MessageBar, MessageBarBody, Option, Switch, Textarea } from "@fluentui/react-components";
 import { useCan } from "../api/auth";
-import { api, KiTestingSettings, KnownIssue, KnownIssueDetail, KnownIssueList, KnownIssueStatus } from "../api/client";
-import { CATEGORY, STATE } from "./catalog";
+import { api, Category, KiTestingSettings, KnownIssue, KnownIssueDetail, KnownIssueList, KnownIssueStatus } from "../api/client";
+import { CATEGORY, SOURCE, STATE } from "./catalog";
 import { Empty, ErrorBar, Hint, JiraLink, Kpi, Masked } from "./common";
 import { Match, MatchEditor } from "./MatchEditor";
 
@@ -93,7 +93,7 @@ function KnownIssueListPage() {
         </Field>
       </div>
       <table className="t">
-        <thead><tr><th>#</th><th>Status</th><th>Bot / tasks</th><th>Problem</th><th>Category</th><th>Runs</th><th>Users</th><th>Jira</th><th>Last seen</th></tr></thead>
+        <thead><tr><th>#</th><th>Status</th><th>Bot / tasks</th><th>Problem</th><th>Category</th><th>L1 answer</th><th>Runs</th><th>Users</th><th>Jira</th><th>Last seen</th></tr></thead>
         <tbody>
           {items.map((k) => (
             <tr key={k.id}>
@@ -105,6 +105,8 @@ function KnownIssueListPage() {
               <td>{k.bot}<div className="muted">{k.tasks.join(", ") || "–"}</div></td>
               <td><Link to={`/incidents/known/${k.id}`}>{k.title}</Link><div className="muted mono">{k.exception_type}</div></td>
               <td><Badge color={CATEGORY[k.category]?.color}>{CATEGORY[k.category]?.label ?? k.category}</Badge></td>
+              <td>{k.l1_check ? <Badge appearance="outline" color={VERDICT[k.l1_check.verdict].color}>{{ correct: "✓ correct", partial: "partly right", wrong: "✗ wrong" }[k.l1_check.verdict]}</Badge>
+                : <span className="muted">not checked</span>}</td>
               <td>{k.runs}</td><td>{k.users}</td>
               <td><JiraLink k={k.jira_key} />{k.jira_status && <div className="muted">{k.jira_status}</div>}</td>
               <td>{ago(k.last_seen)}</td>
@@ -166,6 +168,7 @@ function KnownIssuePage({ id }: { id: number }) {
         )}
       </div>
       <WhyGrouped k={k} />
+      <L1Check k={k} canAct={canAct} onDone={done} />
       <TestingPanel k={k} canAct={canAct} onDone={done} />
       <FixPanel k={k} canAct={canAct} onDone={done} />
       <Conditions k={k} canAct={canAct} onDone={done} />
@@ -530,6 +533,102 @@ function WhyGrouped({ k }: { k: KnownIssueDetail }) {
           {g.variants.map((v, n) => <tr key={n}><td className="mono"><Masked text={`${v.exception_type}${v.message ? `: ${v.message}` : ""}`} /></td><td>{v.runs}</td></tr>)}
         </tbody></table>
       </>}
+    </div>
+  );
+}
+
+const VERDICT = {
+  correct: { label: "L1 answer correct", color: "success" },
+  partial: { label: "L1 answer partly right – steps added", color: "warning" },
+  wrong: { label: "L1 answer wrong – corrected", color: "danger" },
+} as const;
+
+function L1Check({ k, canAct, onDone }: { k: KnownIssueDetail; canAct: boolean; onDone: () => void }) {
+  const answers = k.l1_answers ?? [];
+  const c = k.l1_check;
+  const [edit, setEdit] = useState(false);
+  const [verdict, setVerdict] = useState<"correct" | "wrong" | "partial">("correct");
+  const [cat, setCat] = useState<string>("");
+  const [steps, setSteps] = useState("");
+  const [note, setNote] = useState("");
+  const [approve, setApprove] = useState(true);
+  const m = useMutation({
+    mutationFn: () => api.post(`/known-issues/${k.id}/l1-check`, {
+      verdict, corrected_category: verdict === "wrong" ? cat : "", note, approve, overwrite: !!c,
+      steps: steps.split("\n").map((x) => x.trim()).filter(Boolean).slice(0, 5),
+    }),
+    onSuccess: () => { setEdit(false); onDone(); },
+  });
+  if (!answers.length) return null;
+  const top = answers[0];
+  const open = canAct && (!c || edit);
+  return (
+    <div className="card">
+      <div className="row">
+        <h3 style={{ margin: 0 }}>L1 answer check</h3>
+        {c ? <Badge color={VERDICT[c.verdict].color}>{VERDICT[c.verdict].label}</Badge> : <Badge color="warning">Not checked yet</Badge>}
+        <Hint text="Judge once whether the L1 answer users got is right. The verdict is applied to every run in this known issue (and to runs that join it later) and feeds the accuracy figure." />
+      </div>
+      <p className="muted">
+        {answers.length === 1 ? `All ${top.runs} run(s) got the same L1 answer:` :
+          `The runs got ${answers.length} different L1 answers – the most common one (${top.runs} run(s)) is shown first:`}
+      </p>
+      {answers.map((a, n) => (
+        <div key={n} style={{ borderLeft: "3px solid var(--colorNeutralStroke1)", paddingLeft: 10, marginBottom: 10 }}>
+          <div className="row">
+            <b>{a.title || "(no title)"}</b>
+            <Badge color={CATEGORY[a.category]?.color}>{CATEGORY[a.category]?.label ?? a.category}</Badge>
+            <Badge appearance="outline">answered by {SOURCE[a.source] ?? a.source}</Badge>
+            <span className="muted">{a.runs} run(s) · <Link to={`/incidents/${a.incident_id}`}>example #{a.incident_id}</Link></span>
+          </div>
+          {a.message && <p style={{ margin: "4px 0" }}><Masked text={a.message} /></p>}
+          {a.user_steps.length > 0 && <ol style={{ margin: "4px 0" }}>{a.user_steps.map((x, i) => <li key={i}><Masked text={x} /></li>)}</ol>}
+        </div>
+      ))}
+      {c && !edit && (
+        <MessageBar intent={c.verdict === "wrong" ? "warning" : "success"}><MessageBarBody>
+          Checked by {c.by} on {ago(c.at)}.
+          {c.verdict === "wrong" && ` Correct category: ${CATEGORY[c.corrected_category as Category]?.label ?? c.corrected_category}.`}
+          {c.steps.length > 0 && " The corrected steps are now the workaround users see."}
+          {c.approved && c.approved.length > 0 && " Saved as the answer for this error, so new runs get it straight away."}
+          {c.note && <> Note: <Masked text={c.note} /></>}
+          {canAct && <> <Button size="small" appearance="transparent" onClick={() => { setEdit(true); setVerdict(c.verdict); setCat(c.corrected_category); setSteps(c.steps.join("\n")); setNote(c.note); }}>Change</Button></>}
+        </MessageBarBody></MessageBar>
+      )}
+      {open && (
+        <div style={{ display: "grid", gap: 8, maxWidth: 640 }}>
+          <div className="row">
+            {(["correct", "partial", "wrong"] as const).map((v) => (
+              <Button key={v} appearance={verdict === v ? "primary" : "secondary"} onClick={() => setVerdict(v)}>
+                {{ correct: "✓ Correct", partial: "Partly right", wrong: "✗ Wrong" }[v]}
+              </Button>
+            ))}
+          </div>
+          {verdict === "wrong" && (
+            <Field label="Correct category" required>
+              <Dropdown placeholder="Choose…" value={cat ? CATEGORY[cat as Category]?.label : ""} selectedOptions={cat ? [cat] : []}
+                onOptionSelect={(_, d) => setCat(d.optionValue ?? "")}>
+                {Object.entries(CATEGORY).map(([v, x]) => <Option key={v} value={v}>{x.label}</Option>)}
+              </Dropdown>
+            </Field>
+          )}
+          {verdict !== "correct" && (
+            <Field label="Corrected steps for users (one per line, up to 5)" required
+              hint="Replaces the workaround users see for this known issue. Personal data is masked.">
+              <Textarea value={steps} onChange={(_, d) => setSteps(d.value)} rows={4} />
+            </Field>
+          )}
+          <Field label="Note (optional)"><Input value={note} onChange={(_, d) => setNote(d.value)} /></Field>
+          <Switch checked={approve} onChange={(_, d) => setApprove(d.checked)}
+            label="Save as the answer for this error – new runs get it straight away (no AI cost)" />
+          {m.error && <ErrorBar error={m.error} />}
+          <div className="row">
+            <Button appearance="primary" disabled={m.isPending || (verdict === "wrong" && !cat) || (verdict !== "correct" && !steps.trim())}
+              onClick={() => m.mutate()}>Save check for all {k.runs} run(s)</Button>
+            {edit && <Button onClick={() => setEdit(false)}>Cancel</Button>}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

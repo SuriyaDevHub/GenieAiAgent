@@ -239,6 +239,15 @@ export interface KnownIssue {
   runs: number; users: number; tasks: string[];
   fix_text: string; jira_resolution: string; previous_keys: string[]; fix_closed_at: string | null;
   jira_status?: string; jira_done?: boolean;
+  l1_check?: L1Check | null;
+}
+export interface L1Check {
+  verdict: "correct" | "wrong" | "partial"; corrected_category: string; steps: string[]; note: string; by: string; at: string;
+  approved?: string[]; answer_checked?: { category: string; title: string; source: string };
+}
+export interface L1Answer {
+  category: Category; source: string; title: string; message: string; user_steps: string[]; rerun_safe: boolean;
+  runs: number; incident_id: number; signatures: string[]; reviewed: { correct: number; wrong: number };
 }
 export interface KnownIssueDetail extends KnownIssue {
   conditions?: import("../pages/MatchEditor").Match[];
@@ -248,6 +257,7 @@ export interface KnownIssueDetail extends KnownIssue {
   fix_check: { waiting: number; rerun_ok: number; rerun_failed: number; no_rerun: number };
   jira: { status: string; assignee: boolean; resolution: string } | null;
   testing?: KiTesting;
+  l1_answers?: L1Answer[];
   grouping?: { kind: string; reason: string; common_error: string; rule_id: string; extra_conditions: number; tasks: number;
                variants: { exception_type: string; message: string; runs: number }[]; categories: Record<string, number> };
 }

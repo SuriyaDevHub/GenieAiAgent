@@ -26,7 +26,17 @@ import numpy as np
 from sqlalchemy import func, select
 
 from genie_ai.config import get_settings
-from genie_ai.db import Incident, JiraTicket, KnownIssue, Run, TicketRequest, audit, session_scope, utcnow
+from genie_ai.db import (
+    Incident,
+    JiraTicket,
+    KnownIssue,
+    Run,
+    TicketRequest,
+    VerifiedAnswer,
+    audit,
+    session_scope,
+    utcnow,
+)
 from genie_ai.masking.masker import get_masker
 
 log = logging.getLogger(__name__)
@@ -260,6 +270,7 @@ def attach(inc_id: int, ki_id: int, actor: str = "system") -> None:
             fail_user = db.scalar(select(Run.user_id).where(Run.run_id == inc.run_id)) or ""
             testing_fail = ki_testing.record_failure(db, ki, inc, fail_user)
         inc.known_issue_id = ki.id
+        _apply_l1_verdict(inc, ki.l1_check)
         ki.last_seen = max(_aware(ki.last_seen), _aware(inc.created_at))
         if ki.status in ("fix_released", "resolved", "closed_not_fixed") and \
                 _aware(inc.created_at) > _aware(ki.resolved_at or inc.created_at):
@@ -858,7 +869,8 @@ def _row(db, k: KnownIssue) -> dict:
             "confirmed_at": k.confirmed_at, "resolved_at": k.resolved_at, "fix_text": k.fix_text or "",
             "jira_resolution": k.jira_resolution or "", "previous_keys": k.previous_keys or [],
             "fix_closed_at": k.fix_closed_at, "jira_status": jira_status,
-            "jira_done": bool(jt is not None and jt.status_category == "done"), **st}
+            "jira_done": bool(jt is not None and jt.status_category == "done"),
+            "l1_check": k.l1_check or None, **st}
 
 
 def get(ki_id: int, show_users: bool = False) -> dict:
@@ -892,6 +904,7 @@ def get(ki_id: int, show_users: bool = False) -> dict:
                                        key=lambda e: -e["runs"])
         out["user_ids_shown"] = show_users
         out["grouping"] = grouping(k, [i for i, _ in rows])
+        out["l1_answers"] = l1_answers([i for i, _ in rows])
         out["fix_check"] = fix_counts(db, ki_id)
         if k.testing:
             from genie_ai import ki_testing
@@ -950,3 +963,100 @@ def listing(status: str = "", bot: str = "") -> list[dict]:
                  "confirmed": 3, "in_testing": 3, "fix_released": 4, "resolved": 5, "dismissed": 6}
         rows = [_row(db, k) for k in db.scalars(q.order_by(KnownIssue.last_seen.desc()))]
     return sorted(rows, key=lambda r: (not r["regression"], order.get(r["status"], 9)))
+
+
+# ── L2 check of the L1 answer, once for the whole group ─────────────────────────────────
+L1_VERDICTS = ("correct", "wrong", "partial")
+
+
+def _apply_l1_verdict(inc: Incident, check: dict | None) -> None:
+    """Give an incident the group's verdict (feeds the POC accuracy figure). Never overrides a per-run review."""
+    if not check or inc.review_verdict:
+        return
+    v = check.get("verdict")
+    inc.review_verdict = "wrong" if v == "wrong" else "correct"
+    inc.corrected_category = check.get("corrected_category", "") if v == "wrong" else ""
+    inc.reviewed_by, inc.reviewed_at = check.get("by", ""), utcnow()
+    inc.review_note = f"Known issue KI-{inc.known_issue_id}: L1 answer {v}"
+
+
+def l1_answers(incs: list[Incident]) -> list[dict]:
+    """The distinct L1 answers the grouped runs got, most common first."""
+    groups: dict[tuple, dict] = {}
+    for i in incs:
+        d = i.decision or {}
+        key = (i.category, d.get("title", ""), tuple(d.get("user_steps") or []))
+        g = groups.setdefault(key, {"category": i.category, "source": i.source, "title": d.get("title", ""),
+                                    "message": d.get("message", ""), "user_steps": list(d.get("user_steps") or []),
+                                    "rerun_safe": bool(d.get("rerun_safe")), "runs": 0, "incident_id": i.id,
+                                    "signatures": set(), "reviewed": {"correct": 0, "wrong": 0}})
+        g["runs"] += 1
+        if i.signature:
+            g["signatures"].add(i.signature)
+        if i.review_verdict in ("correct", "wrong"):
+            g["reviewed"][i.review_verdict] += 1
+    out = sorted(groups.values(), key=lambda g: -g["runs"])
+    for g in out:
+        g["signatures"] = sorted(g["signatures"])
+    return out[:10]
+
+
+def check_l1(ki_id: int, actor: str, *, verdict: str, corrected_category: str = "", steps: list[str] | None = None,
+             note: str = "", approve: bool = False, overwrite: bool = False) -> None:
+    """L2 judges the L1 answer once for every run in the known issue.
+
+    correct – all runs marked correct; approve = the most common answer becomes the verified answer for the
+              group's error signature(s), so new runs get it straight away.
+    wrong   – all runs marked wrong with the right category; the corrected steps become the workaround users see,
+              and (approve) the verified answer.
+    partial – the answer stands (counted correct) but the steps are added to the workaround.
+    """
+    from genie_ai.masking.masker import LeakGate
+    from genie_ai.triage.knowledge import CATEGORIES
+
+    if verdict not in L1_VERDICTS:
+        raise KnownIssueError("Choose correct, wrong or partly right")
+    if verdict == "wrong" and corrected_category not in CATEGORIES:
+        raise KnownIssueError("Choose the correct category")
+    m = get_masker()
+    steps = [m.mask(x.strip()).text[:300] for x in (steps or []) if x and x.strip()][:5]
+    note = m.mask(note.strip()).text[:1000]
+    if verdict in ("wrong", "partial") and not steps:
+        raise KnownIssueError("Type the corrected steps users should follow")
+    if LeakGate().scan(" ".join([*steps, note])):
+        raise KnownIssueError("The text still contains personal data – remove it")
+    approved: list[str] = []
+    with session_scope() as db:
+        ki = _get(db, ki_id)
+        incs = list(db.scalars(select(Incident).where(Incident.known_issue_id == ki_id)))
+        if not incs:
+            raise KnownIssueError("This known issue has no runs yet")
+        top = l1_answers(incs)[0]
+        ki.l1_check = {"verdict": verdict, "corrected_category": corrected_category if verdict == "wrong" else "",
+                       "steps": steps, "note": note, "by": actor, "at": utcnow().isoformat(),
+                       "answer_checked": {"category": top["category"], "title": top["title"], "source": top["source"]}}
+        if steps:
+            ki.workaround = "\n".join(steps)[:2000]
+        if verdict == "wrong":
+            ki.category = corrected_category
+        for inc in incs:
+            if overwrite:
+                inc.review_verdict = ""
+            _apply_l1_verdict(inc, ki.l1_check)
+        if approve:
+            answer = {"category": corrected_category if verdict == "wrong" else top["category"],
+                      "title": (top["title"] if verdict != "wrong" else ki.title)[:200],
+                      "message": (note or top["message"] or ki.title)[:800],
+                      "user_steps": (steps if verdict == "wrong" else [*steps, *top["user_steps"]])[:5],
+                      "rerun_safe": top["rerun_safe"] and verdict != "wrong", "technical_summary": ""}
+            sigs = sorted({i.signature for i in incs if i.signature})
+            for sig in sigs:
+                va = db.get(VerifiedAnswer, sig) or VerifiedAnswer(signature=sig, approved_by=actor)
+                if va.answer != answer:  # a changed answer has to prove itself again
+                    va.proven_count, va.failed_count = 0, 0
+                va.bot, va.answer, va.approved_by, va.approved_at, va.enabled = ki.bot, answer, actor, utcnow(), True
+                db.add(va)
+            approved = sigs
+            ki.l1_check = {**ki.l1_check, "approved": approved}
+        audit(db, actor, "known_issue.l1_checked", "known_issue", ki_id, verdict=verdict,
+              corrected=corrected_category, runs=len(incs), approved=len(approved))

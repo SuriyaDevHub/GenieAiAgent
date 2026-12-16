@@ -306,3 +306,50 @@ def test_startup_repair_flags_missed_regressions(monkeypatch):
         ki = s.get(KnownIssue, s.get(Incident, missed.id).known_issue_id)
         assert ki.status == "regression" and ki.jira_key == "GIAT-801"
     assert known_issues.repair_missed_regressions() == 0  # once only
+
+
+def test_l2_checks_the_l1_answer_once_for_the_whole_group(client):
+    from genie_ai.db import VerifiedAnswer
+
+    bot = "KI_L1CHECK"
+    a = _run(bot, "T1", "c1", DEFECT)
+    b = _run(bot, "T2", "c2", DEFECT)
+    with session_scope() as s:
+        ki_id = s.get(Incident, a.id).known_issue_id
+        assert ki_id and s.get(Incident, b.id).known_issue_id == ki_id
+    h = {"X-Requested-With": "genie"}
+    q = client.get("/api/v1/review/queue", headers=h).json()
+    assert any(k["id"] == ki_id and k["l1_checked"] == "" for k in q["known_issues"])  # not checked yet
+    detail = client.get(f"/api/v1/known-issues/{ki_id}", headers=h).json()
+    assert detail["l1_answers"] and detail["l1_answers"][0]["runs"] == 2 and detail["l1_check"] is None
+
+    # wrong needs a category and corrected steps
+    r = client.post(f"/api/v1/known-issues/{ki_id}/l1-check", headers=h, json={"verdict": "wrong"})
+    assert r.status_code == 400
+    r = client.post(f"/api/v1/known-issues/{ki_id}/l1-check", headers=h,
+                    json={"verdict": "wrong", "corrected_category": "DATA", "approve": True,
+                          "steps": ["Check the allocation file has no blank fund rows", "Run the task again"]})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["l1_check"]["verdict"] == "wrong" and out["category"] == "DATA"
+    assert "blank fund rows" in out["workaround"] and out["l1_check"]["approved"]
+    with session_scope() as s:
+        for i in (a, b):
+            inc = s.get(Incident, i.id)
+            assert inc.review_verdict == "wrong" and inc.corrected_category == "DATA"
+        va = s.get(VerifiedAnswer, s.get(Incident, a.id).signature)
+        assert va is not None and va.answer["category"] == "DATA" and va.enabled
+
+    # a later run joining the group takes the same verdict
+    c = _run(bot, "T3", "c3", DEFECT)
+    with session_scope() as s:
+        inc = s.get(Incident, c.id)
+        if inc.known_issue_id == ki_id:
+            assert inc.review_verdict == "wrong"
+    q = client.get("/api/v1/review/queue", headers=h).json()
+    assert not any(k["id"] == ki_id and k["status"] == "proposed" and k["l1_checked"] == "" for k in q["known_issues"])
+
+    # personal data in the steps is refused / masked
+    r = client.post(f"/api/v1/known-issues/{ki_id}/l1-check", headers=h,
+                    json={"verdict": "partial", "steps": ["Ask john.smith@example.com to unlock it"]})
+    assert r.status_code == 200 and "john.smith" not in r.json()["workaround"]

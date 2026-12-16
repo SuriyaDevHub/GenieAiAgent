@@ -309,6 +309,9 @@ class KnownIssue(Base):
     testing: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # extra match conditions added by L2 (same builder as rules): [{"exception_types": [...], "message_contains": [...]}]
     conditions: Mapped[list] = mapped_column(JSON, default=list)
+    # L2's check of the L1 answer users got, made once for the whole group:
+    # {"verdict": correct|wrong|partial, "corrected_category", "steps", "note", "approved": [signatures], "by", "at"}
+    l1_check: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class TicketRequest(Base):
