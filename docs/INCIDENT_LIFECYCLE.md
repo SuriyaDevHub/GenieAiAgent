@@ -198,4 +198,4 @@ When the user's rerun passes after the L1 resolution, Prod Support gets **one** 
 
 A user's ticket request makes the incident a one-run known issue, so it follows the known-issue flow above; its pending request is marked **not needed – the rerun after the L1 resolution passed**.
 
-In DEV, UAT and pilot, email subjects start with `[TEST] [ENV]` and the email header reads **[TEST] Genie Pulse**. PROD emails have neither.
+In DEV and UAT, email subjects start with `[TEST] [ENV]` and the email header reads **[TEST] Genie Pulse**. PROD (and the pilot, which runs on the PROD settings) has neither.
