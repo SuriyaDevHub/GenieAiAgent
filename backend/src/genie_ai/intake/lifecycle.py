@@ -256,7 +256,9 @@ def settle_from_next_log(bot: str, task: str, user_id: str, run_id: str, started
     with session_scope() as s:
         rows = s.execute(select(Incident, Run).join(Run, Run.run_id == Incident.run_id).where(
             Incident.bot == bot, Incident.task == (task or ""), Run.user_id == user_id, Run.run_id != run_id,
-            Incident.state.in_(CHECKABLE)).order_by(Incident.id.desc()).limit(20)).all()
+            # ticket states too: a clean run there is recorded (clean_run) so a known issue can see "all reruns OK"
+            Incident.state.in_((*CHECKABLE, "TICKET_REQUESTED", "TICKET_RAISED"))).order_by(Incident.id.desc())
+            .limit(20)).all()
         rows.sort(key=lambda ir: run_time(ir[1].started_at, ir[1].source_key or "") or datetime.min.replace(tzinfo=UTC),
                   reverse=True)
         prev = None

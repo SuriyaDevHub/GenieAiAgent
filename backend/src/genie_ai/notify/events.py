@@ -245,6 +245,37 @@ def known_issue_regression(ki_id: int) -> None:
             ["prod_support"], subject, html, ref=ki.jira_key)
 
 
+@_safe
+def known_issue_reruns_ok(ki_id: int) -> None:
+    """Every affected user reran OK: one team email asking L2 to close (ticket) or decide (no ticket)."""
+    with session_scope() as db:
+        ki = db.get(KnownIssue, ki_id)
+        if ki is None:
+            return
+        rc = ki.rerun_check or {}
+        top = db.scalar(select(Incident).where(Incident.known_issue_id == ki_id).order_by(Incident.id.desc()).limit(1))
+        l1 = (top.decision or {}).get("title", "") if top else ""
+        ref = ki.jira_key or f"KI-{ki.id}"
+        subject, html = em.reruns_ok_team(key=ref, bot=ki.bot, title=ki.title, users=rc.get("users", 0),
+                                          runs=rc.get("runs", 0), tasks=rc.get("tasks", 0), has_ticket=bool(ki.jira_key),
+                                          l1_title=l1, console_path=f"/incidents/known/{ki_id}")
+        tag = rc.get("at", "")[:16]
+    enqueue("known_issue_reruns_ok", f"known_issue_reruns_ok:{ki_id}:{tag}", ["prod_support"], subject, html, ref=ref)
+
+
+@_safe
+def known_issue_reruns_reverted(ki_id: int) -> None:
+    with session_scope() as db:
+        ki = db.get(KnownIssue, ki_id)
+        if ki is None:
+            return
+        ref = ki.jira_key or f"KI-{ki.id}"
+        subject, html = em.reruns_reverted_team(key=ref, bot=ki.bot, title=ki.title,
+                                                console_path=f"/incidents/known/{ki_id}")
+    enqueue("known_issue_reruns_reverted", f"known_issue_reruns_reverted:{ki_id}:{utcnow():%Y%m%d%H%M}",
+            ["prod_support"], subject, html, ref=ref)
+
+
 # ── known issue in testing ────────────────────────────────────────────────────────────
 def _testing_ctx(ki_id: int):
     from genie_ai import ki_testing

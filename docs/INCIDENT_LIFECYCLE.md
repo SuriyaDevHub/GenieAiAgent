@@ -177,3 +177,15 @@ On the known issue page, **L1 answer check** shows the L1 answer(s) the grouped 
 - **Save as the answer for this error** (on by default): the answer, or L2's corrected one, becomes the approved answer for the group's error signature(s), so new runs get it straight away with no AI call.
 
 Runs that join the known issue later take the same verdict. A run L2 already reviewed on its own keeps that review, unless L2 changes the group check. Known issues whose L1 answer isn't checked yet appear under **Known issues to decide** in L2 Review, and the known issues list has an **L1 answer** column.
+
+### When every affected user reran OK
+
+Genie Pulse follows each known issue per user and task: did the user's latest rerun after the failure pass? (Replays never count; uploaded test reruns do, in DEV/UAT.) When **every** pair has passed:
+
+- **Proposed issue, no Jira ticket yet** → status **Resolved by L1 advice – L2 to close**, and one team email. On the known issue page L2 chooses:
+  - **Close – no ticket needed:** the issue is resolved, its open runs are closed, and the L1 answer is marked correct (unless L2 already checked it).
+  - **Raise Jira for the record:** one ticket in the standard layout plus a counts-only rerun comment; the status becomes **All reruns passed – move to Done**. When L2 moves the ticket to Done the issue resolves, with no user emails.
+- **Confirmed issue with an open ticket (not In Testing)** → **All reruns passed – move to Done**, one counts-only Jira comment and one team email. Genie Pulse never changes the ticket status.
+- **The same error comes back before L2 closes it:** the issue returns to its previous status and the team gets a short email.
+
+These issues appear under **Known issues to decide** in L2 Review with an **All reruns OK** badge. Users are not emailed – they have already rerun successfully.

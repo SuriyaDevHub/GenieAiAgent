@@ -42,6 +42,8 @@ from genie_ai.masking.masker import get_masker
 log = logging.getLogger(__name__)
 USER_SIDE = {"ENVIRONMENT", "ACCESS", "DATA"}
 OPEN = ("proposed", "confirmed")
+# every affected user's rerun passed – L2 to close: no ticket yet (l1_resolved) / ticket open (reruns_ok)
+RERUNS_OK = ("l1_resolved", "reruns_ok")
 AFTER_FIX = ("fix_released", "regression", "closed_not_fixed")  # Jira closed – new runs still join the issue
 FIXED_RESOLUTIONS = {"", "fixed", "done", "resolved", "complete", "completed", "fixed/completed"}
 SIMILAR_SOURCES = {"ai", "ai_reuse", "none", "history", "kb"}
@@ -176,7 +178,7 @@ def find_for(inc: Incident) -> KnownIssue | None:
     with session_scope() as db:
         cands = list(db.scalars(select(KnownIssue).where(KnownIssue.bot == inc.bot, KnownIssue.status != "dismissed")
                                 .order_by(KnownIssue.id.desc())))
-        cands = [k for k in cands if k.status in OPEN + AFTER_FIX + TESTING or (k.status == "resolved" and k.resolved_at
+        cands = [k for k in cands if k.status in OPEN + AFTER_FIX + TESTING + RERUNS_OK or (k.status == "resolved" and k.resolved_at
                                                                       and _aware(k.resolved_at) >= since_resolved)]
         hit = next((k for k in cands if key and k.match_kind == kind and k.match_key == key), None)
         if hit is None and kind == "error":  # an issue first found via a rule may also hold the same error
@@ -219,7 +221,7 @@ def status_info(ki: KnownIssue | None) -> dict | None:
         from genie_ai import ki_testing
 
         return ki_testing.status_info(ki)
-    if ki is None or ki.status != "confirmed" or not ki.jira_key:
+    if ki is None or ki.status not in ("confirmed", "reruns_ok") or not ki.jira_key:
         return None
     return {"id": ki.id, "jira_key": ki.jira_key, "status": "L2 is working on it", "workaround": ki.workaround,
             "message": f"This is a known issue ({ki.jira_key}). Genie L2 support is already working on it – "
@@ -260,7 +262,7 @@ def attach(inc_id: int, ki_id: int, actor: str = "system") -> None:
     from genie_ai.notify import events
 
     regression = testing_fail = False
-    fail_user = ""
+    fail_user = reverted = ""
     with session_scope() as db:
         inc = db.get(Incident, inc_id)
         ki = db.get(KnownIssue, ki_id)
@@ -271,6 +273,10 @@ def attach(inc_id: int, ki_id: int, actor: str = "system") -> None:
             testing_fail = ki_testing.record_failure(db, ki, inc, fail_user)
         inc.known_issue_id = ki.id
         _apply_l1_verdict(inc, ki.l1_check)
+        if ki.status in RERUNS_OK:  # the error is back before L2 closed it: back to where it was
+            reverted = ki.status
+            ki.status, ki.rerun_check = (ki.rerun_check or {}).get("from") or "proposed", None
+            audit(db, actor, "known_issue.reruns_ok_reverted", "known_issue", ki.id, incident=inc_id, was=reverted)
         ki.last_seen = max(_aware(ki.last_seen), _aware(inc.created_at))
         if ki.status in ("fix_released", "resolved", "closed_not_fixed") and \
                 _aware(inc.created_at) > _aware(ki.resolved_at or inc.created_at):
@@ -289,6 +295,8 @@ def attach(inc_id: int, ki_id: int, actor: str = "system") -> None:
             tr.status, tr.jira_key, tr.handled_by = "linked", ki.jira_key, "known-issue"
     if regression:
         events.known_issue_regression(ki_id)
+    if reverted:
+        events.known_issue_reruns_reverted(ki_id)
     if testing_fail:
         events.known_issue_testing_failed(ki_id, fail_user)
         ki_testing._comment(ki_id, "failed")
@@ -606,7 +614,8 @@ def on_jira_done(key: str, resolution: str = "", description: str = "") -> list[
     now = utcnow()
     with session_scope() as db:
         ids = list(db.scalars(select(KnownIssue.id).where(KnownIssue.jira_key == key,
-                                                          KnownIssue.status.in_(["confirmed", "regression", *TESTING]))))
+                                                          KnownIssue.status.in_(["confirmed", "regression", "reruns_ok",
+                                                                                 *TESTING]))))
         quiet = []  # after In Testing the users were already asked to rerun – no second "fixed" email
         for ki_id in ids:
             ki = db.get(KnownIssue, ki_id)
@@ -620,6 +629,9 @@ def on_jira_done(key: str, resolution: str = "", description: str = "") -> list[
                 ki_testing.on_done(db, ki, fixed)
                 if fixed:
                     quiet.append(ki_id)
+            elif ki.status == "reruns_ok":  # every user had already rerun OK – nothing to wait for, no emails
+                ki.status, ki.fix_closed_at = "resolved", now
+                quiet.append(ki_id)
             elif fixed:
                 ki.status = "fix_released"
                 for inc in db.scalars(select(Incident).where(Incident.known_issue_id == ki_id,
@@ -665,6 +677,10 @@ def finalize(client=None) -> dict:
         ki_testing.tick()
     except Exception as e:  # noqa: BLE001 – testing follow-up must never stop the worker
         log.error("known issue testing check failed: %s", type(e).__name__)
+    try:
+        check_all_reruns()
+    except Exception as e:  # noqa: BLE001
+        log.error("known issue rerun check failed: %s", type(e).__name__)
     s = get_settings()
     done = []
     with session_scope() as db:
@@ -870,7 +886,7 @@ def _row(db, k: KnownIssue) -> dict:
             "jira_resolution": k.jira_resolution or "", "previous_keys": k.previous_keys or [],
             "fix_closed_at": k.fix_closed_at, "jira_status": jira_status,
             "jira_done": bool(jt is not None and jt.status_category == "done"),
-            "l1_check": k.l1_check or None, **st}
+            "l1_check": k.l1_check or None, "rerun_check": k.rerun_check or None, **st}
 
 
 def get(ki_id: int, show_users: bool = False) -> dict:
@@ -905,6 +921,7 @@ def get(ki_id: int, show_users: bool = False) -> dict:
         out["user_ids_shown"] = show_users
         out["grouping"] = grouping(k, [i for i, _ in rows])
         out["l1_answers"] = l1_answers([i for i, _ in rows])
+        out["reruns"] = rerun_summary(db, ki_id)
         out["fix_check"] = fix_counts(db, ki_id)
         if k.testing:
             from genie_ai import ki_testing
@@ -947,10 +964,11 @@ def listing(status: str = "", bot: str = "") -> list[dict]:
     with session_scope() as db:
         q = select(KnownIssue)
         if status == "open":  # not finished: L2 to act, or L2 working on it (a released fix waits for reruns)
-            q = q.where(KnownIssue.status.in_(("proposed", "confirmed", "regression", "closed_not_fixed", *TESTING)))
+            q = q.where(KnownIssue.status.in_(("proposed", "confirmed", "regression", "closed_not_fixed", *TESTING,
+                                               *RERUNS_OK)))
         elif status == "needs_l2":
             q = q.where(KnownIssue.status.in_(("proposed", "regression", "closed_not_fixed", "testing_failed",
-                                               "ready_to_close")))
+                                               "ready_to_close", *RERUNS_OK)))
         elif status == "testing":
             q = q.where(KnownIssue.status.in_(TESTING))
         elif status:
@@ -959,7 +977,7 @@ def listing(status: str = "", bot: str = "") -> list[dict]:
             q = q.where(KnownIssue.status != "dismissed")
         if bot:
             q = q.where(KnownIssue.bot == bot)
-        order = {"regression": 0, "testing_failed": 0, "closed_not_fixed": 1, "ready_to_close": 1, "proposed": 2,
+        order = {"regression": 0, "testing_failed": 0, "closed_not_fixed": 1, "ready_to_close": 1, "l1_resolved": 1, "reruns_ok": 1, "proposed": 2,
                  "confirmed": 3, "in_testing": 3, "fix_released": 4, "resolved": 5, "dismissed": 6}
         rows = [_row(db, k) for k in db.scalars(q.order_by(KnownIssue.last_seen.desc()))]
     return sorted(rows, key=lambda r: (not r["regression"], order.get(r["status"], 9)))
@@ -1060,3 +1078,124 @@ def check_l1(ki_id: int, actor: str, *, verdict: str, corrected_category: str = 
             ki.l1_check = {**ki.l1_check, "approved": approved}
         audit(db, actor, "known_issue.l1_checked", "known_issue", ki_id, verdict=verdict,
               corrected=corrected_category, runs=len(incs), approved=len(approved))
+
+
+# ── every affected user reran OK → L2 closes (no ticket yet: close or raise one for the record) ──
+OK_RESULTS = ("success", "clean_run")
+
+
+def rerun_summary(db, ki_id: int) -> dict:
+    """Per user and task: did the latest rerun after the failure(s) pass? Replays never count."""
+    rows = db.execute(select(Incident, Run.user_id).join(Run, Run.run_id == Incident.run_id)
+                      .where(Incident.known_issue_id == ki_id, Run.origin != "replay")).all()
+    pairs: dict[tuple, list[Incident]] = {}
+    for i, u in rows:
+        pairs.setdefault((u or "", i.task or ""), []).append(i)
+    ok = failed = pending = 0
+    for incs in pairs.values():
+        done = [(str((i.outcome or {}).get("at", "")), (i.outcome or {}).get("result")) for i in incs
+                if (i.outcome or {}).get("result")]
+        if not done:
+            pending += 1
+            continue
+        at, result = max(done)
+        later = [i for i in incs if not (i.outcome or {}).get("result") and _aware(i.created_at).isoformat() > at]
+        if later:
+            pending += 1  # failed again after the last rerun
+        elif result in OK_RESULTS:
+            ok += 1
+        else:
+            failed += 1
+    return {"pairs": len(pairs), "ok": ok, "failed": failed, "pending": pending, "runs": len(rows),
+            "users": len({u for u, _t in pairs}), "tasks": len({t for _u, t in pairs if t}),
+            "all_ok": bool(pairs) and ok == len(pairs)}
+
+
+def check_reruns_for_incident(inc_id: int) -> None:
+    with session_scope() as db:
+        ki_id = db.scalar(select(Incident.known_issue_id).where(Incident.id == inc_id))
+    if ki_id:
+        check_reruns(ki_id)
+
+
+def check_all_reruns() -> int:
+    with session_scope() as db:
+        ids = list(db.scalars(select(KnownIssue.id).where(KnownIssue.status.in_(("proposed", "confirmed")))))
+    return sum(1 for i in ids if check_reruns(i))
+
+
+def check_reruns(ki_id: int) -> bool:
+    """proposed / confirmed (ticket open, not In Testing) and every affected user's rerun passed → L2 to close.
+    Tells the team once and (ticket) adds one counts-only Jira comment. Never changes a Jira status."""
+    from genie_ai.notify import events
+
+    with session_scope() as db:
+        ki = db.get(KnownIssue, ki_id)
+        if ki is None or ki.status not in ("proposed", "confirmed") or (ki.status == "confirmed" and not ki.jira_key):
+            return False
+        r = rerun_summary(db, ki_id)
+        if not r["all_ok"]:
+            return False
+        before = ki.status
+        ki.status = "l1_resolved" if before == "proposed" else "reruns_ok"
+        ki.rerun_check = {"from": before, "at": utcnow().isoformat(), "users": r["users"], "runs": r["runs"],
+                          "tasks": r["tasks"]}
+        key = ki.jira_key
+        audit(db, "system", "known_issue.reruns_ok", "known_issue", ki_id, **{k: r[k] for k in ("users", "runs", "tasks")})
+    events.known_issue_reruns_ok(ki_id)
+    if key:
+        _rerun_comment(key, r)
+    return True
+
+
+def _rerun_comment(key: str, r: dict) -> None:
+    if not get_settings().jira_enabled:
+        return
+    try:
+        from genie_ai.connectors.jira import JiraClient
+
+        JiraClient().comment(key, f"Genie Pulse – every affected user has rerun the task successfully "
+                                  f"({r['users']} user(s), {r['tasks']} task(s), {r['runs']} failed run(s) before). "
+                                  "Please review and move the ticket to Done. (Counts only.)")
+    except Exception as e:  # noqa: BLE001 – the comment is informational
+        log.warning("reruns-ok comment on %s failed: %s", key, type(e).__name__)
+
+
+def close_after_reruns(ki_id: int, actor: str, action: str) -> None:
+    """L2's choice for an issue every user reran OK: close it (no ticket) or raise a Jira ticket for the record."""
+    from genie_ai.integrations import jira
+
+    if action not in ("close", "jira"):
+        raise KnownIssueError("Choose close or jira")
+    with session_scope() as db:
+        ki = _get(db, ki_id)
+        if ki.status not in RERUNS_OK:
+            raise KnownIssueError("Only for a known issue whose users all reran OK")
+        if action == "jira" and ki.jira_key:
+            raise KnownIssueError(f"{ki.jira_key} already exists – close it in Jira")
+    key = jira.create_known_issue_ticket(ki_id, actor) if action == "jira" else ""
+    with session_scope() as db:
+        ki = _get(db, ki_id)
+        if not ki.l1_check:  # every user reran OK after the L1 advice – the answer was right
+            ki.l1_check = {"verdict": "correct", "corrected_category": "", "steps": [], "by": actor,
+                           "at": utcnow().isoformat(), "note": "All affected users reran OK after the L1 advice"}
+        for inc in db.scalars(select(Incident).where(Incident.known_issue_id == ki_id)):
+            _apply_l1_verdict(inc, ki.l1_check)
+        if action == "close":
+            ki.status, ki.resolved_at, ki.fix_closed_at = "resolved", utcnow(), utcnow()
+            for inc in db.scalars(select(Incident).where(Incident.known_issue_id == ki_id,
+                                                         Incident.state.notin_(["RESOLVED", "CLOSED"]))):
+                inc.state, inc.closed_reason, inc.closed_at = "CLOSED", "Resolved by L1 advice – all reruns OK", utcnow()
+        else:
+            ki.jira_key, ki.status = key, "reruns_ok"
+            ki.confirmed_by, ki.confirmed_at = actor, utcnow()
+            ki.rerun_check = {**(ki.rerun_check or {}), "from": "confirmed"}
+            jira.track_ticket(db, key, ki)
+            for inc in db.scalars(select(Incident).where(Incident.known_issue_id == ki_id,
+                                                         Incident.state.in_(["DIAGNOSED", "AWAITING_RERUN",
+                                                                             "TICKET_REQUESTED"]))):
+                inc.state = "TICKET_RAISED"
+        r = rerun_summary(db, ki_id)
+        audit(db, actor, f"known_issue.reruns_ok_{action}", "known_issue", ki_id, jira_key=key)
+    if key:
+        _rerun_comment(key, r)

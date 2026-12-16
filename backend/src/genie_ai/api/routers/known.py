@@ -42,6 +42,10 @@ class L1CheckIn(BaseModel):
     overwrite: bool = False
 
 
+class RerunCloseIn(BaseModel):
+    action: str = Field(..., pattern="^(close|jira)$")
+
+
 class MoveIn(BaseModel):
     known_issue_id: int | None = None
 
@@ -121,6 +125,13 @@ def l1_check(ki_id: int, body: L1CheckIn, user: User = Depends(current_user)) ->
     """L2 judges the L1 answer once for all runs of the known issue (accuracy + optional verified answer)."""
     _wrap(ki.check_l1, ki_id, user.id, verdict=body.verdict, corrected_category=body.corrected_category,
           steps=body.steps, note=body.note, approve=body.approve, overwrite=body.overwrite)
+    return ki.get(ki_id, sees_user_ids(user))
+
+
+@router.post("/known-issues/{ki_id}/reruns-ok")
+def reruns_ok(ki_id: int, body: RerunCloseIn, user: User = Depends(current_user)) -> dict:
+    """Every affected user reran OK: close the issue (no ticket) or raise a Jira ticket for the record."""
+    _wrap(ki.close_after_reruns, ki_id, user.id, body.action)
     return ki.get(ki_id, sees_user_ids(user))
 
 

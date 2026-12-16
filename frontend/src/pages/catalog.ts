@@ -57,6 +57,8 @@ export const NOTE_KIND: Record<string, string> = {
   ki_testing_failed_user: "Still not fixed → user",
   ki_testing_failed: "Failed in testing → Prod Support",
   ki_testing_passed: "All reruns passed → Prod Support",
+  known_issue_reruns_ok: "Known issue: all reruns OK → Prod Support",
+  known_issue_reruns_reverted: "Known issue: failed again before closing → Prod Support",
   ki_testing_overdue: "Users not rerun → Prod Support",
   unattended_result: "Unattended failure → user",
   unattended_l2: "Unattended failure → Prod Support",

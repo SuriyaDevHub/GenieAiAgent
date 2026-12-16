@@ -101,3 +101,60 @@ def test_upload_rerun_logs_pass_a_known_issue_in_testing(client):
         client.post(f"/api/v1/incidents/{i.id}/rerun-log", files={"file": ("ok.log", CLEAN, "text/plain")})
     with session_scope() as s:
         assert s.get(KnownIssue, ki_id).status == "ready_to_close"
+
+
+def test_all_reruns_ok_proposed_issue_l2_closes_or_raises_jira(client, monkeypatch):
+    from genie_ai.db import Notification
+    from genie_ai.integrations import jira
+
+    def proposed(bot):
+        a = process_run(rid(), {"bot": bot, "task": "T", "user_id": "p1"}, ERR, origin="log_fallback")
+        b = process_run(rid(), {"bot": bot, "task": "T2", "user_id": "p2"}, ERR, origin="log_fallback")
+        with session_scope() as s:
+            ki_id = s.get(Incident, b.id).known_issue_id
+            assert ki_id and s.get(KnownIssue, ki_id).status == "proposed"
+        return ki_id, a, b
+
+    # 1) proposed: everyone reruns OK → L2 asked to close; Close = resolved, no ticket
+    ki_id, a, b = proposed("RROK1")
+    client.post(f"/api/v1/incidents/{a.id}/rerun-log", files={"file": ("ok.log", CLEAN, "text/plain")})
+    with session_scope() as s:
+        assert s.get(KnownIssue, ki_id).status == "proposed"  # one of two pairs still waiting
+    client.post(f"/api/v1/incidents/{b.id}/rerun-log", files={"file": ("ok.log", CLEAN, "text/plain")})
+    with session_scope() as s:
+        k = s.get(KnownIssue, ki_id)
+        assert k.status == "l1_resolved" and k.rerun_check["users"] == 2
+        assert s.scalar(select(Notification).where(Notification.kind == "known_issue_reruns_ok",
+                                                   Notification.dedupe_key.like(f"known_issue_reruns_ok:{ki_id}:%")))
+    d = client.get(f"/api/v1/known-issues/{ki_id}").json()
+    assert d["reruns"]["all_ok"] and d["status"] == "l1_resolved"
+    assert client.get("/api/v1/review/queue").json()["known_issues"][0]["id"] is not None
+    r = client.post(f"/api/v1/known-issues/{ki_id}/reruns-ok", json={"action": "close"}, headers={"X-Requested-With": "genie"})
+    assert r.status_code == 200 and r.json()["status"] == "resolved" and r.json()["l1_check"]["verdict"] == "correct"
+    with session_scope() as s:
+        assert s.get(Incident, a.id).review_verdict == "correct"
+
+    # 2) proposed → raise Jira for the record → reruns_ok; Jira Done → resolved quietly
+    ki_id, a, b = proposed("RROK2")
+    for i in (a, b):
+        client.post(f"/api/v1/incidents/{i.id}/rerun-log", files={"file": ("ok.log", CLEAN, "text/plain")})
+    monkeypatch.setattr(jira, "create_known_issue_ticket", lambda ki_id, actor, regression_of="": "GIAT-960")
+    r = client.post(f"/api/v1/known-issues/{ki_id}/reruns-ok", json={"action": "jira"}, headers={"X-Requested-With": "genie"})
+    assert r.status_code == 200 and r.json()["status"] == "reruns_ok" and r.json()["jira_key"] == "GIAT-960"
+    assert known_issues.on_jira_done("GIAT-960", "Fixed") == [ki_id]
+    with session_scope() as s:
+        assert s.get(KnownIssue, ki_id).status == "resolved"
+        assert not s.scalar(select(Notification).where(Notification.kind == "ki_fixed_user",
+                                                       Notification.ref == "GIAT-960"))
+
+    # 3) confirmed with an open ticket: all reruns OK → reruns_ok; the error comes back → back to confirmed
+    ki_id, a, b = proposed("RROK3")
+    known_issues.confirm(ki_id, "l2", jira_key="GIAT-961")
+    for i in (a, b):
+        client.post(f"/api/v1/incidents/{i.id}/rerun-log", files={"file": ("ok.log", CLEAN, "text/plain")})
+    with session_scope() as s:
+        assert s.get(KnownIssue, ki_id).status == "reruns_ok"
+    process_run(rid(), {"bot": "RROK3", "task": "T", "user_id": "p1"}, ERR, origin="log_fallback")
+    with session_scope() as s:
+        k = s.get(KnownIssue, ki_id)
+        assert k.status == "confirmed" and k.rerun_check is None

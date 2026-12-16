@@ -421,7 +421,8 @@ QUEUES = {
 }
 
 
-KI_NEEDS_L2 = ("proposed", "regression", "closed_not_fixed", "testing_failed", "ready_to_close")
+KI_NEEDS_L2 = ("proposed", "regression", "closed_not_fixed", "testing_failed", "ready_to_close", "l1_resolved",
+               "reruns_ok")
 
 
 def _queue_filter(kind: str):
@@ -464,7 +465,7 @@ def review_queue(kind: str = "tickets", include_replays: bool = False, limit: in
         from genie_ai.db import KnownIssue
 
         kis = [{"id": k.id, "bot": k.bot, "title": k.title, "status": k.status, "jira_key": k.jira_key,
-                "l1_checked": (k.l1_check or {}).get("verdict", ""),
+                "l1_checked": (k.l1_check or {}).get("verdict", ""), "reruns_ok": k.status in ("l1_resolved", "reruns_ok"),
                 "incidents": s.scalar(select(func.count()).select_from(Incident)
                                       .where(Incident.known_issue_id == k.id, Incident.state != "CLOSED"))}
                for k in s.scalars(select(KnownIssue).where(or_(

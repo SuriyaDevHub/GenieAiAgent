@@ -312,6 +312,8 @@ class KnownIssue(Base):
     # L2's check of the L1 answer users got, made once for the whole group:
     # {"verdict": correct|wrong|partial, "corrected_category", "steps", "note", "approved": [signatures], "by", "at"}
     l1_check: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # every affected user's rerun passed: {"from": status before, "at", "users", "runs", "tasks"}
+    rerun_check: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class TicketRequest(Base):

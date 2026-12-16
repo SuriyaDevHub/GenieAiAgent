@@ -20,6 +20,8 @@ export const KI_STATUS: Record<KnownIssueStatus, { label: string; color: "warnin
   in_testing: { label: "In testing – waiting for reruns", color: "warning" },
   testing_failed: { label: "Failed in testing – L2 to act", color: "danger" },
   ready_to_close: { label: "All reruns passed – move to Done", color: "success" },
+  l1_resolved: { label: "Resolved by L1 advice – L2 to close", color: "success" },
+  reruns_ok: { label: "All reruns passed – move to Done", color: "success" },
 };
 const MATCH: Record<string, string> = { rule: "same known-error rule", error: "same error", similar: "similar error" };
 const ago = (t: string) => new Date(t).toLocaleString();
@@ -157,7 +159,7 @@ function KnownIssuePage({ id }: { id: number }) {
         )}
         <p className="muted">
           First seen {ago(k.first_seen)} · last seen {ago(k.last_seen)}
-          {k.confirmed_by && ` · confirmed by ${k.confirmed_by}`}{k.resolved_at && ["fix_released", "resolved", "closed_not_fixed", "regression"].includes(k.status) && ` · Jira closed ${ago(k.resolved_at)}`}
+          {k.confirmed_by && ` · confirmed by ${k.confirmed_by}`}{k.resolved_at && ["fix_released", "resolved", "closed_not_fixed", "regression"].includes(k.status) && (k.jira_key ? ` · Jira closed ${ago(k.resolved_at)}` : ` · closed ${ago(k.resolved_at)} (resolved by L1 advice, no ticket)`)}
           {k.tasks.length > 0 && ` · tasks: ${k.tasks.join(", ")}`}
         </p>
         {k.status === "confirmed" && k.jira_key && (
@@ -167,6 +169,7 @@ function KnownIssuePage({ id }: { id: number }) {
           </MessageBarBody></MessageBar>
         )}
       </div>
+      <RerunsOk k={k} canAct={canAct} onDone={done} />
       <WhyGrouped k={k} />
       <L1Check k={k} canAct={canAct} onDone={done} />
       <TestingPanel k={k} canAct={canAct} onDone={done} />
@@ -629,6 +632,55 @@ function L1Check({ k, canAct, onDone }: { k: KnownIssueDetail; canAct: boolean; 
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function RerunsOk({ k, canAct, onDone }: { k: KnownIssueDetail; canAct: boolean; onDone: () => void }) {
+  const m = useMutation({ mutationFn: (action: "close" | "jira") => api.post(`/known-issues/${k.id}/reruns-ok`, { action }), onSuccess: onDone });
+  const r = k.reruns;
+  if (!r) return null;
+  const done = k.status === "l1_resolved" || k.status === "reruns_ok";
+  if (!done) {
+    if (!r.pairs || !["proposed", "confirmed"].includes(k.status)) return null;
+    return (
+      <div className="card">
+        <div className="row"><h3 style={{ margin: 0 }}>Reruns</h3>
+          <Hint text="Per user and task: did the user's latest rerun after the failure pass? When all pass, L2 is asked to close the issue." /></div>
+        <p className="muted">{r.ok} of {r.pairs} user/task pair(s) reran OK · {r.failed} failed again · {r.pending} not rerun yet.</p>
+      </div>
+    );
+  }
+  const c = k.rerun_check;
+  return (
+    <div className="card">
+      <div className="row">
+        <h3 style={{ margin: 0 }}>All affected users reran OK</h3>
+        <Badge color="success">{r.users} user(s) · {r.tasks} task(s)</Badge>
+      </div>
+      <p>
+        Every affected user ran the task again without the error after the L1 advice
+        {c?.at && ` (since ${ago(c.at)})`}. {r.runs} failed run(s) were grouped here before.
+      </p>
+      {k.status === "reruns_ok" ? (
+        <MessageBar intent="success"><MessageBarBody>
+          The team was emailed and a counts-only comment was added to <JiraLink k={k.jira_key} />. Review it and move it to Done in Jira –
+          Genie Pulse does not change the ticket status. When it reaches Done this issue closes, and users are not emailed again.
+        </MessageBarBody></MessageBar>
+      ) : (
+        <>
+          <p className="muted">No Jira ticket exists yet. Decide whether one is needed. Either way the L1 answer is marked correct
+            (unless you already checked it below).</p>
+          {canAct && (
+            <div className="row">
+              <Button appearance="primary" disabled={m.isPending} onClick={() => m.mutate("close")}>Close – no ticket needed</Button>
+              <Button disabled={m.isPending} onClick={() => m.mutate("jira")}>Raise Jira for the record</Button>
+              <Hint text="Raise one for repeat user-side problems the bot should handle itself (e.g. a locked file). The ticket gets the standard layout and a rerun summary; the team is emailed to review and close it." />
+            </div>
+          )}
+        </>
+      )}
+      {m.error && <ErrorBar error={m.error} />}
     </div>
   );
 }

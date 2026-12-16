@@ -204,6 +204,40 @@ def testing_passed_team(*, key: str, bot: str, title: str, users: int, ok: int, 
     return subject, e.html()
 
 
+def reruns_ok_team(*, key: str, bot: str, title: str, users: int, runs: int, tasks: int, has_ticket: bool,
+                   l1_title: str, console_path: str) -> Mail:
+    if has_ticket:
+        subject = f"[Action] All reruns passed – move {key} to Done ({bot}: {title})"
+        steps = [f"Review {key} (fill L2 RCA / L2 Resolution if needed).", f"Move {key} to Done in Jira."]
+        pre = "Genie Pulse does not change the ticket status – close it in Jira."
+    else:
+        subject = f"[Action] Resolved by L1 advice – {key} ({bot}: {title})"
+        steps = ["Open the known issue in Genie Pulse.", "Close it (no ticket needed), or",
+                 "raise a Jira ticket for the record – e.g. a repeat user-side problem the bot should handle."]
+        pre = "No Jira ticket exists yet – you decide whether one is needed."
+    e = Email("team", "ok", "All reruns passed", f"Every affected user reran {bot} successfully",
+              preheader=pre,
+              intro=["Every affected user has run the task again without the error after the L1 advice."
+                     + (f" L1 advice given: “{l1_title}”." if l1_title else "")],
+              steps_title="Please decide", steps=steps,
+              tiles=[("Users OK", f"{users}/{users}"), ("Failed runs before", str(runs)), ("Tasks", str(tasks))],
+              facts={"Known issue": key, "Bot": bot, "Problem": title},
+              buttons=_team_buttons(key if has_ticket else "", console_path), ref=key)
+    return subject, e.html()
+
+
+def reruns_reverted_team(*, key: str, bot: str, title: str, console_path: str) -> Mail:
+    subject = f"Came back before closing: {key} ({bot}: {title})"
+    e = Email("team", "warn", "Failed again", "The error came back before the issue was closed",
+              preheader="It is open again – no need to close it yet.",
+              intro=["After every affected user had rerun OK, the same error was seen again. The known issue is back "
+                     "to its previous status."],
+              steps_title="Next", steps=["Check the new run on the known issue page."],
+              facts={"Known issue": key, "Bot": bot, "Problem": title},
+              buttons=_team_buttons("", console_path), ref=key)
+    return subject, e.html()
+
+
 def testing_failed_team(*, key: str, bot: str, title: str, task: str, failed: int, ok: int, waiting: int,
                         console_path: str) -> Mail:
     subject = f"Fix failed in testing: {key} – {bot}: {title}"
@@ -334,6 +368,9 @@ def samples() -> list[dict]:
                                                             days=2, console_path="/incidents/known/12")),
         ("known_issue_not_fixed", "team", closed_not_fixed_team(key=k, bot=bot, title=title, resolution="Won't Do",
                                                                 users=4, console_path="/incidents/known/12")),
+        ("known_issue_reruns_ok", "team", reruns_ok_team(key="KI-12", bot=bot, title=title, users=4, runs=7, tasks=2,
+                                                         has_ticket=False, l1_title="Close the input workbook and rerun",
+                                                         console_path="/incidents/known/12")),
         ("known_issue_regression", "team", regression_team(key=k, bot=bot, title=title, users=2,
                                                            console_path="/incidents/known/12")),
         ("outage_opened", "team", outage_opened_team(system="ICON", detected_by="3 failures in 10 minutes",

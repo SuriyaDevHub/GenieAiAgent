@@ -9,7 +9,7 @@ import { ErrorBar, JiraLink, Masked } from "./common";
 import { KI_STATUS } from "./KnownIssues";
 import { KnownIssueStatus } from "../api/client";
 
-interface KiToDecide { id: number; bot: string; title: string; status: KnownIssueStatus; jira_key: string; incidents: number; l1_checked: string }
+interface KiToDecide { id: number; bot: string; title: string; status: KnownIssueStatus; jira_key: string; incidents: number; l1_checked: string; reruns_ok: boolean }
 
 interface Queue { kind: string; label: string; count: number }
 
@@ -45,7 +45,8 @@ export default function ReviewQueue() {
             <tbody>{q.data.known_issues.map((k) => (
               <tr key={k.id}>
                 <td><Link to={`/incidents/known/${k.id}`}>KI-{k.id}</Link></td>
-                <td><Badge color={KI_STATUS[k.status]?.color}>{KI_STATUS[k.status]?.label ?? k.status}</Badge></td>
+                <td><Badge color={KI_STATUS[k.status]?.color}>{KI_STATUS[k.status]?.label ?? k.status}</Badge>
+                  {k.reruns_ok && <> <Badge appearance="outline" color="success">All reruns OK</Badge></>}</td>
                 <td>{k.bot}</td><td><Link to={`/incidents/known/${k.id}`}>{k.title}</Link></td>
                 <td>{k.l1_checked ? <Badge appearance="outline" color={k.l1_checked === "wrong" ? "danger" : "success"}>{k.l1_checked === "wrong" ? "✗ wrong" : k.l1_checked === "partial" ? "partly right" : "✓ correct"}</Badge>
                   : <Badge color="warning">not checked</Badge>}</td>

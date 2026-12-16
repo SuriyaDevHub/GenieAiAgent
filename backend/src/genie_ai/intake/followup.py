@@ -24,6 +24,18 @@ OUTCOME_RESULTS = {"success", "failed", "not_rerun", "clean_run"}
 
 def apply_outcome(doc: dict, actor: str = "guard") -> int | None:
     """Fix verification. Returns the incident id, or None when the run is unknown."""
+    inc_id = _apply_outcome(doc, actor)
+    if inc_id is not None:
+        from genie_ai import known_issues
+
+        try:  # every affected user reran OK → tell L2 once (known issue)
+            known_issues.check_reruns_for_incident(inc_id)
+        except Exception as e:  # noqa: BLE001 – the fix check itself is already saved
+            log.warning("known issue rerun check failed: %s", type(e).__name__)
+    return inc_id
+
+
+def _apply_outcome(doc: dict, actor: str = "guard") -> int | None:
     run_id = validate_run_id(str(doc.get("run_id", "")))
     result = str(doc.get("result", ""))
     if result not in OUTCOME_RESULTS:

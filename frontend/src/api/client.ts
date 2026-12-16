@@ -225,7 +225,7 @@ export interface BotList {
 }
 
 export type KnownIssueStatus = "proposed" | "confirmed" | "fix_released" | "resolved" | "closed_not_fixed" | "regression" | "dismissed"
-  | "in_testing" | "testing_failed" | "ready_to_close";
+  | "in_testing" | "testing_failed" | "ready_to_close" | "l1_resolved" | "reruns_ok";
 export interface KiTesting {
   active: boolean; round: number; started_at: string | null; users: number; passed: number; failed: number; waiting: number;
   clean_reruns: number; tasks: number; reminded_at: string | null; ready_at: string | null; overdue_at: string | null;
@@ -240,6 +240,7 @@ export interface KnownIssue {
   fix_text: string; jira_resolution: string; previous_keys: string[]; fix_closed_at: string | null;
   jira_status?: string; jira_done?: boolean;
   l1_check?: L1Check | null;
+  rerun_check?: { from: string; at: string; users: number; runs: number; tasks: number } | null;
 }
 export interface L1Check {
   verdict: "correct" | "wrong" | "partial"; corrected_category: string; steps: string[]; note: string; by: string; at: string;
@@ -258,6 +259,7 @@ export interface KnownIssueDetail extends KnownIssue {
   jira: { status: string; assignee: boolean; resolution: string } | null;
   testing?: KiTesting;
   l1_answers?: L1Answer[];
+  reruns?: { pairs: number; ok: number; failed: number; pending: number; runs: number; users: number; tasks: number; all_ok: boolean };
   grouping?: { kind: string; reason: string; common_error: string; rule_id: string; extra_conditions: number; tasks: number;
                variants: { exception_type: string; message: string; runs: number }[]; categories: Record<string, number> };
 }
