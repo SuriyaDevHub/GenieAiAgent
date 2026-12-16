@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Dropdown, Field, Input, MessageBar, MessageBarBody, Option, Switch, Textarea } from "@fluentui/react-components";
 import { useCan } from "../api/auth";
-import { api, KnownIssue, KnownIssueDetail, KnownIssueList, KnownIssueStatus } from "../api/client";
+import { api, KiTestingSettings, KnownIssue, KnownIssueDetail, KnownIssueList, KnownIssueStatus } from "../api/client";
 import { CATEGORY, STATE } from "./catalog";
 import { Empty, ErrorBar, Hint, JiraLink, Kpi, Masked } from "./common";
 import { Match, MatchEditor } from "./MatchEditor";
@@ -17,6 +17,9 @@ export const KI_STATUS: Record<KnownIssueStatus, { label: string; color: "warnin
   closed_not_fixed: { label: "Closed in Jira – not fixed", color: "danger" },
   regression: { label: "Came back – L2 to decide", color: "danger" },
   dismissed: { label: "Dismissed", color: "subtle" },
+  in_testing: { label: "In testing – waiting for reruns", color: "warning" },
+  testing_failed: { label: "Failed in testing – L2 to act", color: "danger" },
+  ready_to_close: { label: "All reruns passed – move to Done", color: "success" },
 };
 const MATCH: Record<string, string> = { rule: "same known-error rule", error: "same error", similar: "similar error" };
 const ago = (t: string) => new Date(t).toLocaleString();
@@ -78,12 +81,13 @@ function KnownIssueListPage() {
         <Kpi label="To confirm" value={items.filter((k) => k.status === "proposed").length} />
         <Kpi label="L2 working" value={items.filter((k) => k.status === "confirmed").length} />
         <Kpi label="Regressions" value={items.filter((k) => k.regression).length} />
+        <Kpi label="In testing" value={items.filter((k) => ["in_testing", "testing_failed", "ready_to_close"].includes(k.status)).length} />
         <Kpi label="Runs covered" value={items.reduce((a, k) => a + k.runs, 0)} />
         <Field label="Show">
-          <Dropdown value={{ open: "Not finished", needs_l2: "Needs L2", proposed: "To confirm", confirmed: "L2 working", fix_released: "Fix released – waiting for reruns", resolved: "Resolved", dismissed: "Dismissed", all: "All but dismissed" }[status]}
+          <Dropdown value={{ open: "Not finished", needs_l2: "Needs L2", proposed: "To confirm", confirmed: "L2 working", testing: "In testing", fix_released: "Fix released – waiting for reruns", resolved: "Resolved", dismissed: "Dismissed", all: "All but dismissed" }[status]}
                     selectedOptions={[status]} onOptionSelect={(_, d) => setStatus(d.optionValue ?? "open")}>
             <Option value="open">Not finished</Option><Option value="needs_l2">Needs L2</Option><Option value="proposed">To confirm</Option>
-            <Option value="confirmed">L2 working</Option><Option value="fix_released">Fix released – waiting for reruns</Option>
+            <Option value="confirmed">L2 working</Option><Option value="testing">In testing</Option><Option value="fix_released">Fix released – waiting for reruns</Option>
             <Option value="resolved">Resolved</Option><Option value="dismissed">Dismissed</Option><Option value="all">All but dismissed</Option>
           </Dropdown>
         </Field>
@@ -113,6 +117,7 @@ function KnownIssueListPage() {
           Runs with the same root cause are grouped here automatically.{canAct && " To group incidents recorded earlier, click “Group existing incidents”."}
         </Empty>
       )}
+      {canAct && <TestingSettingsCard />}
     </div>
   );
 }
@@ -160,6 +165,7 @@ function KnownIssuePage({ id }: { id: number }) {
           </MessageBarBody></MessageBar>
         )}
       </div>
+      <TestingPanel k={k} canAct={canAct} onDone={done} />
       <FixPanel k={k} canAct={canAct} onDone={done} />
       <Conditions k={k} canAct={canAct} onDone={done} />
       {canAct ? <Actions k={k} jiraEnabled={!!cfg.data?.jira_enabled} others={(cfg.data?.items ?? []).filter((o) => o.id !== k.id && o.bot === k.bot)}
@@ -290,7 +296,7 @@ function FixPanel({ k, canAct, onDone }: { k: KnownIssueDetail; canAct: boolean;
   });
   const check = useMutation({ mutationFn: () => api.post("/integrations/run"), onSuccess: onDone });
   const c = k.fix_check;
-  const after = ["fix_released", "resolved", "closed_not_fixed", "regression"].includes(k.status);
+  const after = ["fix_released", "resolved", "closed_not_fixed", "regression"].includes(k.status) && !k.testing?.ready_at;
   if (!after && k.status !== "confirmed") return null;
   return (
     <div className="card">
@@ -304,8 +310,10 @@ function FixPanel({ k, canAct, onDone }: { k: KnownIssueDetail; canAct: boolean;
       </div>
       <ErrorBar error={check.error ?? act.error} />
       {!after && (
-        <p className="muted">When L2 moves <JiraLink k={k.jira_key} /> to Done, every affected user is emailed once: the ticket's
-          “Resolution description”, then “fixed – please run the task again”. Their next run of the task shows whether the fix worked.</p>
+        <p className="muted">When L2 has written <b>L2 RCA</b> and <b>L2 Resolution</b> in <JiraLink k={k.jira_key} /> and moves it to
+          <b> In Testing</b>, every affected user is emailed once (“fix ready – please run the task again”) and their reruns are followed
+          here. When all pass, the team is asked to move the ticket to Done – Genie Pulse never changes the ticket status.
+          (Moving it straight to Done still works: users get “fixed – please rerun”.)</p>
       )}
       {after && (
         <>
@@ -384,6 +392,117 @@ function Conditions({ k, canAct, onDone }: { k: KnownIssueDetail; canAct: boolea
           </div>
           <ErrorBar error={save.error} />
         </>
+      )}
+    </div>
+  );
+}
+
+const T_STATE = { passed: { label: "Passed", color: "success" }, failed: { label: "Failed again", color: "danger" },
+                  waiting: { label: "Waiting for rerun", color: "warning" } } as const;
+
+/** L2 put the ticket in "In Testing": who was asked to rerun, who passed or failed, and what happens next. */
+function TestingPanel({ k, canAct, onDone }: { k: KnownIssueDetail; canAct: boolean; onDone: () => void }) {
+  const t = k.testing;
+  const remind = useMutation({ mutationFn: () => api.post<{ users: number }>(`/known-issues/${k.id}/testing-reminder`), onSuccess: onDone });
+  if (!t || !t.round) return null;
+  const pct = (n: number) => (t.users ? `${Math.round((100 * n) / t.users)}%` : "0%");
+  return (
+    <div className="card">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <h3 style={{ margin: 0 }}>Fix in testing{t.round > 1 ? ` – round ${t.round}` : ""}</h3>
+        {canAct && k.status === "in_testing" && t.waiting > 0 && (
+          <Button size="small" disabled={remind.isPending} onClick={() => remind.mutate()}
+                  title="Emails the users who have not rerun yet (once per day)">
+            {remind.isPending ? "Sending…" : `Send reminder to ${t.waiting} user(s)`}</Button>
+        )}
+      </div>
+      <ErrorBar error={remind.error} />
+      {remind.data && <MessageBar intent="success"><MessageBarBody>Reminder queued for {remind.data.users} user(s).</MessageBarBody></MessageBar>}
+      <p className="muted" style={{ marginTop: 4 }}>
+        {t.active ? "In testing" : "Tested"} since {t.started_at ? ago(t.started_at) : "–"}. Each affected user got one email:
+        “a fix is ready – please run the task again”. A clean rerun counts as passed; the same error again counts as failed.
+      </p>
+      <div aria-label="Rerun progress" style={{ display: "flex", height: 10, borderRadius: 5, overflow: "hidden", background: "#e6e6e6", margin: "6px 0 10px" }}>
+        <div style={{ width: pct(t.passed), background: "#107c10" }} title={`${t.passed} passed`} />
+        <div style={{ width: pct(t.failed), background: "#c50f1f", marginLeft: t.passed && t.failed ? 2 : 0 }} title={`${t.failed} failed`} />
+      </div>
+      <div className="row">
+        <Kpi label="Users asked" value={t.users} /><Kpi label="Passed" value={t.passed} /><Kpi label="Failed" value={t.failed} />
+        <Kpi label="Waiting" value={t.waiting} /><Kpi label="Clean reruns" value={t.clean_reruns} />
+      </div>
+      {k.status === "ready_to_close" && (
+        <MessageBar intent="success"><MessageBarBody>
+          <b>All {t.users} user(s) passed.</b> The team was emailed to move <JiraLink k={k.jira_key} /> to Done – Genie Pulse does not change the ticket status.
+        </MessageBarBody></MessageBar>
+      )}
+      {k.status === "testing_failed" && (
+        <MessageBar intent="error"><MessageBarBody>
+          <b>A rerun failed with the same error.</b> The team and the user were emailed. <JiraLink k={k.jira_key} /> stays in In Testing –
+          move it back (e.g. In Progress) to rework the fix; the next In Testing starts a new round with new rerun emails.
+        </MessageBarBody></MessageBar>
+      )}
+      {k.status === "in_testing" && (
+        <p className="small muted">
+          {t.reminded_at ? `Reminder sent ${ago(t.reminded_at)}. ` : "Users who have not rerun get one reminder after 1 business day. "}
+          {t.overdue_at ? `Team told ${ago(t.overdue_at)} that users are still waiting – close the ticket by hand when satisfied.`
+                        : "After 2 business days the team is told, and closes the ticket by hand."}
+        </p>
+      )}
+      {t.rows.length > 0 && (
+        <table className="t">
+          <thead><tr><th>User</th><th>Tasks</th><th>Result</th><th>When</th></tr></thead>
+          <tbody>
+            {t.rows.map((r) => (
+              <tr key={r.user_id}>
+                <td>{k.user_ids_shown ? <Link to={`/incidents?q=${encodeURIComponent(r.user_id)}`}>{r.user_id}</Link> : r.user_id}</td>
+                <td>{r.tasks.join(", ") || "–"}</td>
+                <td><Badge color={T_STATE[r.state].color}>{T_STATE[r.state].label}</Badge></td>
+                <td className="small">{r.failed_at ? ago(r.failed_at) : r.passed_at ? ago(r.passed_at) : "–"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+/** Manager setting: which Jira status means "In Testing", and when users / the team are reminded. */
+export function TestingSettingsCard() {
+  const canEdit = useCan("manager");
+  const q = useQuery({ queryKey: ["ki-testing-settings"], queryFn: () => api.get<KiTestingSettings>("/known-issues/testing-settings") });
+  const [draft, setDraft] = useState<KiTestingSettings | null>(null);
+  const save = useMutation({
+    mutationFn: (v: KiTestingSettings) => api.put<KiTestingSettings>("/known-issues/testing-settings", v),
+    onSuccess: () => { setDraft(null); q.refetch(); },
+  });
+  const v = draft ?? q.data;
+  if (!v) return <ErrorBar error={q.error} />;
+  return (
+    <div className="card">
+      <h3 style={{ marginTop: 0 }}>In Testing settings</h3>
+      <p className="muted">When a known issue's ticket reaches one of these Jira statuses, the affected users are asked to rerun.</p>
+      <ErrorBar error={save.error} />
+      <div className="row">
+        <Field label="Jira status name(s), comma separated">
+          <Input value={v.testing_statuses.join(", ")} disabled={!canEdit}
+                 onChange={(_, d) => setDraft({ ...v, testing_statuses: d.value.split(",").map((x) => x.trim()) })} />
+        </Field>
+        <Field label="User reminder after (business days)">
+          <Input type="number" value={String(v.reminder_business_days)} disabled={!canEdit}
+                 onChange={(_, d) => setDraft({ ...v, reminder_business_days: Number(d.value) })} />
+        </Field>
+        <Field label="Tell the team after (business days)">
+          <Input type="number" value={String(v.team_notice_business_days)} disabled={!canEdit}
+                 onChange={(_, d) => setDraft({ ...v, team_notice_business_days: Number(d.value) })} />
+        </Field>
+      </div>
+      {canEdit && draft && (
+        <div className="row" style={{ marginTop: 8 }}>
+          <Button appearance="primary" disabled={save.isPending}
+                  onClick={() => save.mutate({ ...draft, testing_statuses: draft.testing_statuses.filter(Boolean) })}>Save</Button>
+          <Button onClick={() => setDraft(null)}>Cancel</Button>
+        </div>
       )}
     </div>
   );

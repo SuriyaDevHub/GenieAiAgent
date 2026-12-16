@@ -69,6 +69,43 @@ def fixed_please_rerun_user(*, key: str, bot: str, tasks: list[str], fix_text: s
     return subject, e.html()
 
 
+def testing_ready_user(*, key: str, bot: str, tasks: list[str], fix_text: str, ref: str) -> Mail:
+    subject = f"[Action] Fix ready for testing – please rerun {_bt(bot, tasks[0] if len(tasks) == 1 else '')} ({key})"
+    e = Email("user", "ok", "Ready for testing", "A fix is ready – please run the task again",
+              preheader=f"Genie L2 support has analysed and fixed {key}. Your next run tells us if it works.",
+              intro=[f"Genie L2 support has analysed the problem behind {key} and released a fix."]
+              + ([f"What was done: {fix_text}"] if fix_text else [])
+              + ["Your next run tells us whether the fix works – nothing else is needed from you."],
+              steps_title="Please do this now",
+              steps=[f"Run {_bt(bot, t)} again from your Bot task list." for t in (tasks or [""])] + [AUTO_REPORT],
+              facts={"Ticket": key}, ref=ref)
+    return subject, e.html()
+
+
+def testing_reminder_user(*, key: str, bot: str, tasks: list[str], ref: str) -> Mail:
+    subject = f"Reminder: please rerun {_bt(bot, tasks[0] if len(tasks) == 1 else '')} to confirm the fix ({key})"
+    e = Email("user", "info", "Reminder", "Please run the task once to confirm the fix",
+              preheader=f"We are waiting for your run to close {key}.",
+              intro=[f"The fix for {key} is being tested. We have not seen a new run from you yet – one run is "
+                     "enough to confirm it."],
+              steps_title="Please do this when you can",
+              steps=[f"Run {_bt(bot, t)} again from your Bot task list." for t in (tasks or [""])] + [AUTO_REPORT],
+              facts={"Ticket": key}, ref=ref)
+    return subject, e.html()
+
+
+def testing_failed_user(*, key: str, bot: str, task: str, ref: str) -> Mail:
+    subject = f"Still not fixed: {_bt(bot, task)} ({key}) – Genie support has been told"
+    e = Email("user", "warn", "Still not fixed", "Your run failed again – Genie support has been told",
+              preheader="No need to report it.",
+              intro=[f"Your latest {_bt(bot, task)} run failed with the same problem as {key}, so the fix did not "
+                     "work for you yet.",
+                     "Genie L2 support has been told automatically – you do not need to report it or raise a ticket. "
+                     "You will get an email when there is a new fix."],
+              facts={"Ticket": key}, ref=ref)
+    return subject, e.html()
+
+
 def known_issue_user(*, key: str, bot: str, task: str, title: str, workaround: str, advice: list[str],
                      ref: str) -> Mail:
     subject = f"Known issue {key}: {_bt(bot, task)} – {title}"
@@ -136,6 +173,64 @@ def ticket_fixed_team(*, key: str, bot: str, title: str, resolution: str, fix_te
                      "If the same error comes back you will get a regression alert."],
               tiles=[("Users asked to rerun", str(users)), ("Resolution", resolution or "–")],
               facts={"Ticket": key, "Bot": bot, "Problem": title, "Fix": fix_text},
+              buttons=_team_buttons(key, console_path), ref=key)
+    return subject, e.html()
+
+
+def testing_started_team(*, key: str, bot: str, title: str, fix_text: str, users: int, round_no: int,
+                         console_path: str) -> Mail:
+    subject = f"In Testing {key} – {users} user(s) asked to rerun" + (f": {bot}: {title}" if title else "")
+    e = Email("team", "info", "In testing", f"{key} is in testing" + (f" (round {round_no})" if round_no > 1 else ""),
+              preheader=f"{users} user(s) asked to rerun. You get an email when all pass or one fails.",
+              intro=["Every affected user was asked to run the task again (one email each). Genie Pulse follows "
+                     "their reruns and tells you when all of them pass – then move the ticket to Done – or as soon "
+                     "as one fails."],
+              tiles=[("Users asked to rerun", str(users)), ("Round", str(round_no))],
+              facts={"Ticket": key, "Bot": bot, "Problem": title, "L2 Resolution": fix_text},
+              buttons=_team_buttons(key, console_path), ref=key)
+    return subject, e.html()
+
+
+def testing_passed_team(*, key: str, bot: str, title: str, users: int, ok: int, runs: int, tasks: int,
+                        started: str, console_path: str) -> Mail:
+    subject = f"[Action] All reruns passed – move {key} to Done ({bot}: {title})"
+    e = Email("team", "ok", "Ready to close", f"All {users} user(s) passed – please move {key} to Done",
+              preheader="Genie Pulse does not change the ticket status – close it in Jira.",
+              intro=["Every affected user has run the task again without the error since the fix went into testing."],
+              steps_title="Please do this", steps=[f"Move {key} to Done in Jira (resolution Fixed)."],
+              tiles=[("Users passed", f"{ok}/{users}"), ("Clean reruns", str(runs)), ("Tasks", str(tasks))],
+              facts={"Ticket": key, "Bot": bot, "Problem": title, "In testing since": started},
+              buttons=_team_buttons(key, console_path), ref=key)
+    return subject, e.html()
+
+
+def testing_failed_team(*, key: str, bot: str, title: str, task: str, failed: int, ok: int, waiting: int,
+                        console_path: str) -> Mail:
+    subject = f"Fix failed in testing: {key} – {bot}: {title}"
+    e = Email("team", "bad", "Testing failed", f"A rerun failed while {key} is in testing",
+              preheader="The ticket stays in In Testing – move it back when you rework the fix.",
+              intro=[f"A user's {_bt(bot, task)} rerun failed with the same error after the fix went into testing. "
+                     "The user was told that support knows. The ticket status is not changed."],
+              steps_title="Please decide",
+              steps=["Move the ticket back (e.g. In Progress) and rework the fix – the next In Testing starts a new "
+                     "round with new rerun emails, or", "close it in Jira if the failure is accepted."],
+              tiles=[("Failed", str(failed)), ("Passed", str(ok)), ("Still waiting", str(waiting))],
+              facts={"Ticket": key, "Bot": bot, "Problem": title},
+              buttons=_team_buttons(key, console_path), ref=key)
+    return subject, e.html()
+
+
+def testing_overdue_team(*, key: str, bot: str, title: str, ok: int, waiting: int, users: int, days: int,
+                         console_path: str) -> Mail:
+    subject = f"[Action] {key} in testing for {days} business days – {waiting} user(s) have not rerun"
+    e = Email("team", "warn", "Waiting for reruns", f"{waiting} of {users} user(s) have not rerun yet",
+              preheader="Close the ticket by hand if you are satisfied.",
+              intro=[f"{key} has been in testing for {days} business days. Users who had not rerun got one reminder. "
+                     "No rerun has failed."],
+              steps_title="Please decide",
+              steps=[f"Move {key} to Done in Jira if the passed reruns are enough, or", "wait for more reruns."],
+              tiles=[("Passed", f"{ok}/{users}"), ("Not rerun", str(waiting))],
+              facts={"Ticket": key, "Bot": bot, "Problem": title},
               buttons=_team_buttons(key, console_path), ref=key)
     return subject, e.html()
 
@@ -224,6 +319,19 @@ def samples() -> list[dict]:
         ("known_issue_resolved_l2", "team", ticket_fixed_team(key=k, bot=bot, title=title, resolution="Fixed",
                                                               fix_text="Bot 2.4.1 waits for the Save button.",
                                                               users=4, console_path="/incidents/known/12")),
+        ("ki_testing", "user", testing_ready_user(key=k, bot=bot, tasks=[task],
+                                                  fix_text="Bot 2.4.1 waits for the Save button.", ref=k)),
+        ("ki_testing_reminder", "user", testing_reminder_user(key=k, bot=bot, tasks=[task], ref=k)),
+        ("ki_testing_failed_user", "user", testing_failed_user(key=k, bot=bot, task=task, ref=k)),
+        ("ki_testing_l2", "team", testing_started_team(key=k, bot=bot, title=title, users=4, round_no=1,
+                                                       fix_text="Bot 2.4.1 waits for the Save button.",
+                                                       console_path="/incidents/known/12")),
+        ("ki_testing_passed", "team", testing_passed_team(key=k, bot=bot, title=title, users=4, ok=4, runs=6, tasks=2,
+                                                          started="16 Dec 2026", console_path="/incidents/known/12")),
+        ("ki_testing_failed", "team", testing_failed_team(key=k, bot=bot, title=title, task=task, failed=1, ok=2,
+                                                          waiting=1, console_path="/incidents/known/12")),
+        ("ki_testing_overdue", "team", testing_overdue_team(key=k, bot=bot, title=title, ok=3, waiting=1, users=4,
+                                                            days=2, console_path="/incidents/known/12")),
         ("known_issue_not_fixed", "team", closed_not_fixed_team(key=k, bot=bot, title=title, resolution="Won't Do",
                                                                 users=4, console_path="/incidents/known/12")),
         ("known_issue_regression", "team", regression_team(key=k, bot=bot, title=title, users=2,

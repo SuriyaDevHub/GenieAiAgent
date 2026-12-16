@@ -264,6 +264,9 @@ class KnownIssue(Base):
     jira_resolution: Mapped[str | None] = mapped_column(String(100), nullable=True)  # Fixed, Done, Won't Do …
     previous_keys: Mapped[list | None] = mapped_column(JSON, nullable=True)  # earlier tickets (regressions)
     fix_closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # verified
+    # In Testing round (L2 put the ticket in "In Testing"): {"round", "started_at", "reminded_at", "ready_at",
+    # "overdue_at", "failed": {user_id: iso time}} – the service never moves the ticket to Done itself
+    testing: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # extra match conditions added by L2 (same builder as rules): [{"exception_types": [...], "message_contains": [...]}]
     conditions: Mapped[list] = mapped_column(JSON, default=list)
 

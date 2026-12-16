@@ -96,3 +96,39 @@ found (exact error match only) and flagged the same way – one team email per i
 The incident page shows the real Jira status of the ticket that follows it (its own or its known issue's), e.g.
 "Done (Fixed)". Known issues: **Not finished** = to confirm, L2 working, regression, closed without fix; **Fix released –
 waiting for reruns** is a separate filter.
+
+## Known issue fix "In Testing" (Dec 2026)
+
+L2 writes **L2 RCA** and **L2 Resolution** in the known issue's Jira ticket and moves it to **In Testing**
+instead of Done. Genie Pulse then follows the reruns. It never changes the ticket's status itself.
+
+```mermaid
+flowchart TD
+  A[L2: RCA + Resolution, ticket → In Testing] --> B[Known issue: In testing · round n]
+  B --> C[ONE email per affected user: fix ready – please rerun<br/>one team email · counts-only Jira comment]
+  C --> D{Reruns per user and task}
+  D -- clean run --> E[User passed]
+  D -- same error again --> F[Failed in testing]
+  F --> G[Team alerted · user told 'support knows, no need to report'<br/>ticket stays In Testing – L2 moves it back]
+  G --> H[L2 reworks, back to In Testing → round n+1, new emails]
+  E --> I{All users passed?}
+  I -- yes --> J[All reruns passed: team emailed with rerun numbers<br/>to move the ticket to Done by hand]
+  I -- not yet --> K[1 business day: one reminder to users still waiting<br/>2 business days: team told, closes by hand]
+  J --> L[L2 moves ticket to Done → known issue resolved<br/>no second email to users]
+  K --> L
+```
+
+| Step | What happens |
+|---|---|
+| Ticket reaches In Testing | Known issue → *In testing*. Its open incidents wait for reruns. Each affected user gets **one** email, however many incidents they had, naming each of their tasks. The team gets one email and Jira gets a counts-only comment. |
+| Clean rerun | That user and task passed. Their older incidents of the same task are covered too. |
+| Same error again (any user) | → *Failed in testing*. One team email and one "still not fixed – support has been told" email per user per round. The run status shows no ticket offer. The ticket stays in In Testing. |
+| A different error | Not counted against the fix. |
+| Every user passed | → *All reruns passed – move to Done*. The team gets one email with the numbers (users passed, clean reruns, tasks) and a Jira comment. |
+| Users still waiting | One reminder after 1 business day (L2 can also click **Send reminder**). After 2 business days the team is told and closes the ticket by hand. Testing incidents are not auto-closed as "did not rerun". |
+| L2 moves the ticket back (not Done) | Known issue → *Confirmed*. The next In Testing starts a new round with new emails. |
+| L2 moves the ticket to Done | Known issue resolved (or *closed – not fixed* for Won't Do and similar). Users are not emailed again. |
+
+Settings live in the database, under **Known issues → In Testing settings** (managers): the Jira status name(s), the
+reminder delay and the team notice delay. No `.env` change is needed. Moving a ticket straight to Done still works the
+old way ("fixed – please rerun" to every user).

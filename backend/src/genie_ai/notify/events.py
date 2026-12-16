@@ -8,7 +8,7 @@ import logging
 from sqlalchemy import select
 
 from genie_ai.config import get_settings
-from genie_ai.db import DependencyIncident, Incident, KnownIssue, Run, TicketRequest, session_scope
+from genie_ai.db import DependencyIncident, Incident, KnownIssue, Run, TicketRequest, session_scope, utcnow
 from genie_ai.integrations.jira import CATEGORY_LABEL
 from genie_ai.notify import emails as em
 from genie_ai.notify.outbox import enqueue
@@ -243,3 +243,89 @@ def known_issue_regression(ki_id: int) -> None:
                                        console_path=f"/incidents/known/{ki_id}")
     enqueue("known_issue_regression", f"known_issue_regression:{ki_id}:{(ki.resolved_at or ki.last_seen):%Y%m%d%H%M}",
             ["prod_support"], subject, html, ref=ki.jira_key)
+
+
+# ── known issue in testing ────────────────────────────────────────────────────────────
+def _testing_ctx(ki_id: int):
+    from genie_ai import ki_testing
+
+    with session_scope() as db:
+        ki = db.get(KnownIssue, ki_id)
+        if ki is None:
+            return None, None
+        p = ki_testing.progress(db, ki)
+        db.expunge(ki)
+    return ki, p
+
+
+@_safe
+def known_issue_testing(ki_id: int) -> None:
+    """In Testing: ONE email per affected user (all their tasks in it), one team email."""
+    ki, p = _testing_ctx(ki_id)
+    if ki is None:
+        return
+    ref, rnd = ki.jira_key or f"KI-{ki.id}", p["round"]
+    for r in p["rows"]:
+        subject, html = em.testing_ready_user(key=ref, bot=ki.bot, tasks=r["tasks"], fix_text=ki.fix_text or "", ref=ref)
+        enqueue("ki_testing", f"ki_testing:{ki_id}:{rnd}:{r['user_id']}", [f"user:{r['user_id']}"], subject, html,
+                ref=ref)
+    subject, html = em.testing_started_team(key=ref, bot=ki.bot, title=ki.title, fix_text=ki.fix_text or "",
+                                            users=p["users"], round_no=rnd, console_path=f"/incidents/known/{ki_id}")
+    enqueue("ki_testing_l2", f"ki_testing_l2:{ki_id}:{rnd}", ["prod_support"], subject, html, ref=ref)
+
+
+@_safe
+def known_issue_testing_failed(ki_id: int, user_id: str) -> None:
+    ki, p = _testing_ctx(ki_id)
+    if ki is None:
+        return
+    ref, rnd = ki.jira_key or f"KI-{ki.id}", p["round"]
+    row = next((r for r in p["rows"] if r["user_id"] == user_id), None)
+    task = (row or {}).get("tasks", [""])[0] if row and row["tasks"] else ""
+    if user_id:
+        subject, html = em.testing_failed_user(key=ref, bot=ki.bot, task=task, ref=ref)
+        enqueue("ki_testing_failed_user", f"ki_testing_failed_user:{ki_id}:{rnd}:{user_id}", [f"user:{user_id}"],
+                subject, html, ref=ref)
+    subject, html = em.testing_failed_team(key=ref, bot=ki.bot, title=ki.title, task=task, failed=p["failed"],
+                                           ok=p["passed"], waiting=p["waiting"],
+                                           console_path=f"/incidents/known/{ki_id}")
+    enqueue("ki_testing_failed", f"ki_testing_failed:{ki_id}:{rnd}:{user_id or 'unknown'}", ["prod_support"],
+            subject, html, ref=ref)
+
+
+@_safe
+def known_issue_testing_passed(ki_id: int) -> None:
+    ki, p = _testing_ctx(ki_id)
+    if ki is None:
+        return
+    ref = ki.jira_key or f"KI-{ki.id}"
+    started = p["started_at"][:10] if p["started_at"] else ""
+    subject, html = em.testing_passed_team(key=ref, bot=ki.bot, title=ki.title, users=p["users"], ok=p["passed"],
+                                           runs=p["clean_reruns"], tasks=p["tasks"], started=started,
+                                           console_path=f"/incidents/known/{ki_id}")
+    enqueue("ki_testing_passed", f"ki_testing_passed:{ki_id}:{p['round']}", ["prod_support"], subject, html, ref=ref)
+
+
+@_safe
+def known_issue_testing_reminder(ki_id: int, user_ids: list[str], manual: bool = False) -> None:
+    ki, p = _testing_ctx(ki_id)
+    if ki is None:
+        return
+    ref = ki.jira_key or f"KI-{ki.id}"
+    tasks = {r["user_id"]: r["tasks"] for r in p["rows"]}
+    tag = f"manual{utcnow():%Y%m%d}" if manual else "auto"
+    for uid in user_ids:
+        subject, html = em.testing_reminder_user(key=ref, bot=ki.bot, tasks=tasks.get(uid, []), ref=ref)
+        enqueue("ki_testing_reminder", f"ki_testing_reminder:{ki_id}:{p['round']}:{tag}:{uid}", [f"user:{uid}"],
+                subject, html, ref=ref)
+
+
+@_safe
+def known_issue_testing_overdue(ki_id: int, days: int) -> None:
+    ki, p = _testing_ctx(ki_id)
+    if ki is None:
+        return
+    ref = ki.jira_key or f"KI-{ki.id}"
+    subject, html = em.testing_overdue_team(key=ref, bot=ki.bot, title=ki.title, ok=p["passed"], waiting=p["waiting"],
+                                            users=p["users"], days=days, console_path=f"/incidents/known/{ki_id}")
+    enqueue("ki_testing_overdue", f"ki_testing_overdue:{ki_id}:{p['round']}", ["prod_support"], subject, html, ref=ref)

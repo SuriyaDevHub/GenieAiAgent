@@ -140,8 +140,14 @@ def expire_waiting(now: datetime | None = None) -> int:
     now = now or utcnow()
     cutoff = now - timedelta(days=WAIT_DAYS)
     n = 0
+    from genie_ai.db import KnownIssue
+    from genie_ai.ki_testing import TESTING
+
     with session_scope() as s:
+        testing = set(s.scalars(select(KnownIssue.id).where(KnownIssue.status.in_(TESTING))))
         for i in s.scalars(select(Incident).where(Incident.state.in_(["AWAITING_RERUN", "TICKET_RESOLVED"]))):
+            if i.known_issue_id in testing:
+                continue  # a fix in testing waits for reruns until L2 closes the ticket (reminders, team notice)
             if i.state == "TICKET_RESOLVED" and not i.wait_from:
                 continue  # a single ticket resolved before fix tracking existed – L2 closes it
             since = _aware(i.wait_from) or _aware(i.reviewed_at) or _aware(i.created_at)
@@ -264,7 +270,8 @@ def settle_from_next_log(bot: str, task: str, user_id: str, run_id: str, started
             anchor = max(st, _aware(i.wait_from)) if i.wait_from else st  # a released fix restarts the clock
             if i.wait_from and started_at < _aware(i.wait_from):
                 break  # this run happened before the fix – it says nothing about the fix
-            if started_at - anchor <= timedelta(days=WAIT_DAYS) and not (i.outcome or {}).get("result") \
+            limit = timedelta(days=14 if i.state == "TICKET_RESOLVED" else WAIT_DAYS)  # a fix in testing waits longer
+            if started_at - anchor <= limit and not (i.outcome or {}).get("result") \
                     and (i.state != "CLOSED" or reopen_allowed(i)):
                 prev = (i.run_id, i.signature, i.state)
                 ticketed = _with_l2(s, i)
@@ -280,6 +287,8 @@ def settle_from_next_log(bot: str, task: str, user_id: str, run_id: str, started
             result = "clean_run"
         else:
             result = "success"
+    elif prev[2] == "TICKET_RESOLVED" and signature == prev[1]:
+        result = "failed"  # L2's released fix did not work for this user – always counts (DEV included)
     elif ticketed:
         return None  # another occurrence of an issue L2 already has – counted on the ticket, not an advice failure
     elif signature == prev[1]:

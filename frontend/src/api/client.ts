@@ -222,7 +222,14 @@ export interface BotList {
   items: BotTask[]; days: number; default_write_step_markers: string[]; log_prefix: string; log_key_pattern: string;
 }
 
-export type KnownIssueStatus = "proposed" | "confirmed" | "fix_released" | "resolved" | "closed_not_fixed" | "regression" | "dismissed";
+export type KnownIssueStatus = "proposed" | "confirmed" | "fix_released" | "resolved" | "closed_not_fixed" | "regression" | "dismissed"
+  | "in_testing" | "testing_failed" | "ready_to_close";
+export interface KiTesting {
+  active: boolean; round: number; started_at: string | null; users: number; passed: number; failed: number; waiting: number;
+  clean_reruns: number; tasks: number; reminded_at: string | null; ready_at: string | null; overdue_at: string | null;
+  rows: { user_id: string; state: "passed" | "failed" | "waiting"; tasks: string[]; passed_at: string | null; failed_at: string | null }[];
+}
+export interface KiTestingSettings { testing_statuses: string[]; reminder_business_days: number; team_notice_business_days: number }
 export interface KnownIssue {
   id: number; bot: string; title: string; category: Category; status: KnownIssueStatus; match_kind: "rule" | "error" | "similar";
   exception_type: string; error_message: string; jira_key: string; workaround: string; l2_note: string; regression: boolean;
@@ -238,6 +245,7 @@ export interface KnownIssueDetail extends KnownIssue {
   user_ids_shown: boolean;
   fix_check: { waiting: number; rerun_ok: number; rerun_failed: number; no_rerun: number };
   jira: { status: string; assignee: boolean; resolution: string } | null;
+  testing?: KiTesting;
 }
 export interface KnownIssueList {
   enabled: boolean; jira_enabled: boolean;

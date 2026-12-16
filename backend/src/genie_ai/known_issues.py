@@ -35,6 +35,7 @@ OPEN = ("proposed", "confirmed")
 AFTER_FIX = ("fix_released", "regression", "closed_not_fixed")  # Jira closed – new runs still join the issue
 FIXED_RESOLUTIONS = {"", "fixed", "done", "resolved", "complete", "completed", "fixed/completed"}
 SIMILAR_SOURCES = {"ai", "ai_reuse", "none", "history", "kb"}
+TESTING = ("in_testing", "testing_failed", "ready_to_close")  # L2's fix is being tested (see ki_testing.py)
 
 
 class KnownIssueError(Exception):
@@ -102,7 +103,7 @@ def _conditions() -> list:
 
         with session_scope() as db:
             rows = db.execute(select(KnownIssue.id, KnownIssue.bot, KnownIssue.status, KnownIssue.conditions)
-                              .where(KnownIssue.status.in_(OPEN + AFTER_FIX))).all()
+                              .where(KnownIssue.status.in_(OPEN + AFTER_FIX + TESTING))).all()
         out = []
         for ki_id, bot, status, conds in rows:
             compiled = []
@@ -165,7 +166,7 @@ def find_for(inc: Incident) -> KnownIssue | None:
     with session_scope() as db:
         cands = list(db.scalars(select(KnownIssue).where(KnownIssue.bot == inc.bot, KnownIssue.status != "dismissed")
                                 .order_by(KnownIssue.id.desc())))
-        cands = [k for k in cands if k.status in OPEN + AFTER_FIX or (k.status == "resolved" and k.resolved_at
+        cands = [k for k in cands if k.status in OPEN + AFTER_FIX + TESTING or (k.status == "resolved" and k.resolved_at
                                                                       and _aware(k.resolved_at) >= since_resolved)]
         hit = next((k for k in cands if key and k.match_kind == kind and k.match_key == key), None)
         if hit is None and kind == "error":  # an issue first found via a rule may also hold the same error
@@ -204,6 +205,10 @@ def status_info(ki: KnownIssue | None) -> dict | None:
         info = regression_info(ki.jira_key, ki.id)
         info["workaround"] = ki.workaround
         return info
+    if ki is not None and ki.jira_key and ki.status in TESTING:
+        from genie_ai import ki_testing
+
+        return ki_testing.status_info(ki)
     if ki is None or ki.status != "confirmed" or not ki.jira_key:
         return None
     return {"id": ki.id, "jira_key": ki.jira_key, "status": "L2 is working on it", "workaround": ki.workaround,
@@ -216,6 +221,7 @@ def apply_to_status(doc: dict, info: dict | None) -> dict:
         return doc
     doc["known_issue"] = info
     doc["answered_by"] = (f"Regression of {info['jira_key']} – L2 alerted" if info.get("regression") else
+                          f"Fix in testing {info['jira_key']} – L2 alerted" if info.get("testing") else
                           f"Known issue (L2) – {info['jira_key']}" if info.get("jira_key") else "Known issue (L2)")
     doc["trace"] = [*doc.get("trace", []), f"matched known issue KI-{info.get('id', '')}".rstrip("-")]
     doc["message"] = (doc.get("message", "") + "\n\n" + info["message"]).strip()
@@ -223,8 +229,9 @@ def apply_to_status(doc: dict, info: dict | None) -> dict:
         doc["user_steps"] = [info["workaround"], *doc.get("user_steps", [])][:5]
     t = dict(doc.get("ticket") or {})
     t.update(key=info["jira_key"], known_issue=True, recommended=False, auto_submit=False,
-             action="none" if info.get("regression") else "add_me",
+             action="none" if info.get("regression") or info.get("testing") else "add_me",
              reason="came back after the ticket was closed – L2 alerted" if info.get("regression")
+             else "failed while the fix is in testing – L2 alerted" if info.get("testing")
              else "known issue – L2 already has a ticket")
     doc["ticket"] = t
     return doc
@@ -239,14 +246,19 @@ def _stats(db, ki_id: int) -> dict:
 
 
 def attach(inc_id: int, ki_id: int, actor: str = "system") -> None:
+    from genie_ai import ki_testing
     from genie_ai.notify import events
 
-    regression = False
+    regression = testing_fail = False
+    fail_user = ""
     with session_scope() as db:
         inc = db.get(Incident, inc_id)
         ki = db.get(KnownIssue, ki_id)
         if inc is None or ki is None:
             return
+        if ki.status in TESTING:  # the same error while L2's fix is in testing = the fix did not work for this run
+            fail_user = db.scalar(select(Run.user_id).where(Run.run_id == inc.run_id)) or ""
+            testing_fail = ki_testing.record_failure(db, ki, inc, fail_user)
         inc.known_issue_id = ki.id
         ki.last_seen = max(_aware(ki.last_seen), _aware(inc.created_at))
         if ki.status in ("fix_released", "resolved", "closed_not_fixed") and \
@@ -266,6 +278,9 @@ def attach(inc_id: int, ki_id: int, actor: str = "system") -> None:
             tr.status, tr.jira_key, tr.handled_by = "linked", ki.jira_key, "known-issue"
     if regression:
         events.known_issue_regression(ki_id)
+    if testing_fail:
+        events.known_issue_testing_failed(ki_id, fail_user)
+        ki_testing._comment(ki_id, "failed")
     if notify_user:
         events.known_issue_matched(inc_id, ki_id)
 
@@ -580,13 +595,21 @@ def on_jira_done(key: str, resolution: str = "", description: str = "") -> list[
     now = utcnow()
     with session_scope() as db:
         ids = list(db.scalars(select(KnownIssue.id).where(KnownIssue.jira_key == key,
-                                                          KnownIssue.status.in_(["confirmed", "regression"]))))
+                                                          KnownIssue.status.in_(["confirmed", "regression", *TESTING]))))
+        quiet = []  # after In Testing the users were already asked to rerun – no second "fixed" email
         for ki_id in ids:
             ki = db.get(KnownIssue, ki_id)
+            was_testing = ki.status in TESTING
             ki.jira_resolution, ki.resolved_at, ki.regression = resolution[:100], now, False
             if fix_text:
                 ki.fix_text = fix_text
-            if fixed:
+            if was_testing:
+                from genie_ai import ki_testing
+
+                ki_testing.on_done(db, ki, fixed)
+                if fixed:
+                    quiet.append(ki_id)
+            elif fixed:
                 ki.status = "fix_released"
                 for inc in db.scalars(select(Incident).where(Incident.known_issue_id == ki_id,
                                                              Incident.state.notin_(["RESOLVED", "CLOSED"]))):
@@ -596,6 +619,8 @@ def on_jira_done(key: str, resolution: str = "", description: str = "") -> list[
             audit(db, "system", "known_issue.jira_done", "known_issue", ki_id, jira_key=key, resolution=resolution,
                   fixed=fixed, fix_text=bool(fix_text))
     for ki_id in ids:
+        if ki_id in quiet:
+            continue
         if fixed:
             events.known_issue_resolved(ki_id, resolution)
         else:
@@ -623,6 +648,12 @@ def finalize(client=None) -> dict:
     from genie_ai.intake import lifecycle
 
     lifecycle.expire_waiting()
+    from genie_ai import ki_testing
+
+    try:
+        ki_testing.tick()
+    except Exception as e:  # noqa: BLE001 – testing follow-up must never stop the worker
+        log.error("known issue testing check failed: %s", type(e).__name__)
     s = get_settings()
     done = []
     with session_scope() as db:
@@ -861,6 +892,13 @@ def get(ki_id: int, show_users: bool = False) -> dict:
                                        key=lambda e: -e["runs"])
         out["user_ids_shown"] = show_users
         out["fix_check"] = fix_counts(db, ki_id)
+        if k.testing:
+            from genie_ai import ki_testing
+
+            t = ki_testing.progress(db, k)
+            if not show_users:  # viewers: no user IDs
+                t["rows"] = [{**r, "user_id": f"User {n}"} for n, r in enumerate(t["rows"], 1)]
+            out["testing"] = {**t, "active": k.status in TESTING}
         out["conditions"] = list(k.conditions or [])
 
         jt = db.get(JiraTicket, k.jira_key) if k.jira_key else None
@@ -872,16 +910,19 @@ def listing(status: str = "", bot: str = "") -> list[dict]:
     with session_scope() as db:
         q = select(KnownIssue)
         if status == "open":  # not finished: L2 to act, or L2 working on it (a released fix waits for reruns)
-            q = q.where(KnownIssue.status.in_(("proposed", "confirmed", "regression", "closed_not_fixed")))
+            q = q.where(KnownIssue.status.in_(("proposed", "confirmed", "regression", "closed_not_fixed", *TESTING)))
         elif status == "needs_l2":
-            q = q.where(KnownIssue.status.in_(("proposed", "regression", "closed_not_fixed")))
+            q = q.where(KnownIssue.status.in_(("proposed", "regression", "closed_not_fixed", "testing_failed",
+                                               "ready_to_close")))
+        elif status == "testing":
+            q = q.where(KnownIssue.status.in_(TESTING))
         elif status:
             q = q.where(KnownIssue.status == status)
         else:
             q = q.where(KnownIssue.status != "dismissed")
         if bot:
             q = q.where(KnownIssue.bot == bot)
-        order = {"regression": 0, "closed_not_fixed": 1, "proposed": 2, "confirmed": 3, "fix_released": 4,
-                 "resolved": 5, "dismissed": 6}
+        order = {"regression": 0, "testing_failed": 0, "closed_not_fixed": 1, "ready_to_close": 1, "proposed": 2,
+                 "confirmed": 3, "in_testing": 3, "fix_released": 4, "resolved": 5, "dismissed": 6}
         rows = [_row(db, k) for k in db.scalars(q.order_by(KnownIssue.last_seen.desc()))]
     return sorted(rows, key=lambda r: (not r["regression"], order.get(r["status"], 9)))

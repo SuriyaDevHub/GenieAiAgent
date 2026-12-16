@@ -57,6 +57,40 @@ def listing(status: str = "", bot: str = "") -> dict:
             "items": ki.listing(status, bot)}
 
 
+# ── In Testing ────────────────────────────────────────────────────────────────────────
+class TestingSettingsIn(BaseModel):
+    testing_statuses: list[str] | None = None
+    reminder_business_days: int | None = None
+    team_notice_business_days: int | None = None
+
+
+@router.get("/known-issues/testing-settings")
+def testing_settings() -> dict:
+    from genie_ai import ki_testing
+
+    return ki_testing.settings()
+
+
+@router.put("/known-issues/testing-settings")
+def put_testing_settings(body: TestingSettingsIn, user: User = Depends(current_user)) -> dict:
+    from genie_ai import ki_testing
+
+    try:
+        return ki_testing.set_settings(body.model_dump(), user.id)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.post("/known-issues/{ki_id}/testing-reminder")
+def testing_reminder(ki_id: int, user: User = Depends(current_user)) -> dict:
+    from genie_ai import ki_testing
+
+    try:
+        return {"users": ki_testing.send_reminder(ki_id, user.id)}
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
 @router.get("/known-issues/{ki_id}")
 def get_one(ki_id: int, user: User = Depends(current_user)) -> dict:
     return _wrap(ki.get, ki_id, sees_user_ids(user))
@@ -103,3 +137,4 @@ def merge(ki_id: int, body: MergeIn, user: User = Depends(current_user)) -> dict
 def move(inc_id: int, body: MoveIn, user: User = Depends(current_user)) -> dict:
     _wrap(ki.move_incident, inc_id, body.known_issue_id, user.id)
     return {"incident_id": inc_id, "known_issue_id": body.known_issue_id}
+

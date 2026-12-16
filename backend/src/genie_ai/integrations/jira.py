@@ -340,13 +340,17 @@ def sync(actor: str = "system") -> dict:
     recent = utcnow() - timedelta(days=14)  # closed tickets are re-checked for two weeks, to spot a reopen
     with session_scope() as db:
         open_ki = select(KnownIssue.jira_key).where(KnownIssue.jira_key != "",
-                                                    KnownIssue.status.in_(("confirmed", "regression")))
+                                                    KnownIssue.status.in_(("confirmed", "regression", "in_testing",
+                                                                           "testing_failed", "ready_to_close")))
         keys = [k for k in db.scalars(select(JiraTicket.key).where(or_(
             JiraTicket.status_category != "done", JiraTicket.done_at >= recent, JiraTicket.key.in_(open_ki))))
             if KEY_RE.match(k)]
         ki_keys = set(db.scalars(select(KnownIssue.jira_key).where(KnownIssue.jira_key != "")))
+    from genie_ai import ki_testing
+
+    tcfg = ki_testing.settings()
     client = JiraClient()
-    checked = assigned = resolved = reopened = 0
+    checked = assigned = resolved = reopened = testing = 0
     for i in range(0, len(keys), 50):
         chunk = keys[i:i + 50]
         for issue in client.search(f"key in ({','.join(chunk)})", fields="status,resolution,assignee,description",
@@ -357,10 +361,12 @@ def sync(actor: str = "system") -> dict:
             assignee = (f.get("assignee") or {}).get("displayName", "") if f.get("assignee") else ""
             resolution = (f.get("resolution") or {}).get("name", "") if f.get("resolution") else ""
             newly_assigned = newly_done = newly_reopened = False
+            in_testing_now = cat != "done" and ki_testing.is_testing_status(st.get("name", ""), tcfg)
             with session_scope() as db:
                 jt = db.get(JiraTicket, issue["key"])
                 if jt is None:
                     continue
+                was_testing = ki_testing.is_testing_status(jt.status or "", tcfg) and jt.status_category != "done"
                 newly_assigned = bool(assignee) and not jt.assignee
                 newly_done = cat == "done" and jt.status_category != "done"
                 newly_reopened = cat != "done" and jt.status_category == "done"
@@ -395,7 +401,13 @@ def sync(actor: str = "system") -> dict:
             if newly_reopened:
                 known_issues.on_jira_reopened(issue["key"])
                 reopened += 1
-    return {"checked": checked, "assigned": assigned, "resolved": resolved, "reopened": reopened}
+            if issue["key"] in ki_keys:  # L2 put the fix in testing (or took it back)
+                if in_testing_now:
+                    testing += len(ki_testing.on_jira_testing(issue["key"], f.get("description") or "",
+                                                              fresh=not was_testing))
+                elif was_testing and cat != "done":
+                    ki_testing.on_jira_left_testing(issue["key"])
+    return {"checked": checked, "assigned": assigned, "resolved": resolved, "reopened": reopened, "testing": testing}
 
 
 # ── known issues: one ticket per root cause ───────────────────────────────────────────
