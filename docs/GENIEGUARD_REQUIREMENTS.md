@@ -72,6 +72,8 @@ Twenty requirements; FR-1 to FR-13 are needed for the pilot.
 
 GenieGuard and Genie Pulse talk only through files in one S3 bucket (the service bucket, not the bot log bucket); no direct network connection is needed for the pilot. Genie Pulse checks for new files every 15–30 seconds. Every key below starts with the environment prefix (for example `uat/`), set in configuration.
 
+![GenieGuard and Genie Pulse file exchange](images/genieguard-file-exchange.png)
+
 ```mermaid
 flowchart LR
     PC["User's PC<br/>GenieGuard watches the bot,<br/>uploads the failure, shows the answer"]
@@ -278,6 +280,8 @@ The Genie team is asked to answer these by 2026-12-19, so the design can be agre
 - [ ] Can the bot's own end-of-run upload stay as it is during the pilot, as a fallback?
 
 Proposed plan, to be confirmed by the Genie team:
+
+![GenieGuard plan](images/genieguard-plan.png)
 
 ```mermaid
 gantt
