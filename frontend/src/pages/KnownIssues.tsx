@@ -1,3 +1,4 @@
+import LogDownload from "./LogDownload";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -180,7 +181,7 @@ function KnownIssuePage({ id }: { id: number }) {
           </div>
         )}
         <table className="t">
-          <thead><tr><th>#</th><th>When</th><th>Task</th><th>User</th><th>State</th><th>Title</th>{canAct && <th />}</tr></thead>
+          <thead><tr><th>#</th><th>When</th><th>Task</th><th>User</th><th>State</th><th>Title</th>{k.user_ids_shown && <th>Log</th>}{canAct && <th />}</tr></thead>
           <tbody>
             {k.incidents.map((i) => (
               <tr key={i.id}>
@@ -189,6 +190,7 @@ function KnownIssuePage({ id }: { id: number }) {
                 <td className="mono">{k.user_ids_shown && i.user !== "unknown"
                   ? <Link to={`/incidents?q=${encodeURIComponent(i.user)}`}>{i.user}</Link> : i.user}</td>
                 <td>{STATE[i.state]?.label ?? i.state}</td><td>{i.title}</td>
+                {k.user_ids_shown && <td>{i.log_available ? <LogDownload incidentId={i.id} compact /> : <span className="muted">–</span>}</td>}
                 {canAct && <td><MoveOut incidentId={i.id} onDone={done} /></td>}
               </tr>
             ))}

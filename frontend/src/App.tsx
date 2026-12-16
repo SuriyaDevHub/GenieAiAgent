@@ -144,9 +144,19 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
           <span className="brand-sub">AI L1 Production Support</span>
           {meta.data?.pilot_mode === "shadow" && <NavLink to={atLeast(role, "manager") ? "/admin/pilot" : "#"} className="mode-pill" title="Users are told nothing while in shadow mode">SHADOW MODE</NavLink>}
         </div>
-        <form className="global-search" role="search" onSubmit={(e) => { e.preventDefault(); if (search.trim()) nav(`/incidents?q=${encodeURIComponent(search.trim())}`); }}>
+        <form className="global-search" role="search" onSubmit={async (e) => {
+          e.preventDefault();
+          const q = search.trim();
+          if (!q) return;
+          // an exact incident number (123, #123, INC-123) opens that incident; anything else searches the list
+          try {
+            const r = await api.get<{ incident_id: number | null }>(`/incidents/lookup?q=${encodeURIComponent(q)}`);
+            if (r.incident_id) { nav(`/incidents/${r.incident_id}`); return; }
+          } catch { /* fall back to the list */ }
+          nav(`/incidents?q=${encodeURIComponent(q)}`);
+        }}>
           <Search20Regular />
-          <input aria-label="Search incidents" placeholder={atLeast(role, "admin") ? "Search incidents, run, user ID, error…" : "Search incidents, run, error…"}
+          <input aria-label="Search incidents" placeholder={atLeast(role, "admin") ? "Incident #, KI-, Jira key, user ID, error…" : "Incident #, KI-, Jira key, error…"}
             value={search} onChange={(e) => setSearch(e.target.value)} />
         </form>
         <div className="top-actions">

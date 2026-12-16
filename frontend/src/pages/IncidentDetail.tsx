@@ -1,3 +1,4 @@
+import LogDownload from "./LogDownload";
 import { ReactNode, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -53,6 +54,7 @@ export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { 
             <Badge color={CATEGORY[i.category].color}>{CATEGORY[i.category].label}</Badge>
             <Badge appearance="tint" color={STATE[i.state]?.color ?? "subtle"}>{STATE[i.state]?.label ?? i.state}</Badge>
             <Badge appearance="filled" color={answeredColor(answer)}>Answered by: {answer}{i.rule_id ? ` · ${i.rule_id}` : ""}</Badge>
+            {i.log_available && <LogDownload incidentId={i.id} />}
           </div>
         </div>
         <div className="stat-tiles">
@@ -107,6 +109,9 @@ export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { 
               {k && <tr><th>Tasks hit</th><td>{k.tasks.join(", ") || "–"}</td></tr>}
               <tr><th>Ticket for L2</th><td>{i.ticket.recommended ? (i.ticket.auto_submit ? "Yes – submitted automatically (unattended run)" : "Yes – after the user reviews it") : "No – the user can fix this"}</td></tr>
               <tr><th>Run</th><td className="mono">{i.run_id} · {ORIGIN[i.origin] ?? i.origin}{i.mode ? ` · ${i.mode}` : ""}</td></tr>
+              {i.user_id !== "hidden" && <tr><th>Log file</th><td>{i.log_available
+                ? <LogDownload incidentId={i.id} />
+                : <span className="muted">{i.origin === "replay" ? "Replayed run – only the uploaded file was used" : "Not available"}</span>}</td></tr>}
               {i.run?.parent_run_id && <tr><th>Rerun of</th><td className="mono">{i.run.parent_run_id}</td></tr>}
             </tbody></table>
           </div>}

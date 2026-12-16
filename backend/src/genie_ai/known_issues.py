@@ -835,7 +835,7 @@ def get(ki_id: int, show_users: bool = False) -> dict:
     with session_scope() as db:
         k = _get(db, ki_id)
         out = _row(db, k)
-        rows = db.execute(select(Incident, Run.user_id).join(Run, Run.run_id == Incident.run_id)
+        rows = db.execute(select(Incident, Run.user_id, Run.origin, Run.source_key).join(Run, Run.run_id == Incident.run_id)
                           .where(Incident.known_issue_id == ki_id).order_by(Incident.id.desc()).limit(200)).all()
         labels: dict[str, str] = {}
 
@@ -845,9 +845,12 @@ def get(ki_id: int, show_users: bool = False) -> dict:
             return u if show_users else labels.setdefault(u, f"User {len(labels) + 1}")
 
         out["incidents"] = [{"id": i.id, "created_at": i.created_at, "task": i.task or "", "state": i.state,
-                             "source": i.source, "title": (i.decision or {}).get("title", ""), "user": who(u)}
-                            for i, u in rows]
+                             "source": i.source, "title": (i.decision or {}).get("title", ""), "user": who(u),
+                             # original log can be downloaded by L2 / managers (replays keep only the file name)
+                             "log_available": bool(show_users and src and origin != "replay")}
+                            for i, u, origin, src in rows]
         per_user: dict[str, dict] = {}
+        rows = [(i, u) for i, u, _o, _s in rows]
         for i, u in rows:
             e = per_user.setdefault(who(u), {"user": who(u), "runs": 0, "last_seen": i.created_at, "tasks": set()})
             e["runs"] += 1

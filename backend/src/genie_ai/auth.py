@@ -32,6 +32,8 @@ POLICY: list[tuple[set[str], re.Pattern[str], str]] = [
     ({"GET"}, re.compile(r"^/(meta|jobs/\d+)$"), "viewer"),
     ({"GET"}, re.compile(r"^/(dashboard|console/summary)$"), "viewer"),
     ({"GET"}, re.compile(r"^/incidents(/\d+)?$"), "viewer"),
+    ({"GET"}, re.compile(r"^/incidents/lookup$"), "viewer"),
+    ({"GET"}, re.compile(r"^/incidents/\d+/log$"), "admin"),  # original log with personal data: L2 and managers
     ({"GET"}, re.compile(r"^/(dependencies|usage/summary|bots)$"), "viewer"),
     ({"GET"}, re.compile(r"^/known-issues(/\d+)?$"), "viewer"),
     ({"GET"}, re.compile(r"^/(pulse/(health|overview)|incidents/\d+/journey)$"), "viewer"),

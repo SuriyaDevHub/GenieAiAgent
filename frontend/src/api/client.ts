@@ -24,6 +24,25 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+/** Download the original bot log of an incident (L2 / managers). Keeps the log's own file name; no path is shown. */
+export async function downloadIncidentLog(id: number): Promise<void> {
+  const res = await fetch(`/api/v1/incidents/${id}/log`, { headers: { "X-Requested-With": "genie" }, credentials: "same-origin" });
+  if (res.status === 401) window.dispatchEvent(new Event("genie:signed-out"));
+  if (!res.ok) {
+    let msg = res.statusText;
+    try { const b = await res.json(); msg = typeof b.detail === "string" ? b.detail : msg; } catch { /* not JSON */ }
+    throw new ApiError(res.status, msg);
+  }
+  const cd = res.headers.get("content-disposition") ?? "";
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(cd);
+  const plain = /filename="([^"]+)"/i.exec(cd);
+  const name = star ? decodeURIComponent(star[1]) : plain ? plain[1] : `incident-${id}.log`;
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export const api = {
   get: <T>(p: string) => request<T>(p),
   post: <T>(p: string, body?: unknown) =>
@@ -137,6 +156,7 @@ export type Category = "EXTERNAL_DEPENDENCY" | "ENVIRONMENT" | "ACCESS" | "DATA"
 
 export interface IncidentSummary {
   id: number; run_id: string; created_at: string; bot: string; task: string; origin: string; mode: string; user_id: string;
+  log_available?: boolean; // the original log can be downloaded (L2 / managers only)
   failure_type: string; category: Category; source: string; rule_id: string; verified: boolean; confidence: number;
   state: string; title: string; exception_type: string; signature: string;
   rerun: { allowed?: boolean; mode?: string; reason?: string }; ticket: { recommended?: boolean; auto_submit?: boolean };
@@ -186,7 +206,7 @@ export interface IncidentDetail extends IncidentSummary {
               similar: { jira_key: string; score: number; band: string; summary: string; tier?: string; fix?: string }[];
               notes: string[]; technical_summary: string };
   run: { parent_run_id: string | null; bot_version: string; machine: string; exit_code: number | null;
-         last_step: string; write_step_reached: boolean; started_at: string; ended_at: string; source_key: string } | null;
+         last_step: string; write_step_reached: boolean; started_at: string; ended_at: string } | null;
 }
 
 export type Role = "viewer" | "admin" | "manager";
@@ -213,7 +233,7 @@ export interface KnownIssue {
 }
 export interface KnownIssueDetail extends KnownIssue {
   conditions?: import("../pages/MatchEditor").Match[];
-  incidents: { id: number; created_at: string; task: string; state: string; source: string; title: string; user: string }[];
+  incidents: { id: number; created_at: string; task: string; state: string; source: string; title: string; user: string; log_available?: boolean }[];
   affected_users: { user: string; runs: number; last_seen: string; tasks: string[] }[];
   user_ids_shown: boolean;
   fix_check: { waiting: number; rerun_ok: number; rerun_failed: number; no_rerun: number };

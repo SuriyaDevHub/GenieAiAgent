@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import date, timedelta
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 
 from genie_ai.api.deps import User, current_user, sees_user_ids
 from genie_ai.api.routers.rules import DeclareIn, declare_outage, recover_outage
@@ -16,6 +18,7 @@ from genie_ai.db import (
     DependencyIncident,
     Incident,
     IntakeObject,
+    KnownIssue,
     Run,
     TicketRequest,
     TokenUsage,
@@ -31,6 +34,7 @@ from genie_ai.intake.processor import (
     answered_by,
     process_run,
 )
+from genie_ai.integrations.jira import raw_log_key
 from genie_ai.triage.knowledge import CATEGORIES, get_knowledge
 from genie_ai.triage.llm import tokens_used_today
 
@@ -44,6 +48,7 @@ def _summary(i: Incident, r: Run | None, show_user: bool = True) -> dict:
         "id": i.id, "run_id": i.run_id, "created_at": i.created_at, "bot": i.bot,
         "task": i.task or "",
         "origin": r.origin if r else "", "mode": r.mode if r else "", "user_id": (r.user_id if show_user else "hidden") if r and r.user_id else "",
+        "log_available": bool(show_user and raw_log_key(r)),
         "failure_type": r.failure_type if r else "", "category": i.category, "source": i.source,
         "rule_id": i.rule_id, "verified": i.verified, "confidence": i.confidence, "state": i.state,
         "title": i.decision.get("title", ""), "exception_type": i.exception_type, "signature": i.signature,
@@ -81,13 +86,8 @@ def list_incidents(category: str | None = None, source: str | None = None, bot: 
             stmt = stmt.where(Run.origin == origin)
         if known_issue is not None:
             stmt = stmt.where(Incident.known_issue_id == known_issue)
-        if q:
-            like = f"%{q}%"
-            cond = [Incident.run_id.ilike(like), Incident.exception_type.ilike(like),
-                    Incident.error_message.ilike(like), Incident.rule_id.ilike(like)]
-            if sees_user_ids(user):
-                cond.append(Run.user_id.ilike(like))  # find all incidents of one user
-            stmt = stmt.where(or_(*cond))
+        if q.strip():
+            stmt = stmt.where(or_(*_search_conditions(s, q.strip(), sees_user_ids(user))))
         by_state: dict[str, int] = {}
         sub = stmt.subquery()
         for st, n in s.execute(select(sub.c.state, func.count()).group_by(sub.c.state)).all():
@@ -97,9 +97,92 @@ def list_incidents(category: str | None = None, source: str | None = None, bot: 
         if status:
             stmt = stmt.where(Incident.state.in_(lifecycle.STATUS_BUCKETS[status]))
         total = s.scalar(select(func.count()).select_from(stmt.subquery()))
-        order = Incident.id.asc() if sort == "oldest" else Incident.id.desc()
-        rows = s.execute(stmt.order_by(order).offset(offset).limit(limit)).all()
+        order = [Incident.id.asc() if sort == "oldest" else Incident.id.desc()]
+        if m := _INC_NO.match(q.strip()):  # the incident with that number first, then text matches (e.g. a user ID)
+            order.insert(0, case((Incident.id == int(m.group(1)), 0), else_=1))
+        rows = s.execute(stmt.order_by(*order).offset(offset).limit(limit)).all()
         return {"total": total, "counts": counts, "items": [_summary(i, r, sees_user_ids(user)) for i, r in rows]}
+
+
+_INC_NO = re.compile(r"^(?:#|INC[-\s]?)?(\d{1,9})$", re.I)
+_KI_NO = re.compile(r"^KI[-\s]?(\d{1,9})$", re.I)
+_JIRA_KEY = re.compile(r"^[A-Z][A-Z0-9_]+-\d+$", re.I)
+
+
+def _search_conditions(s, q: str, show_user: bool) -> list:
+    """What the search box matches: incident number (123, #123, INC-123), known issue (KI-12), Jira key (GIAT-78 –
+    the incident's own ticket or its known issue's, also earlier tickets of a regression), run, error, rule, user ID."""
+    like = f"%{q}%"
+    cond = [Incident.run_id.ilike(like), Incident.exception_type.ilike(like),
+            Incident.error_message.ilike(like), Incident.rule_id.ilike(like)]
+    if show_user:
+        cond.append(Run.user_id.ilike(like))  # find all incidents of one user
+    if m := _INC_NO.match(q):
+        cond.append(Incident.id == int(m.group(1)))
+    elif m := _KI_NO.match(q):
+        cond.append(Incident.known_issue_id == int(m.group(1)))
+    elif _JIRA_KEY.match(q):
+        key = q.upper()
+        cond.append(Incident.id.in_(select(TicketRequest.incident_id).where(func.upper(TicketRequest.jira_key) == key)))
+        ki_ids = [k.id for k in s.scalars(select(KnownIssue)).all()
+                  if (k.jira_key or "").upper() == key or key in [str(x).upper() for x in (k.previous_keys or [])]]
+        if ki_ids:
+            cond.append(Incident.known_issue_id.in_(ki_ids))
+    return cond
+
+
+@router.get("/incidents/lookup")
+def lookup_incident(q: str = Query(..., max_length=200), user: User = Depends(current_user)) -> dict:
+    """Top-bar search: an exact incident number opens the incident; anything else goes to the list."""
+    m = _INC_NO.match(q.strip())
+    if m:
+        with session_scope() as s:
+            if s.get(Incident, int(m.group(1))) is not None:
+                return {"incident_id": int(m.group(1))}
+    return {"incident_id": None}
+
+
+LOG_DOWNLOAD_MAX = 20 * 1024 * 1024  # a larger log is cut to its last 20 MB (the error is at the end)
+
+
+@router.get("/incidents/{incident_id}/log")
+def download_log(incident_id: int, user: User = Depends(current_user)) -> Response:
+    """The original (unmasked) bot log for L2 / managers – read from S3, never stored by the service, every
+    download audited. The bucket and S3 path are not shown; the file keeps its own name."""
+    from genie_ai.connectors.storage import get_log_store, get_store
+    from genie_ai.intake.log_keys import relative_key
+
+    settings = get_settings()
+    with session_scope() as s:
+        i = s.get(Incident, incident_id)
+        r = s.get(Run, i.run_id) if i else None
+        key = raw_log_key(r)
+        if not key:
+            raise HTTPException(404, "No original log for this incident (replayed or uploaded runs keep only the file name)")
+        origin = r.origin
+    store = get_log_store(settings) if origin == "log_fallback" else get_store(settings)
+    keys = [key]
+    if origin == "log_fallback":
+        full = settings.intake_log_prefix + relative_key(key, settings.intake_log_prefix)
+        if full != key:
+            keys.append(full)
+    data, last_err = None, None
+    for k in keys:
+        try:
+            data = store.get(k, LOG_DOWNLOAD_MAX)
+            break
+        except Exception as e:  # noqa: BLE001 – try the full key next; report without the path
+            last_err = e
+    if data is None:
+        name = type(last_err).__name__ if last_err else "error"
+        raise HTTPException(502, f"Could not read the log from storage ({name}). It may have been deleted or moved.")
+    filename = key.rsplit("/", 1)[-1] or f"incident-{incident_id}.log"
+    with session_scope() as s:
+        audit(s, user.id, "incident.log_downloaded", "incident", incident_id, bytes=len(data))
+    ascii_name = re.sub(r"[^A-Za-z0-9._ -]", "_", filename).replace('"', "")
+    return Response(content=data, media_type="text/plain; charset=utf-8", headers={
+        "Content-Disposition": f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(filename)}',
+        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/incidents/{incident_id}")
@@ -115,7 +198,7 @@ def get_incident(incident_id: int, user: User = Depends(current_user)) -> dict:
                    run={"parent_run_id": r.parent_run_id, "bot_version": r.bot_version, "machine": r.machine,
                         "exit_code": r.exit_code, "last_step": r.last_step,
                         "write_step_reached": r.write_step_reached, "started_at": r.started_at,
-                        "ended_at": r.ended_at, "source_key": r.source_key} if r else None,
+                        "ended_at": r.ended_at} if r else None,
                    verified_answer=_answer_info(s.get(VerifiedAnswer, i.signature) if i.signature else None),
                    closed_at=i.closed_at,
                    outcome=i.outcome or None, review={"by": i.reviewed_by, "at": i.reviewed_at, "verdict": i.review_verdict,

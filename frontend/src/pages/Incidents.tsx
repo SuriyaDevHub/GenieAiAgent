@@ -32,6 +32,9 @@ const ago = (iso: string) => {
 };
 
 /** Incidents workspace: KPI strip, the list on the left and the selected incident on the right (one column on small screens). */
+// incident number (123, #123, INC-123), known issue (KI-12) or Jira key: look in every status, not only the selected tab
+const EXACT_REF = /^(?:(?:#|INC[-\s]?)?\d+|KI[-\s]?\d+|[A-Z][A-Z0-9_]+-\d+)$/i;
+
 export default function Incidents() {
   const { id } = useParams();
   const [sp] = useSearchParams(); // e.g. from Fetch logs → "Incidents →" or the top-bar search
@@ -76,7 +79,7 @@ export default function Incidents() {
             ))}
           </TabList>
           <div className="list-tools">
-            <Input size="small" placeholder="Search run, error, rule…" value={q} onChange={(_, d) => { setQ(d.value); setOffset(0); }} style={{ flex: 1, minWidth: 140 }} />
+            <Input size="small" placeholder="Incident #, KI-12, Jira key, run, error, rule…" value={q} onChange={(_, d) => { setQ(d.value); setOffset(0); if (EXACT_REF.test(d.value.trim())) setStatus("all"); }} style={{ flex: 1, minWidth: 140 }} />
             <Dropdown size="small" value={SORTS[sort]} selectedOptions={[sort]} onOptionSelect={(_, d) => setSort((d.optionValue as keyof typeof SORTS) ?? "newest")} style={{ minWidth: 130 }}>
               {Object.entries(SORTS).map(([k, v]) => <Option key={k} value={k}>{v}</Option>)}
             </Dropdown>
@@ -122,7 +125,10 @@ export default function Incidents() {
               );
             })}
           </ul>
-          {list.data && !list.data.items.length && <Empty title={EMPTY[status].title}>{EMPTY[status].text}</Empty>}
+          {list.data && !list.data.items.length && (q.trim()
+            ? <Empty title={`No incident matches “${q.trim()}”`}>Searched: incident number (123, #123, INC-123), known issue (KI-12), Jira key
+                (own ticket, known issue's and earlier tickets), run ID, error, exception type, rule, user ID (L2 and managers) – in the status selected above (try “All”).</Empty>
+            : <Empty title={EMPTY[status].title}>{EMPTY[status].text}</Empty>)}
           <div className="row pager">
             <Button size="small" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>Previous</Button>
             <span className="muted small">{total ? `${offset + 1}–${Math.min(offset + PAGE, total)} of ${total}` : ""}</span>
