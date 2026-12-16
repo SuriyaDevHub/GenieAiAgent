@@ -1,0 +1,295 @@
+# GenieGuard – requirements for the Genie team
+
+Dec 16, 2026 · Genie Pulse team · editable copy: Claude doc "GenieGuard – requirements for the Genie team"
+
+## Purpose and scope
+
+GenieGuard is a small Windows companion program that starts each Genie bot task, notices when it fails or hangs, and connects the user to Genie Pulse, the AI L1 production support service. This document states what GenieGuard must do and the exact interface it must use. How it is built and how it fits into the existing Genie code is for the Genie team to design.
+
+- **In scope:** watching a bot run, collecting its log, handing failures to Genie Pulse, showing the answer to the user, the user's choices (rerun, raise a ticket), and reporting the rerun result.
+- **Not in scope:** any AI, log analysis, personal-data masking, Jira or email. Genie Pulse does all of that on the server.
+- **Requirement words:** MUST = needed for the pilot; SHOULD = wanted, may follow after the pilot; MAY = optional.
+- **Pilot target:** working in UAT by 2027-01-20, so the end-to-end flow can be shown before the POC deadline of 2027-01-30.
+
+## Background
+
+Today a failed run reaches support late or not at all, because the bot log is uploaded to S3 only at the end of a run.
+
+- **How Genie runs today:** the user runs a batch file. It downloads the wrapper, which shows the user's task list. The chosen task's .exe and files are downloaded to the C: drive and the bot starts.
+- **Logs:** the bot writes its log line by line in the task folder and uploads it to S3 (`BOT_LOG/<bot>/<task>/<year>/<month>/<employee no>_Log_<date time>.txt`) when the run ends.
+- **What goes wrong:**
+  - When the bot hangs, the WinForms window freezes (the automation runs on the UI thread) and the log never reaches S3. Support never sees the failure.
+  - The user has to notice the failure, fill in a support template by hand and email it.
+  - Many reported "bot issues" are really a system or API that was down.
+  - A rerun cannot be linked to the run it repeats, so nobody can tell whether the advice worked.
+- **Genie Pulse today** reads the uploaded logs from S3 on a timer, diagnoses them and drafts tickets. It already accepts GenieGuard uploads through the mailbox in this document; it is waiting for GenieGuard to send them.
+
+## Who does what
+
+GenieGuard only watches, uploads and shows; every decision is made by Genie Pulse.
+
+| Area | Genie team (GenieGuard, wrapper, bot) | Genie Pulse team (server) |
+| --- | --- | --- |
+| Starting a task | Wrapper starts GenieGuard, GenieGuard starts the bot | – |
+| Detecting a failure | Exit code, error lines in the log, hang, crash | – |
+| Run ID and rerun link | Creates the run ID; marks a rerun with the earlier run ID | Links reruns to incidents |
+| Sending the failure | Uploads log and run details to the S3 mailbox | Picks them up within 15–30 s |
+| Diagnosis and advice | – | Masking, rules, knowledge base, AI, known issues, outages |
+| Showing the answer | Window with the message, steps and buttons | Writes the answer file |
+| Tickets | Sends the user's ticket request | Jira ticket, emails to the user and L2 |
+| Rerun | Runs it when allowed; reports the result | Decides whether a rerun is safe and allowed |
+| S3 access | Gets credentials the way the bot does today (Genie server passkey) | Agrees the folder limits with the cloud team |
+| Packaging | Signing, antivirus allow-list, shipping with the task download | – |
+
+## Functional requirements
+
+Twenty requirements; FR-1 to FR-13 are needed for the pilot.
+
+| ID | Requirement | Priority |
+| --- | --- | --- |
+| FR-1 | The wrapper starts GenieGuard, and GenieGuard starts the chosen bot task as a child process. One GenieGuard per running task; several tasks may run at once. | MUST |
+| FR-2 | Create a unique run ID for every start (allowed characters: letters, digits, `_`, `-`; 8 to 64 long; starts with a letter or digit). A GUID without braces works. | MUST |
+| FR-3 | Record the run details: bot, task, bot version, employee number (Windows/AD login), machine, attended or unattended, start and end time, exit code. | MUST |
+| FR-4 | Treat a run as failed when any of these happen: non-zero exit code; an `[ERROR]` or `[FATAL]` line in the log; the process crashes or is killed; the run hangs (FR-5). | MUST |
+| FR-5 | Detect a hang: no new log line and no exit for a time set per task (default 10 minutes). The window freezing on its own does not count. | MUST |
+| FR-6 | On a hang, stop the bot: attended runs first show a 60-second notice the user can cancel; unattended runs stop at once. Stopping means ending the bot's process tree, never GenieGuard's own. | MUST |
+| FR-7 | On failure, upload the log and run details to the S3 mailbox (interface section) within 30 seconds, including the part of the log written so far when the bot hangs or crashes. | MUST |
+| FR-8 | Track the last step: the most recent step line from the log, and whether a write step (records created or saved in ICON or another system) was reached before the failure. The Genie team supplies the write-step lines per task. | MUST |
+| FR-9 | Wait for the answer file and show it to the user (user experience section). Show "Checking the problem…" while waiting; after 2 minutes with no answer, offer "Email support". | MUST |
+| FR-10 | Let the user raise a ticket from the answer window, with an optional comment and urgency; send it as a ticket request file. Do not offer it when the answer says no ticket is needed. | MUST |
+| FR-11 | Rerun: when the user clicks Rerun (or the answer allows an automatic rerun), start the same task again with a new run ID and `parent_run_id` = the failed run. Never rerun when the answer or the kill switch says no. | MUST |
+| FR-12 | Report the rerun result as an outcome file: succeeded, failed again, or not rerun. | MUST |
+| FR-13 | Keep working when Genie Pulse or S3 cannot be reached: the bot runs as normal, the window says the service is unavailable and offers "Email support". Retry the upload in the background. | MUST |
+| FR-14 | Before starting a task, read the shared status file; when a system the bot uses is down, warn the user and let them choose to wait or run anyway. | SHOULD |
+| FR-15 | Report a clean run that follows a failed one (no error) as an outcome, so Genie Pulse can close the incident. | SHOULD |
+| FR-16 | Unattended runs: no window; the failure is uploaded and a ticket is requested automatically when the answer says so. | SHOULD |
+| FR-17 | Keep a small local log of GenieGuard's own actions (no bot log content) for troubleshooting, kept for 14 days. | SHOULD |
+| FR-18 | Attach a screenshot of the bot window on failure. It may show personal data, so it is sent only after Genie Pulse supports it; never sent to the AI. | MAY |
+| FR-19 | Upload the log during the run as well (for example every 60 seconds), so even a machine that is switched off leaves a trace. | MAY |
+| FR-20 | "Was this helpful?" Yes / No in the answer window. | MAY |
+
+## Interface with Genie Pulse
+
+GenieGuard and Genie Pulse talk only through files in one S3 bucket (the service bucket, not the bot log bucket); no direct network connection is needed for the pilot. Genie Pulse checks for new files every 15–30 seconds. Every key below starts with the environment prefix (for example `uat/`), set in configuration.
+
+```mermaid
+flowchart LR
+    PC["User's PC<br/>GenieGuard watches the bot,<br/>uploads the failure, shows the answer"]
+    GP["Genie Pulse server<br/>checks every 15-30 s, masks,<br/>diagnoses, raises tickets, writes the answer"]
+    subgraph S3["S3 service bucket (after the environment prefix)"]
+        D["0 Before each start: systems down<br/>status/dependencies.json"]
+        I["1 Failure: log.txt, then meta.json<br/>incidents/incoming/&lt;run_id&gt;/"]
+        A["2 Answer for the user<br/>incidents/status/&lt;run_id&gt;.json"]
+        T["3 User raises a ticket<br/>incidents/submitted/&lt;run_id&gt;.json"]
+        O["4 Rerun result<br/>incidents/outcome/&lt;run_id&gt;.json"]
+    end
+    GP --> D --> PC
+    PC --> I --> GP
+    GP --> A --> PC
+    PC --> T --> GP
+    PC --> O --> GP
+```
+
+GenieGuard writes three kinds of file and reads two; Genie Pulse does the reverse, so neither side ever calls the other directly.
+
+| Folder and file | Written by | When | Content |
+| --- | --- | --- | --- |
+| `incidents/incoming/<run_id>/log.txt` | GenieGuard | On failure, **first** | The bot log as written so far (UTF-8 or UTF-16), up to 20 MB; the end of the log if larger |
+| `incidents/incoming/<run_id>/meta.json` | GenieGuard | On failure, **after** log.txt | Run details (below). Its arrival tells Genie Pulse the upload is complete |
+| `incidents/status/<run_id>.json` | Genie Pulse | 15–60 s after the upload | The answer to show the user (below) |
+| `incidents/submitted/<run_id>.json` | GenieGuard | User clicks "Raise ticket" | Ticket request (below) |
+| `incidents/outcome/<run_id>.json` | GenieGuard | After a rerun, or when the user declines | Rerun result for the failed run (below) |
+| `status/dependencies.json` | Genie Pulse | On every change | Systems that are down, pilot mode, rerun kill switch |
+
+Rules for every file:
+
+- JSON files are UTF-8, at most 64 KB, and `run_id` inside must match the file or folder name. A file that breaks these rules is rejected and logged by Genie Pulse.
+- Files are written once and never changed; a new attempt uses a new run ID.
+- GenieGuard needs write access to `incidents/incoming/`, `incidents/submitted/`, `incidents/outcome/` and read access to `incidents/status/` and `status/`. Nothing else.
+
+### meta.json (GenieGuard → Genie Pulse)
+
+```json
+{
+  "run_id": "6f1c2a9e4b7d4e0f9a21c3d4e5f60718",
+  "parent_run_id": null,
+  "bot": "IM",
+  "task": "DMDS Bond Set-up",
+  "bot_version": "4.2.1",
+  "user_id": "90000001",
+  "machine": "PC-EXAMPLE-01",
+  "mode": "attended",
+  "failure_type": "ERROR_EXIT",
+  "exit_code": 1,
+  "last_step": "Saving to ICON",
+  "write_step_reached": true,
+  "started_at": "2027-01-12T09:01:02+00:00",
+  "ended_at": "2027-01-12T09:04:40+00:00"
+}
+```
+
+- `mode`: `attended` or `unattended`. `parent_run_id`: the failed run this run repeats, else null.
+- `failure_type`: `ERROR_EXIT` (non-zero exit or error line), `ERROR_LOOP` (the same error over and over), `HANG`, `CRASH`, `KILLED` (stopped by the user or GenieGuard).
+- Times in ISO 8601 with offset. All values are sent as found; Genie Pulse masks personal data before anything leaves the server.
+
+### status/\<run\_id>.json (Genie Pulse → GenieGuard)
+
+The fields GenieGuard uses; other fields may appear and must be ignored.
+
+| Field | Meaning | GenieGuard shows or does |
+| --- | --- | --- |
+| `title`, `message` | Plain-language summary for the user | Heading and text of the window |
+| `user_steps` | Up to 5 steps | Numbered list |
+| `owner` | Who fixes it ("You (your PC)", "Owning team of the system", …) | "Who fixes this" line |
+| `ai_generated` | true when the AI wrote it and no person approved it yet | Label "AI suggestion – not verified" |
+| `rerun.allowed`, `rerun.mode`, `rerun.delay_s`, `rerun.reason` | Mode `auto` (GenieGuard reruns after `delay_s`), `offer` (Rerun button), `on_recovery` (wait until the system is back), `none` | Rerun button or countdown; reason when not allowed |
+| `ticket.recommended`, `ticket.auto_submit`, `ticket.key` | Whether to offer a ticket; submit it without asking (unattended); an existing ticket the user joins | "Raise ticket" button, or "Known issue GIAT-78 – support is on it" |
+| `dependency_incident` | A system that is down, with its name | Outage banner |
+| `kill_switch.auto_rerun` | false = never rerun automatically | Overrides `rerun.mode = auto` |
+| `shadow` | true = pilot in shadow mode | Show nothing to the user; keep today's behaviour |
+| `support.fallback` | Text for the fallback | "Email support" text |
+
+### submitted/\<run\_id>.json (GenieGuard → Genie Pulse)
+
+```json
+{ "run_id": "6f1c2a9e4b7d4e0f9a21c3d4e5f60718", "user_id": "90000001", "comments": "Blocked on today's bond set-up", "urgency": "urgent" }
+```
+
+`urgency`: `normal` or `urgent`. `comments`: free text from the user, up to 2,000 characters.
+
+### outcome/\<run\_id>.json (GenieGuard → Genie Pulse)
+
+The file is named after the **failed** run, not the rerun.
+
+```json
+{ "run_id": "6f1c2a9e4b7d4e0f9a21c3d4e5f60718", "result": "success", "rerun_run_id": "8a0d3b7c1e2f4a5b9c6d7e8f90a1b2c3", "trigger": "user", "exit_code": 0 }
+```
+
+- `result`: `success` (the rerun ran without error), `failed` (it failed again), `not_rerun` (the user declined or closed the window), `clean_run` (the next normal run of the task went fine).
+- `trigger`: `user`, `auto` or `next_run`.
+
+### status/dependencies.json (Genie Pulse → every GenieGuard)
+
+Read before each task starts (FR-14). Lists each system with `name`, `status` (`OK`, `SUSPECTED`, `OPEN`), `message`, `eta` and `used_by_bots`, plus `pilot_mode` and `kill_switch`.
+
+## User experience
+
+The users are business operations staff, not technical people: every screen must say in plain words what happened, what to do and who is handling it.
+
+- **UX-1 Normal run:** nothing changes for the user. A small tray icon or status line MAY show that GenieGuard is watching.
+- **UX-2 Failure:** a window opens on top of the bot, even when the bot window is frozen. It shows, in this order:
+  1. Heading and message from the answer.
+  2. A label when the answer is an AI suggestion that no person has approved yet.
+  3. The numbered steps.
+  4. "Who fixes this".
+  5. Buttons: Rerun (when allowed), Raise ticket (when offered), Email support, Close.
+- **UX-3 Known issue or outage:** when the answer says a ticket already exists or a system is down, show "Known issue GIAT-78 – Genie support is working on it, no need to report it" and no Raise ticket button.
+- **UX-4 Records already created:** when a write step was reached, show a warning before Rerun: "Some records may already be created in ICON – check them before running the task again." No automatic rerun in that case.
+- **UX-5 Raise ticket:** a short form with the answer's summary already filled in (read only), a comment box and Normal / Urgent. After sending: "Ticket requested – you will get an email with the ticket number."
+- **UX-6 Automatic rerun:** a visible countdown ("Running the task again in 2:00") with a Cancel button.
+- **UX-7 No answer yet / service down:** "Checking the problem…" with a progress indicator; after 2 minutes, or when Genie Pulse cannot be reached, show "Email support" and keep checking in the background.
+- **UX-8 Shadow mode:** during the pilot's shadow phase the user sees today's behaviour only; GenieGuard still uploads the failure.
+- **UX-9 Unattended runs:** no window at all (FR-16).
+- **UX-10 Accessibility:** readable at 125% Windows scaling, keyboard operable, no colour-only meaning.
+
+The window text comes from Genie Pulse; GenieGuard must not change or shorten it, apart from line wrapping.
+
+## Non-functional requirements
+
+The most important rule: GenieGuard must never be the reason a bot run fails or freezes.
+
+| ID | Area | Requirement |
+| --- | --- | --- |
+| NFR-1 | Stability | GenieGuard runs as its own process, separate from the bot. Its window and checks stay responsive when the bot hangs or crashes. Watching, uploading and waiting run in the background, never on its UI thread. |
+| NFR-2 | Stability | If GenieGuard itself fails, the bot keeps running and the bot's own S3 upload still happens as today. |
+| NFR-3 | Footprint | Under 1% CPU and 100 MB memory while watching. The log is read without locking it, so the bot can keep writing. |
+| NFR-4 | Timing | Failure detected within 10 seconds of the exit or error line; upload started within 30 seconds. |
+| NFR-5 | Personal data | The log and run details go only to the service bucket over HTTPS. GenieGuard never sends them anywhere else, never shows another user's data and deletes its local copies after a successful upload. Masking is done by Genie Pulse. |
+| NFR-6 | Credentials | S3 credentials are fetched from the Genie server with the passkey, as the bot does today; never stored in config files, logs or the task folder. Keys limited to the folders in the interface section. |
+| NFR-7 | Network | TLS certificate checks always on. A proxy follows the Windows settings. |
+| NFR-8 | Robustness | Uploads retry with back-off for up to 24 hours and survive a restart of GenieGuard (pending uploads kept on disk). Status files that are missing, late or malformed never crash it. |
+| NFR-9 | Security | Code-signed .exe. The Genie team requests the antivirus allow-list entry, because a program that stops processes and uploads files may be flagged. |
+| NFR-10 | Compatibility | Windows 11; same .NET version as the bots unless the Genie team decides otherwise. No admin rights needed. |
+| NFR-11 | Deployment | Shipped in the same task download as the bot (confirmed possible). GenieGuard's version shown in its window and its own log. |
+| NFR-12 | Supportability | GenieGuard's own log (FR-17) holds its actions and errors only, never bot log lines or personal data. |
+
+## Configuration
+
+All settings live in one file shipped with the task download, except credentials (NFR-6).
+
+| Setting | Example | Notes |
+| --- | --- | --- |
+| Environment prefix | `uat/` | Starts every S3 key; `prod/` in production |
+| Service bucket | (from the Genie server) | Not the bot log bucket |
+| S3 endpoint | (from the Genie server) | Same as the bot uses today |
+| Hang timeout per task | 10 minutes | Some tasks wait on slow systems and need longer |
+| Answer wait before "Email support" | 2 minutes |  |
+| Support email address | Genie support mailbox | Used by "Email support" |
+| Write-step lines per task | "Creating ICON record", "Saving to ICON" | Supplied by the Genie team; the same list is entered in Genie Pulse |
+| Status-file check interval | 5 seconds while waiting |  |
+| Feature switch | on / off | Turns GenieGuard's window off without a new release; the bot then runs exactly as today |
+
+## Out of scope and design choices for the Genie team
+
+The requirements say what is needed; these choices are left to the Genie team.
+
+**Out of scope for GenieGuard:** any AI or log analysis, masking of personal data, Jira, email to support or users, user lookups, and any change to what the bot automates.
+
+**For the Genie team to decide and tell Genie Pulse:**
+
+- How the wrapper starts GenieGuard and passes the task, mode and employee number.
+- How hang detection is done (log silence, window response, CPU), as long as FR-5 holds.
+- How unattended runs are recognised (a wrapper flag, a scheduler setting or something else).
+- Whether the bot is also changed to run its automation off the UI thread. This would stop the frozen window but is not required for GenieGuard.
+- Window technology and layout, within the user-experience rules.
+- Whether GenieGuard and the bot share one release or ship separately.
+- Which bots and tasks get GenieGuard first. Suggested: all IM tasks for the pilot.
+
+## Acceptance tests
+
+GenieGuard is accepted for the pilot when these eleven scenarios pass in UAT against Genie Pulse, each checked in the Genie Pulse console.
+
+| # | Scenario | Expected result |
+| --- | --- | --- |
+| 1 | Task runs without error | No window; no upload; bot behaves exactly as today |
+| 2 | Bot exits with an error line | Upload within 30 s; answer shown within 60 s; incident visible in Genie Pulse with the right bot, task, user and run ID |
+| 3 | Bot hangs (no log line for the timeout) | Hang detected; notice shown; bot stopped; partial log uploaded with `failure_type` HANG |
+| 4 | Bot process killed in Task Manager | Detected as CRASH or KILLED; partial log uploaded |
+| 5 | System down (outage declared in Genie Pulse) | Outage banner; no Raise ticket; rerun waits for recovery |
+| 6 | Known issue with a Jira ticket | "Known issue GIAT-xx" shown; no Raise ticket |
+| 7 | User clicks Raise ticket | Ticket request appears in Genie Pulse; the user is emailed the ticket number |
+| 8 | User clicks Rerun and the rerun succeeds | New run carries `parent_run_id`; outcome `success`; the incident shows "rerun succeeded" |
+| 9 | Write step reached before the failure | Warning shown; no automatic rerun |
+| 10 | S3 or Genie Pulse unreachable | Bot unaffected; "Email support" offered; upload sent once the connection is back |
+| 11 | Two different tasks run at once | Two GenieGuards, separate run IDs, no mix-up of logs or answers |
+
+Genie Pulse provides a UAT environment, test accounts and a way to declare test outages and known issues for these tests.
+
+## Open questions and timeline
+
+The Genie team is asked to answer these by 2026-12-19, so the design can be agreed before the holiday break.
+
+- [ ] Which .NET version will GenieGuard use, and does it match the bots?
+- [ ] Can the S3 keys from the Genie server be limited to the GenieGuard folders, or is a second key needed?
+- [ ] How will unattended runs be flagged to GenieGuard?
+- [ ] What are the write-step log lines for each IM task?
+- [ ] Which tasks need a hang timeout longer than 10 minutes?
+- [ ] Who in the Genie team owns GenieGuard, and who handles code signing and the antivirus request?
+- [ ] Can the bot's own end-of-run upload stay as it is during the pilot, as a fallback?
+
+Proposed plan, to be confirmed by the Genie team:
+
+```mermaid
+gantt
+    title GenieGuard is tested in UAT ten days before the POC deadline
+    dateFormat YYYY-MM-DD
+    axisFormat %b %d
+    Requirements review   :2026-12-17, 2026-12-19
+    Holiday break         :2026-12-22, 2027-01-04
+    Design agreed         :milestone, 2027-01-05, 0d
+    Build and S3 keys     :2027-01-05, 2027-01-15
+    UAT acceptance tests  :2027-01-15, 2027-01-20
+    POC deadline          :milestone, 2027-01-30, 0d
+```
+
+Building runs for about two weeks after the break, leaving ten days between the end of UAT tests and the POC deadline for fixes.
