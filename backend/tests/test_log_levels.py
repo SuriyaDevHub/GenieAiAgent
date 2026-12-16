@@ -138,9 +138,18 @@ def test_all_reruns_ok_proposed_issue_l2_closes_or_raises_jira(client, monkeypat
     ki_id, a, b = proposed("RROK2")
     for i in (a, b):
         client.post(f"/api/v1/incidents/{i.id}/rerun-log", files={"file": ("ok.log", CLEAN, "text/plain")})
-    monkeypatch.setattr(jira, "create_known_issue_ticket", lambda ki_id, actor, regression_of="": "GIAT-960")
+    seen = {}
+    monkeypatch.setattr(jira, "create_known_issue_ticket",
+                        lambda ki_id, actor, regression_of="", record=None: seen.setdefault("record", record) and "GIAT-960")
     r = client.post(f"/api/v1/known-issues/{ki_id}/reruns-ok", json={"action": "jira"}, headers={"X-Requested-With": "genie"})
     assert r.status_code == 200 and r.json()["status"] == "reruns_ok" and r.json()["jira_key"] == "GIAT-960"
+    assert seen["record"]["users"] == 2 and seen["record"]["all_ok"]
+    f = jira.build_known_issue_fields(ki_id, record=seen["record"])
+    assert "for the record" in f["summary"] and "Resolved by L1 advice" in f["description"]
+    from genie_ai.notify import emails
+    subj, html = emails.new_ticket_team(key="GIAT-960", bot="RROK2", tasks=["T"], title="x", diagnosis="Bot defect", runs=2,
+                                        users=2, first_seen="16 Dec", console_path="/", record=seen["record"])
+    assert "for the record" in subj and "nothing is failing now" in html and "needs Genie L2" not in html
     assert known_issues.on_jira_done("GIAT-960", "Fixed") == [ki_id]
     with session_scope() as s:
         assert s.get(KnownIssue, ki_id).status == "resolved"

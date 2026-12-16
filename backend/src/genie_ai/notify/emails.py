@@ -147,7 +147,22 @@ def unattended_result_user(*, bot: str, task: str, title: str, message: str, ste
 # ── Genie team ────────────────────────────────────────────────────────────────────────
 def new_ticket_team(*, key: str, bot: str, tasks: list[str], title: str, diagnosis: str, runs: int, users: int,
                     first_seen: str, console_path: str, urgent: bool = False, requested_by: str = "",
-                    regression_of: str = "", known_issue: str = "") -> Mail:
+                    regression_of: str = "", known_issue: str = "", record: dict | None = None) -> Mail:
+    if record:  # raised by L2 after every affected user reran OK – nothing is failing now
+        subject = f"Ticket for the record {key}: {bot} – {title} (resolved by L1 advice)"
+        e = Email("team", "ok", "Resolved – ticket for the record", title,
+                  preheader=f"All {record.get('users', users)} user(s) reran OK · review and close",
+                  intro=[f"Every affected user ({record.get('users', users)}) reran the task successfully after the L1 "
+                         "advice – nothing is failing now. L2 raised this ticket to record the issue."],
+                  steps_title="Please do this",
+                  steps=[f"Fill in L2 RCA and L2 Resolution in {key} (e.g. should the bot handle this itself?).",
+                         f"Move {key} to Done in Jira – users are not emailed again."],
+                  tiles=[("Users OK", f"{record.get('users', users)}/{record.get('users', users)}"),
+                         ("Failed runs before", str(runs)), ("Tasks", str(len(tasks) or 1)), ("First seen", first_seen)],
+                  facts={"Ticket": key, "Bot": bot, "Tasks": ", ".join(tasks[:5]), "Diagnosis": diagnosis,
+                         "Known issue": known_issue},
+                  buttons=_team_buttons(key, console_path), ref=key)
+        return subject, e.html()
     if regression_of:
         subject = f"Regression {key} (of {regression_of}): {bot}: {title}"
     else:

@@ -1173,7 +1173,9 @@ def close_after_reruns(ki_id: int, actor: str, action: str) -> None:
             raise KnownIssueError("Only for a known issue whose users all reran OK")
         if action == "jira" and ki.jira_key:
             raise KnownIssueError(f"{ki.jira_key} already exists – close it in Jira")
-    key = jira.create_known_issue_ticket(ki_id, actor) if action == "jira" else ""
+    with session_scope() as db:
+        r0 = rerun_summary(db, ki_id)
+    key = jira.create_known_issue_ticket(ki_id, actor, record=r0) if action == "jira" else ""
     with session_scope() as db:
         ki = _get(db, ki_id)
         if not ki.l1_check:  # every user reran OK after the L1 advice – the answer was right

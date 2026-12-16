@@ -452,19 +452,26 @@ def known_issue_sections(ki_id: int) -> tuple[dict, dict, Incident, Run | None]:
     return sections, info, ex, run
 
 
-def build_known_issue_fields(ki_id: int, regression_of: str = "") -> dict:
+def build_known_issue_fields(ki_id: int, regression_of: str = "", record: dict | None = None) -> dict:
     """The ticket for a known issue: one ticket for every run, user and task that hit the same root cause."""
     s = get_settings()
     sections, info, ex, _run = known_issue_sections(ki_id)
     if regression_of:
         sections["problem"] = (f"*Regression:* the same error came back after {regression_of} was closed.\n"
                                + sections["problem"])
+    if record:  # every affected user already reran OK – raised by L2 for the record, nothing is broken now
+        sections["problem"] = (f"*Resolved by L1 advice – raised for the record:* all {record.get('users', 0)} affected "
+                               f"user(s) reran the task successfully after the L1 advice ({record.get('runs', 0)} "
+                               f"failed run(s) before, {record.get('tasks', 0)} task(s)). Nothing is failing now. "
+                               "L2: record the root cause, decide whether the bot should handle this itself, then close.\n"
+                               + sections["problem"])
     tasks = info["tasks"]
     fields: dict = {
         "project": {"key": s.jira_project_key},
         "issuetype": {"name": s.jira_issue_type},
         "summary": jf.summary(info["bot"], tasks[0] if len(tasks) == 1 else "", info["title"] or ex.exception_type,
-                              suffix=f"(regression of {regression_of})" if regression_of else ""),
+                              suffix=f"(regression of {regression_of})" if regression_of else
+                              "(resolved by L1 advice – for the record)" if record else ""),
         "description": jf.render(sections, jf.reference(ki_id=ki_id)),
         "labels": jf.labels(ki_id),
     }
@@ -480,7 +487,7 @@ def build_known_issue_fields(ki_id: int, regression_of: str = "") -> dict:
     return fields
 
 
-def create_known_issue_ticket(ki_id: int, actor: str, regression_of: str = "") -> str:
+def create_known_issue_ticket(ki_id: int, actor: str, regression_of: str = "", record: dict | None = None) -> str:
     s = get_settings()
     if not s.jira_enabled:
         raise IntegrationError("Jira integration is switched off (GENIE_JIRA_ENABLED) – enter the key of a ticket "
@@ -494,14 +501,14 @@ def create_known_issue_ticket(ki_id: int, actor: str, regression_of: str = "") -
         found = find_by_reference(client, jf.reference(ki_id=ki_id))
         if found:
             return found
-    fields = build_known_issue_fields(ki_id, regression_of)
+    fields = build_known_issue_fields(ki_id, regression_of, record)
     key = client.create(fields)
     with session_scope() as db:
         mark_layout(db, key, bot=fields["summary"].split(" - ")[0], signature=f"ki-{ki_id}", summary=fields["summary"])
         audit(db, actor, "jira.raised", "known_issue", ki_id, jira_key=key)
     from genie_ai.notify import events
 
-    events.known_issue_ticket_raised(ki_id, key, regression_of)  # the Genie team hears about every new ticket
+    events.known_issue_ticket_raised(ki_id, key, regression_of, record)  # the Genie team hears about every new ticket
     return key
 
 

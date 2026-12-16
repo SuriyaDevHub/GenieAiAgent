@@ -159,7 +159,7 @@ def known_issue_matched(inc_id: int, ki_id: int) -> None:
 
 
 @_safe
-def known_issue_ticket_raised(ki_id: int, key: str, regression_of: str = "") -> None:
+def known_issue_ticket_raised(ki_id: int, key: str, regression_of: str = "", record: dict | None = None) -> None:
     """Prod Support: a Jira ticket was raised for a known issue (one ticket for many failures)."""
     if not get_settings().notify_l2_on_ticket:
         return
@@ -179,7 +179,7 @@ def known_issue_ticket_raised(ki_id: int, key: str, regression_of: str = "") -> 
                                        users=len({r[3] for r in rows if r[3]}),
                                        first_seen=f"{first:%d %b}" if first else "–",
                                        console_path=f"/incidents/known/{ki_id}", regression_of=regression_of,
-                                       known_issue=f"KI-{ki_id}")
+                                       known_issue=f"KI-{ki_id}", record=record)
     enqueue("ticket_l2", f"ticket_l2:{key}", ["prod_support"], subject, html, ref=key)
 
 
