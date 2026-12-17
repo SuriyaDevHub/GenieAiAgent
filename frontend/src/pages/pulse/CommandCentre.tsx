@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Badge, Button } from "@fluentui/react-components";
@@ -70,7 +70,7 @@ export default function CommandCentre() {
             <div className="card-head"><h2>Genie workflow pipeline</h2><span className="live">LIVE</span></div>
             {d && <Pipeline d={d} />}
           </div>
-          <div className="cc-grid g-3">
+          <div className="cc-grid g-3 cc-row">
             <div className="card">
               <div className="card-head"><h2>Incident trend ({d?.trend.length ?? 7} days)</h2>{d && <RateChip rows={d.trend} />}</div>
               {d && <TrendChart rows={d.trend} />}
@@ -81,46 +81,50 @@ export default function CommandCentre() {
             </div>
             <div className="card">
               <div className="card-head"><h2>Automation opportunities</h2><span className="muted small">30 days</span></div>
-              {d && (d.opportunities.length === 0 ? <p className="muted">No repeating problems yet.</p> : (
-                <ul className="opp">{d.opportunities.map((o) => (
-                  <li key={o.ref}>
+              {d && (d.opportunities.length === 0 ? <p className="muted">No repeating problems yet.</p> : <>
+                <ul className="opp">{d.opportunities.slice(0, 3).map((o) => (
+                  <li key={o.ref} title={`${o.title} – ${o.idea}`}>
                     {isL2 ? <Link to={o.to}><b>{o.title}</b></Link> : <b>{o.title}</b>}
-                    <span className="muted small">{o.kind} {o.ref} · {o.count}× · {o.idea}</span>
-                  </li>))}</ul>))}
+                    <span className="muted small">{o.count}× · {o.ref} · {o.idea}</span>
+                  </li>))}</ul>
+                {isL2 && <div className="opp-more">
+                  {d.opportunities.length > 3 && <span className="muted small">+{d.opportunities.length - 3} more · </span>}
+                  <Link to="/incidents/known">Known issues →</Link><Link to="/findings">Findings →</Link></div>}
+              </>)}
+            </div>
+          </div>
+          <div className="cc-grid g-4">
+            <div className="card">
+              <div className="card-head"><h2>Genie Pulse stages</h2><span className="muted small">{label}</span></div>
+              {d && <ul className="stages">{d.stages.map((x) => (
+                <li key={x.key} title={x.detail}><i className={`sdot ${x.status}`} /><span><b>{x.label}</b><span className="muted small">{x.detail}</span></span>
+                  <b className="pct">{x.rate == null ? "–" : `${x.rate}%`}</b></li>))}</ul>}
+              {d && <p className="muted small" style={{ margin: "6px 0 0" }}>AI today: {d.ai.calls} call(s) · ${d.ai.cost_usd.toFixed(3)}</p>}
+            </div>
+            <div className="card">
+              <div className="card-head"><h2>Service &amp; dependency health</h2><Link to="/health" className="muted">Details →</Link></div>
+              {d && <div className="hgrid">{[...d.pipeline.slice(2), ...d.outputs].map((n) => (
+                <div key={n.key} title={`${n.label}: ${STATUS_LABEL[n.status] ?? n.status}`}><i className={`sdot ${n.status}`} /><span><b>{n.label}</b><span className="muted small">{STATUS_LABEL[n.status] ?? n.status}</span></span></div>))}</div>}
+            </div>
+            <div className="card">
+              <div className="card-head"><h2>Ticket &amp; SLA summary</h2>{isL2 && <Link to="/tickets/sla" className="muted">View all →</Link>}</div>
+              {d && <div className="stat-grid">
+                <div><b>{d.sla.open}</b><span>open tickets</span></div>
+                <div><b className={d.sla.at_risk ? "warn-t" : ""}>{d.sla.at_risk}</b><span>SLA at risk</span></div>
+                <div><b className={d.sla.breached ? "bad" : ""}>{d.sla.breached}</b><span>SLA breached</span></div>
+                <div><b>{d.sla.pickup_met_pct == null ? "–" : `${d.sla.pickup_met_pct}%`}</b><span>picked up in 2 h</span></div>
+              </div>}
+            </div>
+            <div className="card">
+              <div className="card-head"><h2>Recent learnings</h2>{isL2 && <Link to="/kb/review" className="muted">View all →</Link>}</div>
+              {d && (d.learnings.length === 0 ? <p className="muted">Nothing learned yet – approved answers, rules and KB fixes appear here.</p> : (
+                <ul className="learn">{d.learnings.map((l, x) => <li key={x}>{l.text}<div className="muted small">{ago(l.at)} · {l.by}</div></li>)}</ul>))}
             </div>
           </div>
         </div>
         <Assistant d={d} isL2={isL2} />
       </div>
 
-      <div className="cc-grid g-4">
-        <div className="card">
-          <div className="card-head"><h2>Genie Pulse stages</h2><span className="muted small">{label}</span></div>
-          {d && <ul className="stages">{d.stages.map((x) => (
-            <li key={x.key} title={x.detail}><i className={`sdot ${x.status}`} /><span><b>{x.label}</b><span className="muted small">{x.detail}</span></span>
-              <b className="pct">{x.rate == null ? "–" : `${x.rate}%`}</b></li>))}</ul>}
-          {d && <p className="muted small" style={{ margin: "6px 0 0" }}>AI today: {d.ai.calls} call(s) · ${d.ai.cost_usd.toFixed(3)}</p>}
-        </div>
-        <div className="card">
-          <div className="card-head"><h2>Service &amp; dependency health</h2><Link to="/health" className="muted">Details →</Link></div>
-          {d && <div className="hgrid">{[...d.pipeline.slice(2), ...d.outputs].map((n) => (
-            <div key={n.key} title={`${n.label}: ${STATUS_LABEL[n.status] ?? n.status}`}><i className={`sdot ${n.status}`} /><span><b>{n.label}</b><span className="muted small">{STATUS_LABEL[n.status] ?? n.status}</span></span></div>))}</div>}
-        </div>
-        <div className="card">
-          <div className="card-head"><h2>Ticket &amp; SLA summary</h2>{isL2 && <Link to="/tickets/sla" className="muted">View all →</Link>}</div>
-          {d && <div className="stat-grid">
-            <div><b>{d.sla.open}</b><span>open tickets</span></div>
-            <div><b className={d.sla.at_risk ? "warn-t" : ""}>{d.sla.at_risk}</b><span>SLA at risk</span></div>
-            <div><b className={d.sla.breached ? "bad" : ""}>{d.sla.breached}</b><span>SLA breached</span></div>
-            <div><b>{d.sla.pickup_met_pct == null ? "–" : `${d.sla.pickup_met_pct}%`}</b><span>picked up in 2 h</span></div>
-          </div>}
-        </div>
-        <div className="card">
-          <div className="card-head"><h2>Recent learnings</h2>{isL2 && <Link to="/kb/review" className="muted">View all →</Link>}</div>
-          {d && (d.learnings.length === 0 ? <p className="muted">Nothing learned yet – approved answers, rules and KB fixes appear here.</p> : (
-            <ul className="learn">{d.learnings.map((l, x) => <li key={x}>{l.text}<div className="muted small">{ago(l.at)} · {l.by}</div></li>)}</ul>))}
-        </div>
-      </div>
     </div>
   );
 }
@@ -135,16 +139,19 @@ function Assistant({ d, isL2 }: { d?: CC; isL2: boolean }) {
         <button role="tab" aria-selected={tab === "recommend"} className={tab === "recommend" ? "on" : ""} onClick={() => setTab("recommend")}>Recommend</button>
         {isL2 && <button role="tab" aria-selected={tab === "analyze"} className={tab === "analyze" ? "on" : ""} onClick={() => setTab("analyze")}>Ask Genie</button>}
       </div>
-      {tab === "recommend" ? <>
+      <div className="assist-body">{tab === "recommend" ? <>
         <p className="muted small">From the rules – no AI cost.</p>
         {d && (d.actions.length === 0 ? <p className="muted">Nothing needs a decision right now.</p> : (
-          <ul className="act-list">{d.actions.slice(0, 6).map((a, x) => (
+          <ul className="act-list">{d.actions.slice(0, 4).map((a, x) => (
             <li key={x}><i className={a.tone} /><span>{a.text}</span>
               {isL2 ? <Link to={a.to} className="act-go" aria-label={a.button}>{a.button} →</Link> : <span />}
             </li>))}</ul>))}
+        {d && d.actions.length > 4 && <p className="muted small" style={{ margin: "6px 0 0" }}>+{d.actions.length - 4} more in My Work</p>}
+      </> : <AskGenie active={d?.active ?? []} />}</div>
+      {tab === "recommend" && <div className="assist-foot">
         {isL2 && <Link to="/work" className="exec-btn"><TaskListLtrRegular /> Open My Work to approve</Link>}
-        <p className="muted small" style={{ marginBottom: 0 }}>Nothing runs by itself – every action is approved by L2 on its page.</p>
-      </> : <AskGenie active={d?.active ?? []} />}
+        <p className="muted small" style={{ margin: 0 }}>Nothing runs by itself – every action is approved by L2 on its page.</p>
+      </div>}
     </div>
   );
 }
@@ -235,7 +242,20 @@ const TREND = [{ key: "total", label: "Received", v: "--c1" }, { key: "resolved"
 function TrendChart({ rows }: { rows: CC["trend"] }) {
   const [table, setTable] = useState(false);
   const [hover, setHover] = useState<number | null>(null);
-  const W = 380, H = 200, L = 26, B = 20, T = 12;
+  // Drawn at the box's real size (no scaling), so the chart fills its card whatever the row height is.
+  const box = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 380, h: 190 });
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(([e]) => {
+      const w = Math.round(e.contentRect.width), h = Math.round(e.contentRect.height);
+      if (w > 0 && h > 0) setSize((o) => (o.w === w && o.h === h ? o : { w, h }));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [table]);
+  const W = size.w, H = size.h, L = 26, B = 20, T = 12;
   const max = Math.max(1, ...rows.map((r) => Math.max(r.total, r.resolved)));
   const step = Math.ceil(max / 4);
   const top = step * 4;
@@ -252,8 +272,8 @@ function TrendChart({ rows }: { rows: CC["trend"] }) {
           <tbody>{rows.map((r) => <tr key={r.day}><td>{day(r.day)}</td><td className="n">{r.total}</td><td className="n">{r.resolved}</td>
             <td className="n">{r.rate == null ? "–" : `${r.rate}%`}</td></tr>)}</tbody></table>
       ) : (
-        <div style={{ position: "relative" }}>
-          <svg className="cc-chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Failures received and resolved per day">
+        <div className="cc-chart-box" ref={box}>
+          <svg className="cc-chart" width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Failures received and resolved per day">
             {[0, 1, 2, 3, 4].map((i) => <g key={i}><line x1={L} x2={W} y1={y(step * i)} y2={y(step * i)} className="grid" />
               <text x={L - 6} y={y(step * i) + 4} textAnchor="end">{step * i}</text></g>)}
             {rows.map((r, x) => {
