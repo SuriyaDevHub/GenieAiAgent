@@ -85,3 +85,56 @@ def raise_jira(fid: int, user: User = Depends(current_user)) -> dict:
         raise HTTPException(400, str(e)) from e
     except IntegrationError as e:
         raise HTTPException(502, str(e)) from e
+
+
+# ── code fix suggestion from pasted C# code (Phase 1; off until InfoSec agrees) ─────────────
+class CodeIn(BaseModel):
+    code: str = Field(..., max_length=200_000)
+    file_name: str = Field("", max_length=120)
+    line: int | None = Field(None, ge=1, le=1_000_000)
+
+
+class CodeSwitchIn(BaseModel):
+    enabled: bool
+    note: str = Field("", max_length=300)
+
+
+@router.get("/code-fix/settings")
+def code_fix_settings() -> dict:
+    from genie_ai import code_fix
+
+    return code_fix.settings()
+
+
+@router.post("/code-fix/settings")
+def set_code_fix(body: CodeSwitchIn, user: User = Depends(current_user)) -> dict:
+    from genie_ai import code_fix
+
+    try:
+        return code_fix.set_enabled(body.enabled, body.note, user.id)
+    except code_fix.CodeFixError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.post("/code-findings/{fid}/code-fix/check")
+def check_code(fid: int, body: CodeIn) -> dict:
+    """Free: what would be sent – blocked secrets (line numbers only), lines, cost. No AI call, nothing stored."""
+    from genie_ai import code_fix
+
+    try:
+        return code_fix.public(code_fix.inspect(body.code, file_name=body.file_name, line=body.line))
+    except code_fix.CodeFixError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.post("/code-findings/{fid}/code-fix")
+def code_fix_suggest(fid: int, body: CodeIn, user: User = Depends(current_user)) -> dict:
+    """AI change suggestion (diff) for pasted code – advice only; the code itself is never stored."""
+    from genie_ai import code_fix
+
+    try:
+        return code_fix.suggest(fid, body.code, user.id, file_name=body.file_name, line=body.line)
+    except KeyError:
+        raise HTTPException(404, "Code finding not found") from None
+    except code_fix.CodeFixError as e:
+        raise HTTPException(409, str(e)) from e

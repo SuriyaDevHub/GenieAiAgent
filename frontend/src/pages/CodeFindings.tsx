@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Dropdown, Field, Input, MessageBar, MessageBarBody, Option, Textarea } from "@fluentui/react-components";
-import { api, CodeFinding, CodeFindingDetail, L2Suggestion } from "../api/client";
+import { api, CodeCheck, CodeFinding, CodeFindingDetail, CodeFix, CodeFixSettings, L2Suggestion } from "../api/client";
+import { useCan } from "../api/auth";
 import { Empty, ErrorBar, JiraLink, Kpi, Masked } from "./common";
 
 const ST: Record<CodeFinding["status"], { label: string; color: "warning" | "danger" | "success" | "subtle" | "informative" }> = {
@@ -191,6 +192,8 @@ function FindingPage({ id, kind }: { id: number; kind: Kind }) {
           </div>
         )}
       </div>
+      {kind === "code" && <CodeFixCard id={id} saved={f.code_fix ?? null} aiOn={f.ai_available}
+        onDraft={(c) => setDraft({ ...v, l2_cause: c.likely_cause_in_code, l2_fix: `${c.proposed_change}\n\nProposed change (AI, not verified):\n${c.diff}`.slice(0, 3900) })} />}
       <div className="card">
         <h3 style={{ marginTop: 0 }}>Recent runs ({f.recent_runs.length})</h3>
         <table className="t"><thead><tr><th>When</th><th>Task</th><th>User</th><th>Times</th><th>Incident</th></tr></thead>
@@ -200,5 +203,95 @@ function FindingPage({ id, kind }: { id: number; kind: Kind }) {
           </tbody></table>
       </div>
     </>
+  );
+}
+
+/** Phase 1 code fix: L2 pastes the C# code; a free check blocks secrets and shows the cost; the AI suggests a diff.
+ *  Off until a manager switches it on after InfoSec agrees. The pasted code is never stored. */
+function CodeFixCard({ id, saved, aiOn, onDraft }: { id: number; saved: CodeFix | null; aiOn: boolean; onDraft: (c: CodeFix) => void }) {
+  const qc = useQueryClient();
+  const isManager = useCan("manager");
+  const cfg = useQuery({ queryKey: ["code-fix-settings"], queryFn: () => api.get<CodeFixSettings>("/code-fix/settings") });
+  const [code, setCode] = useState("");
+  const [file, setFile] = useState("");
+  const [line, setLine] = useState("");
+  const [note, setNote] = useState("");
+  const [copied, setCopied] = useState(false);
+  const body = () => ({ code, file_name: file.trim(), line: line.trim() ? Number(line) : null });
+  const check = useMutation({ mutationFn: () => api.post<CodeCheck>(`/code-findings/${id}/code-fix/check`, body()) });
+  const ask = useMutation({ mutationFn: () => api.post<CodeFix>(`/code-findings/${id}/code-fix`, body()),
+    onSuccess: () => { setCode(""); check.reset(); qc.invalidateQueries({ queryKey: ["code-finding", id] }); } });
+  const sw = useMutation({ mutationFn: (enabled: boolean) => api.post<CodeFixSettings>("/code-fix/settings", { enabled, note }),
+    onSuccess: () => { setNote(""); qc.invalidateQueries({ queryKey: ["code-fix-settings"] }); } });
+  const on = !!cfg.data?.enabled;
+  const c = check.data;
+  const fix = ask.data ?? saved;
+  const edited = () => { check.reset(); ask.reset(); };
+  return (
+    <div className="card">
+      <div className="card-head"><h3 style={{ margin: 0 }}>Suggest a code fix</h3>
+        <Badge appearance="tint" color="warning">AI suggestion – not verified</Badge></div>
+      <p className="muted small">Paste the C# method you think causes this warning. A free check runs first: config files are
+        refused, and anything that looks like a password, key, token or connection string <b>blocks</b> the request.
+        E-mail addresses, web addresses, server names and file shares are replaced, personal data is masked, and at most
+        {" "}{cfg.data?.max_lines ?? 300} lines are sent. The pasted code is <b>not stored</b> – only the AI answer and a fingerprint.
+        Genie Pulse never changes code: the Genie developers review the suggestion and make the change themselves.</p>
+      {cfg.data && !on && (
+        <MessageBar intent="warning" layout="multiline"><MessageBarBody>
+          <b>Switched off.</b> Sending source code to the AI needs InfoSec approval first.
+          {isManager ? " Once InfoSec agrees, switch it on below with the approval reference." : " A manager can switch it on once InfoSec agrees."}
+        </MessageBarBody></MessageBar>)}
+      {isManager && cfg.data && (
+        <div className="row" style={{ margin: "8px 0", alignItems: "flex-end" }}>
+          {!on && <Field label="InfoSec approval reference" style={{ flex: 1, minWidth: 220 }}>
+            <Input value={note} onChange={(_, d) => setNote(d.value)} placeholder="e.g. SEC-1234, approved 10 Jan" /></Field>}
+          <Button disabled={sw.isPending || (!on && note.trim().length < 5)} onClick={() => sw.mutate(!on)}>
+            {on ? "Switch off" : "Switch on"}</Button>
+          {on && <span className="muted small">On · {cfg.data.note} · by {cfg.data.changed_by}</span>}
+        </div>)}
+      <ErrorBar error={sw.error ?? check.error ?? ask.error} />
+      {on && <>
+        <div className="row" style={{ alignItems: "flex-end" }}>
+          <Field label="File name (optional)"><Input value={file} placeholder="Export.cs" onChange={(_, d) => { setFile(d.value); edited(); }} /></Field>
+          <Field label="Line of the problem (optional)"><Input value={line} type="number" placeholder="e.g. 123"
+            onChange={(_, d) => { setLine(d.value.replace(/\D/g, "")); edited(); }} /></Field>
+        </div>
+        <Field label="C# code" hint="Paste only the method involved, or give the line number for a longer file.">
+          <Textarea className="code-in" value={code} resize="vertical" rows={10} spellCheck={false}
+            onChange={(_, d) => { setCode(d.value); edited(); }} placeholder="public void Save(Workbook wb) { … }" /></Field>
+        <div className="row" style={{ marginTop: 8 }}>
+          <Button disabled={!code.trim() || check.isPending} onClick={() => check.mutate()}>{check.isPending ? "Checking…" : "Check (free)"}</Button>
+          {c && c.ok && <Button appearance="primary" disabled={!aiOn || ask.isPending} onClick={() => ask.mutate()}>
+            {ask.isPending ? "Asking the AI…" : `Suggest a code fix · ~${c.tokens.toLocaleString()} tokens · $${c.cost_usd.toFixed(4)}`}</Button>}
+          {!aiOn && <span className="muted small">The AI is switched off in this environment</span>}
+        </div>
+        {c && (c.ok ? (
+          <p className="muted small">Ready: {c.lines_sent} line(s){c.window ? ` (${c.window})` : ""} · {c.redacted} value(s) replaced ·
+            {" "}{c.masked} personal value(s) masked · nothing has been sent yet.</p>
+        ) : (
+          <MessageBar intent="error" layout="multiline"><MessageBarBody>
+            <b>Blocked – nothing will be sent.</b> Remove the value on {c.blocked.map((b) => `line ${b.line} (${b.kind})`).join(", ")}, then check again.
+          </MessageBarBody></MessageBar>))}
+      </>}
+      {fix && (
+        <div className="code-fix">
+          <dl className="sugg">
+            <dt>Likely cause in the code</dt><dd><Masked text={fix.likely_cause_in_code} /></dd>
+            <dt>Proposed change</dt><dd><Masked text={fix.proposed_change} /></dd>
+            {fix.risk && <><dt>Risk</dt><dd><Masked text={fix.risk} /></dd></>}
+            {fix.tests.length > 0 && <><dt>Test before release</dt><dd><ul style={{ margin: 0, paddingLeft: 18 }}>{fix.tests.map((t, x) => <li key={x}><Masked text={t} /></li>)}</ul></dd></>}
+          </dl>
+          {fix.diff ? <>
+            <div className="row" style={{ justifyContent: "space-between" }}><b>Diff</b>
+              <Button size="small" onClick={() => { try { void navigator.clipboard.writeText(fix.diff); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* ignore */ } }}>
+                {copied ? "Copied" : "Copy diff"}</Button></div>
+            <pre className="diff">{fix.diff.split("\n").map((l, x) => (
+              <span key={x} className={l.startsWith("+") && !l.startsWith("+++") ? "add" : l.startsWith("-") && !l.startsWith("---") ? "del" : l.startsWith("@@") ? "hunk" : ""}>{l}{"\n"}</span>))}</pre>
+          </> : <p className="muted small">No diff – the excerpt did not show the cause; see the proposed change for where to look.</p>}
+          <p className="muted small">Confidence {Math.round(fix.confidence * 100)}% · {fix.file_name || "file not named"} lines {fix.from_line}–{fix.to_line} ·
+            {" "}{fix.model} · {fix.tokens} tokens · ${fix.cost_usd.toFixed(4)} · {when(fix.at)} · asked by {fix.by}</p>
+          <Button onClick={() => onDraft(fix)}>Use as draft in L2 notes</Button>
+        </div>)}
+    </div>
   );
 }

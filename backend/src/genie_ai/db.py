@@ -268,6 +268,8 @@ class CodeFinding(Base):
     updated_by: Mapped[str] = mapped_column(String(100), default="")
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ai_suggestion: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # on request by L2 – advice, never a fix
+    # pasted-code fix suggestion (Phase 1): the AI answer + a fingerprint of the code – never the code itself
+    code_fix: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class CodeFindingHit(Base):

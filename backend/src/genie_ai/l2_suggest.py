@@ -96,7 +96,7 @@ def _ask(system: str, prompt: str, *, incident_id: int | None = None, ref: str =
 
 
 def _call(system: str, prompt: str, *, incident_id: int | None = None, ref: str = "", screen: str = "",
-          max_out: int = MAX_OUT) -> tuple[str, int, int, float]:
+          max_out: int = MAX_OUT, log_prompt: str | None = None) -> tuple[str, int, int, float]:
     """The guarded call itself: leak gate on the input, injection screen, token share, usage and AI call log."""
     import time as _t
 
@@ -117,14 +117,16 @@ def _call(system: str, prompt: str, *, incident_id: int | None = None, ref: str 
     try:
         reply = ChatClient(s_).complete(system, prompt, max_tokens=max_out, temperature=0.0, json_mode=s_.llm_json_mode)
     except (ChatError, AiAuthError) as e:
-        ai_log.record(purpose=PURPOSE, model=s_.llm_model, system=system, prompt=prompt, ok=False, error=str(e)[:300],
+        ai_log.record(purpose=PURPOSE, model=s_.llm_model, system=system, prompt=prompt if log_prompt is None else log_prompt,
+                      ok=False, error=str(e)[:300],
                       latency_ms=round((_t.perf_counter() - t0) * 1000), incident_id=incident_id, ref=ref)
         raise SuggestError(str(e)[:200]) from e
     t_in = reply.tokens_in or len(system + prompt) // 4
     t_out = reply.tokens_out or len(reply.content or "") // 4
     cost = round(t_in / 1e6 * s_.llm_price_in_per_1m + t_out / 1e6 * s_.llm_price_out_per_1m, 6)
     record_usage(PURPOSE, s_.llm_model, t_in, t_out, cost, incident_id)
-    ai_log.record(purpose=PURPOSE, model=s_.llm_model, system=system, prompt=prompt, answer=reply.content or "",
+    ai_log.record(purpose=PURPOSE, model=s_.llm_model, system=system, prompt=prompt if log_prompt is None else log_prompt,
+                  answer=reply.content or "",
                   tokens_in=t_in, tokens_out=t_out, cost_usd=cost, latency_ms=round((_t.perf_counter() - t0) * 1000),
                   incident_id=incident_id, ref=ref)
     content = (reply.content or "").strip().removeprefix("```json").removeprefix("```").removesuffix("```")

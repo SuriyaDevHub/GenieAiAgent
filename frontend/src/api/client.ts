@@ -297,8 +297,20 @@ export interface CodeFinding {
   runs: number; users: number; tasks: string[]; first_seen: string; last_seen: string; jira_key: string; fixed_in: string;
   has_fix: boolean; in_kb: boolean;
 }
+/** AI change suggestion for pasted C# code – the code itself is never stored, only this answer + a fingerprint. */
+export interface CodeFix {
+  likely_cause_in_code: string; proposed_change: string; diff: string; risk: string; tests: string[]; confidence: number;
+  model: string; at: string; by: string; tokens: number; cost_usd: number; file_name: string; lines_sent: number;
+  from_line: number; to_line: number; code_sha256: string; redacted: number;
+}
+export interface CodeCheck {
+  ok: boolean; blocked: { line: number; kind: string }[]; lines_sent: number; window: string; from_line: number; to_line: number;
+  redacted: number; masked: number; tokens: number; cost_usd: number; enabled: boolean; file_name: string;
+}
+export interface CodeFixSettings { enabled: boolean; note: string; changed_by: string; max_lines: number }
 export interface CodeFindingDetail extends CodeFinding {
   ai_suggestion: L2Suggestion | null; ai_available: boolean; ai_estimate: { tokens: number; cost_usd: number };
+  code_fix?: CodeFix | null;
   sample: string; l2_cause: string; l2_fix: string; updated_by: string; updated_at: string | null; signature: string;
   recent_runs: { run_id: string; task: string; count: number; seen_at: string; incident_id: number | null; user: string }[];
 }
