@@ -4,6 +4,7 @@ import { Badge, Button, Dropdown, Field, Input, MessageBar, MessageBarBody, Opti
 import { api } from "../api/client";
 import { useCan } from "../api/auth";
 import { useJob } from "../api/useJob";
+import { UserTextEditor } from "./PlainText";
 import { ErrorBar, JobStatus, Kpi, Masked } from "./common";
 import KbGroups from "./KbGroups";
 
@@ -18,6 +19,7 @@ interface ReviewDoc {
   review_status: string; reviewed_by: string | null; reviewed_at: string | null;
   ai: { confidence: number; applied: boolean; resolved: boolean; suggested_root_cause?: string; cause_confidence?: number } | null;
   included: boolean; exclude_reason: string; group_key: string; group_size: number;
+  user_text: { message: string; steps: string[] } | null;
 }
 interface ReviewList { total: number; counts: Record<string, number>; sources?: Record<string, number>; items: ReviewDoc[] }
 interface Estimate { tickets: number; max_per_click: number; est_tokens_in: number; est_cost_usd_max: number;
@@ -122,10 +124,13 @@ function ReviewCard({ d, open, onToggle }: { d: ReviewDoc; open: boolean; onTogg
   const qc = useQueryClient();
   const [rc, setRc] = useState(d.root_cause);
   const [fx, setFx] = useState(d.resolution);
+  const [um, setUm] = useState(d.user_text?.message ?? "");
+  const [us, setUs] = useState<string[]>(d.user_text?.steps ?? []);
   useEffect(() => { setRc(d.root_cause); setFx(d.resolution); }, [d.root_cause, d.resolution]);
+  useEffect(() => { setUm(d.user_text?.message ?? ""); setUs(d.user_text?.steps ?? []); }, [d.user_text]);
   const act = useMutation({
     mutationFn: (action: string) => api.post(`/kb/documents/${d.id}/review`, action === "approve"
-      ? { action, root_cause: rc, resolution: fx } : { action }),
+      ? { action, root_cause: rc, resolution: fx, user_message: um, user_steps: us } : { action }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["kb-review"] }),
   });
   const t = TIER[d.tier] ?? TIER.C;
@@ -164,9 +169,16 @@ function ReviewCard({ d, open, onToggle }: { d: ReviewDoc; open: boolean; onTogg
                   <Masked text={d.ai.suggested_root_cause} />{" "}
                   <Button size="small" appearance="subtle" onClick={() => setRc(d.ai!.suggested_root_cause!)}>Use it</Button>
                 </div>)}
-              <Field label="Fix (what was done)" style={{ marginTop: 8 }}>
+              <Field label="Fix (what was done) – for L2" style={{ marginTop: 8 }}>
                 <Textarea value={fx} onChange={(_, v) => setFx(v.value)} resize="vertical" rows={4} />
               </Field>
+              <details className="ut-details" open={!!(um || us.length)}>
+                <summary>What to tell the user (optional) – Business Ops wording</summary>
+                <p className="muted small">Left empty, users get the plain text of the error type plus “This problem has been solved before”.
+                  The fix above is never shown to users.</p>
+                <UserTextEditor message={um} steps={us} onChange={(m, st) => { setUm(m); setUs(st); }}
+                  sourceText={[rc && `Cause: ${rc}`, fx && `Fix: ${fx}`].filter(Boolean).join("\n")} refKey={d.jira_key} />
+              </details>
               <div className="row" style={{ marginTop: 8 }}>
                 <Button appearance="primary" disabled={act.isPending || !(rc.trim() || fx.trim())} onClick={() => act.mutate("approve")}>
                   {d.review_status === "approved" ? "Save" : "Approve"}

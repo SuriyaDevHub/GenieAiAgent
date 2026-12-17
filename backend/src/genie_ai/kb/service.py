@@ -338,8 +338,28 @@ def jira_refresh(import_id: int, user: str) -> int:
 
 
 # ── Review of fixes (managers and L2) ───────────────────────────────────────────────
+def clean_user_text(message: str | None, steps: list[str] | None) -> dict | None:
+    """L2's "What to tell the user": masked, short, must pass the plain-language check."""
+    from genie_ai import plain_language
+
+    if message is None and steps is None:
+        return None
+    m = get_masker()
+    msg = m.mask((message or "").strip()).text[:300]
+    st = [m.mask(x.strip()).text[:200] for x in (steps or []) if x and x.strip()][:3]
+    if not (msg or st):
+        return {}
+    r = plain_language.check(msg, st)
+    if not r["ok"]:
+        raise KbError("“What to tell the user” is too technical: " + "; ".join(h["hint"] for h in r["hints"][:3]))
+    if LeakGate(m).scan(" ".join([msg, *st])):
+        raise KbError("“What to tell the user” still contains personal data – remove it and try again")
+    return {"message": msg, "steps": st}
+
+
 def review_document(doc_id: int, action: str, user: str, root_cause: str | None = None,
-                    resolution: str | None = None) -> KbDocument:
+                    resolution: str | None = None, user_message: str | None = None,
+                    user_steps: list[str] | None = None) -> KbDocument:
     settings = get_settings()
     masker = get_masker()
     gate = LeakGate(masker)
@@ -356,6 +376,9 @@ def review_document(doc_id: int, action: str, user: str, root_cause: str | None 
             if gate.scan(f"{rc}\n{fx}"):
                 raise KbError("The text still contains personal data after masking – remove it and try again")
             edited = (rc != doc.root_cause) or (fx != doc.resolution)
+            ut = clean_user_text(user_message, user_steps)
+            if ut is not None:
+                doc.user_text = ut or None
             changes.update(review_status="approved", tier="A", root_cause=rc, resolution=fx,
                            fix_source="reviewer" if edited else doc.fix_source)
         elif action == "reject":

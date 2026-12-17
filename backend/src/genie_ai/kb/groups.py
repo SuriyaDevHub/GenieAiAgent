@@ -213,7 +213,7 @@ def listing(status: str = "") -> dict:
             out.append({"id": g.id, "key": f"GRP-{g.id}", "title": g.title, "status": g.status, "size": len(ms),
                         "first": dates[0] if dates else "", "last": dates[-1] if dates else "",
                         "tiers": dict(Counter(d.tier or "C" for d in ms)), "new_members": g.new_members,
-                        "root_cause": g.root_cause, "solutions": g.solutions or [],
+                        "root_cause": g.root_cause, "solutions": g.solutions or [], "user_text": g.user_text or None,
                         "approved_by": g.approved_by, "approved_at": g.approved_at,
                         "members": [_member_row(d) for d in ms], "suggested": _suggest(ms)})
         out.sort(key=lambda x: ({"proposed": 0, "approved": 1, "rejected": 2}.get(x["status"], 3), -x["size"]))
@@ -229,7 +229,8 @@ def _clean(text: str, limit: int) -> str:
     return t
 
 
-def approve(gid: int, user: str, *, title: str, root_cause: str, solutions: list[dict]) -> dict:
+def approve(gid: int, user: str, *, title: str, root_cause: str, solutions: list[dict],
+            user_message: str | None = None, user_steps: list[str] | None = None) -> dict:
     """One decision per problem: the card (root cause + fixes / workarounds) replaces the members in the index."""
     from genie_ai.kb.service import apply_fix
 
@@ -245,6 +246,12 @@ def approve(gid: int, user: str, *, title: str, root_cause: str, solutions: list
     if not sols:
         raise GroupError("Add at least one fix or workaround")
     rc = _clean(root_cause, 1500)
+    from genie_ai.kb.service import KbError, clean_user_text
+
+    try:
+        ut = clean_user_text(user_message, user_steps)
+    except KbError as e:
+        raise GroupError(str(e)) from e
     settings = get_settings()
     with session_scope() as s:
         g = s.get(KbGroup, gid)
@@ -255,6 +262,8 @@ def approve(gid: int, user: str, *, title: str, root_cause: str, solutions: list
             raise GroupError("The group has no tickets")
         g.title = _clean(title or g.title, 300) or g.title
         g.root_cause, g.solutions, g.status = rc, sols, "approved"
+        if ut is not None:
+            g.user_text = ut or None
         g.approved_by, g.approved_at, g.new_members = user, utcnow(), 0
         imp = s.scalar(select(KbImport).where(KbImport.source == "group", KbImport.filename == GROUP_IMPORT))
         if imp is None:
@@ -277,6 +286,7 @@ def approve(gid: int, user: str, *, title: str, root_cause: str, solutions: list
                          "workaround": "\n".join(x["text"] for x in sols if x["kind"] == "workaround"), "found": []}
         card.evidence = [{"n": 0, "score": None, "labels": ["group"], "members": [d.jira_key for d in ms][:100]}]
         card.included, card.exclude_reason = True, ""
+        card.user_text = g.user_text
         apply_fix(card, settings, root_cause=rc, resolution=fix_text, tier="A", fix_source="reviewer",
                   review_status="approved", reviewed_by=user, reviewed_at=utcnow())
         s.flush()

@@ -422,3 +422,33 @@ def draft_rule(inc, answer: dict | None = None) -> dict:
                        "tasks": [inc.task] if inc.task else []}}
     rid = re.sub(r"[^A-Za-z0-9_]+", "_", f"{etype or 'rule'}_{inc.id}").strip("_").upper()[:60]
     return {"id": rid, "data": draft}
+
+
+# ── plain-language wording of the built-in texts (once per text version) ───────────────
+TEXTS_KEY = "knowledge_texts_v2"
+
+
+def refresh_unedited_texts(settings: Settings) -> int:
+    """Rules and systems L2 never edited (still the seeded version) take the reworded YAML texts once.
+    Anything L2 changed in the console is left alone. Returns how many items were reworded."""
+    changed = 0
+    with session_scope() as s:
+        if s.get(ControlSetting, TEXTS_KEY) is not None:
+            return 0
+        yaml_rules = {str(r.get("id")): _rule_from_yaml(r) for r in _yaml(settings.config_dir / "rules.yaml") if r.get("id")}
+        for row in s.scalars(select(RuleDef).where(RuleDef.version == 1, RuleDef.updated_by == "system")):
+            new = yaml_rules.get(row.id)
+            if not new:
+                continue
+            data = dict(row.data)
+            texts = {k: new[k] for k in ("title", "message", "user_steps")}
+            if all(data.get(k) == v for k, v in texts.items()):
+                continue
+            data.update(texts)
+            row.data, row.version = data, row.version + 1
+            s.add(KnowledgeVersion(kind="rule", item_id=row.id, version=row.version, data=data, action="reworded"))
+            changed += 1
+        s.add(ControlSetting(key=TEXTS_KEY, value={"changed": changed}, updated_by="system"))
+        if changed:
+            audit(s, "system", "knowledge.reworded", "knowledge", "plain-language", items=changed)
+    return changed

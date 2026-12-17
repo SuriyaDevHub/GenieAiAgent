@@ -27,16 +27,28 @@ from genie_ai.triage.llm import BudgetExceeded, LlmClient
 
 DEFAULT_TEXT = {
     "EXTERNAL_DEPENDENCY": ("A system the bot uses is not available",
-                            "The bot stopped because a system it depends on is not working. This is not a problem "
-                            "with the bot or your PC. The owning team is informed."),
+                            "The bot stopped because a system it uses is not working right now. "
+                            "The team that owns it has been told."),
     "ENVIRONMENT": ("Something on your PC stopped the bot",
                     "Something on your PC stopped the bot, for example a pop-up or a file left open."),
-    "ACCESS": ("Your login or access was rejected", "The application rejected the bot's login or a permission is missing."),
-    "DATA": ("There is a problem with the input", "The bot found a problem in the input file or values."),
-    "BOT_DEFECT": ("The bot hit an internal error",
-                   "This is a Genie bot problem. A ticket is ready for the Genie support team – add any comments and submit."),
-    "UNKNOWN": ("We could not identify the cause",
-                "We could not identify the cause automatically. Please review the prepared ticket and submit it."),
+    "ACCESS": ("Your login or access was not accepted",
+               "The application did not accept the login, or a permission is missing."),
+    "DATA": ("There is a problem with the input", "The bot found a problem in the input file or its values."),
+    "BOT_DEFECT": ("The bot needs a fix",
+                   "The bot ran into a problem it cannot handle. A ticket is ready for Genie support – add any "
+                   "comments and submit it."),
+    "UNKNOWN": ("We could not find the cause",
+                "We could not find the cause automatically. Please check the prepared ticket and submit it."),
+}
+# plain steps per category – used when an answer's own wording is too technical for a Business Ops user
+DEFAULT_STEPS = {
+    "EXTERNAL_DEPENDENCY": ["Wait about 15 minutes", "Rerun the task"],
+    "ENVIRONMENT": ["Close any pop-ups and the files this task uses", "Rerun the task and leave the PC alone while it runs"],
+    "ACCESS": ["Check you can log in to the application yourself", "Reset your password or ask for access if needed",
+               "Rerun the task"],
+    "DATA": ["Check the input file for missing or wrong values", "Fix the file and rerun the task"],
+    "BOT_DEFECT": ["Check the prepared ticket and submit it"],
+    "UNKNOWN": ["Check the prepared ticket and submit it"],
 }
 TICKET_CATEGORIES = {"BOT_DEFECT", "UNKNOWN"}
 log = logging.getLogger(__name__)
@@ -149,9 +161,41 @@ class TriageEngine:
             trace.append("no known-error rule matched")
             d = self._history_or_ai(inp, trace)
         d.trace = trace + d.trace
+        self._plain(d, rule)
         self._decide_rerun(inp, d)
         self._decide_ticket(inp, d)
         return d
+
+    # ── business-friendly wording (free check, no AI) ─────────────────────────────────────
+    def _plain(self, d: Decision, rule: Rule | None) -> None:
+        """Users are Business Ops, not IT. AI, KB and known-issue wording that fails the check is replaced by the
+        plain text of the error type; L2's own rule / outage texts are only flagged for L2 to fix."""
+        from genie_ai import plain_language
+
+        try:
+            r = plain_language.check(d.message, d.user_steps)
+        except Exception as e:  # noqa: BLE001 – never block a diagnosis on the wording check
+            log.debug("plain-language check skipped: %s", type(e).__name__)
+            return
+        if r["ok"]:
+            return
+        words = ", ".join(sorted({h["word"] for h in r["hints"] if h["word"]})[:5]) or "long sentences"
+        if d.source in ("ai", "ai_reuse", "kb", "known_issue", "verified"):
+            cat = d.category if d.category in DEFAULT_TEXT else "UNKNOWN"
+            same = rule if rule and rule.category == cat else None
+            old = f"{d.message} Steps: {'; '.join(d.user_steps)}".strip()
+            d.technical_summary = (d.technical_summary + f" Original wording: {old}").strip()[:1500]
+            keep_steps = d.source == "known_issue" and plain_language.check("", d.user_steps)["ok"]
+            d.message = (same.message if same and same.message else DEFAULT_TEXT[cat][1])
+            if d.source == "kb":
+                d.message = f"This problem has been solved before. {d.message}"
+            if d.source == "known_issue":
+                d.message = "This is a known problem. Genie support is already working on it."
+            if not keep_steps:
+                d.user_steps = list(same.user_steps) if same and same.user_steps else list(DEFAULT_STEPS.get(cat, []))
+            d.notes.append(f"Wording for the user replaced – too technical ({words})")
+        else:
+            d.notes.append(f"Wording for the user has technical words ({words}) – reword it in Runbooks")
 
     # ── 2. known issue (L2's own conditions, confirmed issues only) ──────────────────────
     def _known_issue(self, inp: TriageInput) -> Decision | None:
@@ -171,7 +215,7 @@ class TriageEngine:
         return Decision(
             category=cat, source="known_issue", verified=True, confidence=1.0,
             title=ki.title or f"Known issue KI-{ki.id}",
-            message="This error is a known issue that Genie L2 support is already handling.",
+            message="This is a known problem. Genie support is already working on it.",
             user_steps=steps, rerun_safe=False, known_issue_id=ki.id,
             notes=[f"known issue KI-{ki.id} – L2 condition matched"])
 
@@ -337,18 +381,21 @@ class TriageEngine:
             cat_rule = self.k.match_rule(exception_type=top.get("exception_type", ""), message=top["text"],
                                          text=top["text"], failure_type="", bot=inp.bot)
             category = cat_rule.category if cat_rule else "UNKNOWN"
-            steps = [x.strip() for x in re.split(r"(?<=[.;])\s+|\n", resolution) if x.strip()][:3] if resolution else []
-            if not steps and cat_rule:
-                steps = list(cat_rule.user_steps)
+            # The Jira fix is written for IT: L2 sees it; the user gets L2's "What to tell the user" text,
+            # else the plain text of the error type.
+            ut = _kb_user_text(top.get("doc_id"))
+            base_msg = (cat_rule.message if cat_rule and cat_rule.message else DEFAULT_TEXT.get(category, DEFAULT_TEXT["UNKNOWN"])[1])
+            steps = list(ut.get("steps") or []) if ut else []
+            if not steps:
+                steps = list(cat_rule.user_steps) if cat_rule and cat_rule.user_steps else list(DEFAULT_STEPS.get(category, []))
             return Decision(
                 category=category, source="kb", verified=False, confidence=float(top["score"]),
-                title=f"We have seen this before ({top['jira_key']})",
-                message=("This error matches a problem that was solved before. "
-                         + (f"Cause: {cause}. " if cause else "")
-                         + (f"Last time it was solved by: {resolution}" if resolution else "")).strip(),
-                user_steps=steps or ["Follow the steps from the earlier fix, then rerun the task"],
+                title="This problem has been solved before",
+                message=(ut.get("message") if ut and ut.get("message") else f"This problem has been solved before. {base_msg}"),
+                technical_summary=(f"KB match {top['jira_key']} (score {top['score']:.2f}, approved fix). " + (f"Cause: {cause}. " if cause else "")
+                                   + (f"Fix: {resolution}" if resolution else "")).strip(),
+                user_steps=steps or ["Rerun the task"],
                 rule_id=cat_rule.id if cat_rule else "", rerun_safe=False, similar=similar, kb_key=top["jira_key"],
-                technical_summary=f"KB match {top['jira_key']} (score {top['score']:.2f}, approved fix)",
                 notes=notes + [f"KB {top['jira_key']} score {top['score']:.3f}"])
 
         reused = self._reuse(inp, similar, notes)
@@ -519,3 +566,18 @@ def _glossary(inp: TriageInput) -> list[dict]:
 
     text = " ".join([inp.message or "", *[str(f) for f in inp.frames[:6]], *[str(o) for o in inp.other_errors[:3]]])
     return learning.glossary_for(inp.exception_type, text)
+
+
+def _kb_user_text(doc_id) -> dict | None:
+    """L2's "What to tell the user" text of an approved KB fix (or group card), if any."""
+    if not doc_id:
+        return None
+    try:
+        from genie_ai.db import KbDocument
+
+        with session_scope() as s:
+            d = s.get(KbDocument, int(doc_id))
+            return dict(d.user_text) if d is not None and d.user_text else None
+    except Exception as e:  # noqa: BLE001 – no database (unit tests)
+        log.debug("KB user text not read: %s", type(e).__name__)
+        return None

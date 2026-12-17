@@ -151,7 +151,7 @@ def test_ticket_created_linked_synced_and_users_told(services, monkeypatch):
     assert t1.status == "raised" and t1.jira_key == "GEN-1"
     created = next(d for m, p, d in services.calls if p == "/rest/api/2/issue")
     f = created["fields"]
-    assert f["summary"] == f"{bot} - We could not identify the cause" and f["project"] == {"key": "GEN"}
+    assert f["summary"] == f"{bot} - We could not find the cause" and f["project"] == {"key": "GEN"}
     assert f["labels"] == ["GENIE-AI-Support"]
     for h in ("Problem statement", "L1 Resolution Provided", "Users Affected", "Log File Path(s)",
               "L2 RCA", "L2 Resolution"):

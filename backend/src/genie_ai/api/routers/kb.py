@@ -152,7 +152,8 @@ def _doc(d: KbDocument, group_size: int = 1) -> dict:
             "resolution": d.resolution or "", "symptom": d.symptom_text or d.masked_text,
             "evidence": d.evidence or [], "comments": d.comments or [], "sections": d.sections, "review_status": d.review_status or "",
             "reviewed_by": d.reviewed_by, "reviewed_at": d.reviewed_at, "ai": d.ai, "included": d.included,
-            "exclude_reason": d.exclude_reason, "group_key": d.group_key or "", "group_size": group_size}
+            "exclude_reason": d.exclude_reason, "group_key": d.group_key or "", "group_size": group_size,
+            "user_text": d.user_text or None}
 
 
 @router.get("/review")
@@ -199,7 +200,8 @@ def review_list(tier: str = "", review: str = "", q: str = "", import_id: int | 
 
 @router.post("/documents/{doc_id}/review")
 def review_doc(doc_id: int, body: ReviewIn, user: User = Depends(current_user)) -> dict:
-    d = _wrap(service.review_document, doc_id, body.action, user.id, body.root_cause, body.resolution)
+    d = _wrap(service.review_document, doc_id, body.action, user.id, body.root_cause, body.resolution,
+              body.user_message, body.user_steps)
     return _doc(d)
 
 
@@ -318,12 +320,15 @@ class GroupApproveIn(_Model):
     title: str = ""
     root_cause: str = ""
     solutions: list[Solution] = []
+    user_message: str | None = None
+    user_steps: list[str] | None = None
 
 
 @router.post("/groups/{gid}/approve")
 def group_approve(gid: int, body: GroupApproveIn, user: User = Depends(current_user)) -> dict:
     return _g(groups.approve, gid, user.id, title=body.title, root_cause=body.root_cause,
-              solutions=[x.model_dump() for x in body.solutions])
+              solutions=[x.model_dump() for x in body.solutions], user_message=body.user_message,
+              user_steps=body.user_steps)
 
 
 @router.post("/groups/{gid}/reject")

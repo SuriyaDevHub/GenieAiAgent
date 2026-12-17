@@ -16,6 +16,18 @@ RERUN_TEXT = {"auto": "The task was rerun automatically.", "on_recovery": "It wi
 AUTO_REPORT = "If it fails again, GenieGuard reports it automatically – no need to email support."
 
 
+def _plain(text: str, fallback: str = "") -> str:
+    """L2 / Jira text reaches a Business Ops user only when it passes the plain-language check."""
+    if not text:
+        return fallback
+    from genie_ai import plain_language
+
+    try:
+        return text if plain_language.check(text)["ok"] else fallback
+    except Exception:  # noqa: BLE001 – no database: be safe, leave it out
+        return fallback
+
+
 def _bt(bot: str, task: str = "") -> str:
     return f"{bot} – {task}" if task else bot
 
@@ -30,19 +42,20 @@ def ticket_raised_user(*, key: str, bot: str, task: str, title: str, auto: bool,
     e = Email("user", "info", "Ticket raised", f"Genie support has your ticket {key}",
               preheader=f"{title} – no need to email support.",
               intro=[("Your unattended run failed and could not be fixed automatically, so a ticket was raised for you."
-                      if auto else "Thank you – your ticket has been raised with Genie L2 support."), sla],
+                      if auto else "Thank you – your ticket has been raised with Genie support."), sla],
               steps_title="What happens next",
-              steps=["An engineer from Genie L2 support picks it up – you will get an email.",
+              steps=["An engineer from Genie support picks it up – you will get an email.",
                      "When it is fixed you will get an email asking you to run the task again."],
               facts={"Bot / task": _bt(bot, task), "Problem": title, "Ticket": key}, ref=ref)
     return subject, e.html()
 
 
 def added_to_known_issue_user(*, key: str, bot: str, task: str, title: str, ref: str) -> Mail:
+    title = _plain(title, "a known problem with the bot")
     subject = f"Known issue {key}: your {_bt(bot, task)} failure was added to it"
     e = Email("user", "known", "Known issue", "You do not need to raise a ticket",
-              preheader=f"Genie L2 support is already working on {key}.",
-              intro=[f"The failure you reported (“{title}”) is already being handled by Genie L2 support as ticket "
+              preheader=f"Genie support is already working on {key}.",
+              intro=[f"The failure you reported (“{title}”) is already being handled by Genie support as ticket "
                      f"{key}. Your report has been added to it.", "You will get an email when it is fixed."],
               facts={"Bot / task": _bt(bot, task), "Problem": title, "Ticket": key}, ref=ref)
     return subject, e.html()
@@ -52,7 +65,7 @@ def ticket_assigned_user(*, key: str, bot: str, ref: str) -> Mail:
     subject = f"Genie support is working on {key}"
     e = Email("user", "info", "In progress", f"An engineer is working on {key}",
               preheader="You will get an email when it is fixed.",
-              intro=[f"An engineer from Genie L2 support has picked up ticket {key} for {bot}.",
+              intro=[f"An engineer from Genie support has picked up ticket {key} for {bot}.",
                      "You will get an email when it is fixed."], facts={"Bot": bot, "Ticket": key}, ref=ref)
     return subject, e.html()
 
@@ -60,9 +73,9 @@ def ticket_assigned_user(*, key: str, bot: str, ref: str) -> Mail:
 def fixed_please_rerun_user(*, key: str, bot: str, tasks: list[str], fix_text: str, resolution: str, ref: str) -> Mail:
     subject = f"[Action] Fixed – please rerun {_bt(bot, tasks[0] if len(tasks) == 1 else '')} ({key})"
     e = Email("user", "ok", "Fixed – action needed", "The problem is fixed – please run the task again",
-              preheader=f"Genie L2 support fixed {key}. Your next run confirms it.",
-              intro=[f"Genie L2 support has fixed {key}" + (f" ({resolution})." if resolution else ".")]
-              + ([f"What was done: {fix_text}"] if fix_text else []),
+              preheader=f"Genie support fixed {key}. Your next run confirms it.",
+              intro=[f"Genie support has fixed {key}" + (f" ({resolution})." if resolution else ".")]
+              + ([f"What was done: {_plain(fix_text)}"] if _plain(fix_text) else []),
               steps_title="Please do this now",
               steps=[f"Run {_bt(bot, t)} again from your Bot task list." for t in (tasks or [""])] + [AUTO_REPORT],
               facts={"Ticket": key}, ref=ref)
@@ -72,9 +85,9 @@ def fixed_please_rerun_user(*, key: str, bot: str, tasks: list[str], fix_text: s
 def testing_ready_user(*, key: str, bot: str, tasks: list[str], fix_text: str, ref: str) -> Mail:
     subject = f"[Action] Fix ready for testing – please rerun {_bt(bot, tasks[0] if len(tasks) == 1 else '')} ({key})"
     e = Email("user", "ok", "Ready for testing", "A fix is ready – please run the task again",
-              preheader=f"Genie L2 support has analysed and fixed {key}. Your next run tells us if it works.",
-              intro=[f"Genie L2 support has analysed the problem behind {key} and released a fix."]
-              + ([f"What was done: {fix_text}"] if fix_text else [])
+              preheader=f"Genie support has analysed and fixed {key}. Your next run tells us if it works.",
+              intro=[f"Genie support has analysed the problem behind {key} and released a fix."]
+              + ([f"What was done: {_plain(fix_text)}"] if _plain(fix_text) else [])
               + ["Your next run tells us whether the fix works – nothing else is needed from you."],
               steps_title="Please do this now",
               steps=[f"Run {_bt(bot, t)} again from your Bot task list." for t in (tasks or [""])] + [AUTO_REPORT],
@@ -100,7 +113,7 @@ def testing_failed_user(*, key: str, bot: str, task: str, ref: str) -> Mail:
               preheader="No need to report it.",
               intro=[f"Your latest {_bt(bot, task)} run failed with the same problem as {key}, so the fix did not "
                      "work for you yet.",
-                     "Genie L2 support has been told automatically – you do not need to report it or raise a ticket. "
+                     "Genie support has been told automatically – you do not need to report it or raise a ticket. "
                      "You will get an email when there is a new fix."],
               facts={"Ticket": key}, ref=ref)
     return subject, e.html()
@@ -108,11 +121,13 @@ def testing_failed_user(*, key: str, bot: str, task: str, ref: str) -> Mail:
 
 def known_issue_user(*, key: str, bot: str, task: str, title: str, workaround: str, advice: list[str],
                      ref: str) -> Mail:
+    title = _plain(title, "a known problem with the bot")
+    workaround = _plain(workaround)
     subject = f"Known issue {key}: {_bt(bot, task)} – {title}"
     steps = ([workaround] if workaround else []) + [x for x in advice if x != workaround][:3]
     e = Email("user", "known", "Known issue", "This is a known issue – no need to raise a ticket",
-              preheader=f"Genie L2 support is already working on it ({key}).",
-              intro=[f"The failure of your {bot} run is a known issue. Genie L2 support is already working on it as "
+              preheader=f"Genie support is already working on it ({key}).",
+              intro=[f"The failure of your {bot} run is a known issue. Genie support is already working on it as "
                      f"ticket {key} – you do not need to raise a ticket or email support.",
                      "You will get an email when it is fixed."],
               steps_title="Until then" if steps else "", steps=steps,
@@ -132,15 +147,15 @@ def outage_recovered_user(*, system: str, bot: str, ref: str) -> Mail:
 
 
 def unattended_result_user(*, bot: str, task: str, title: str, message: str, steps: list[str], rerun: str,
-                           write_step: bool, ticket_auto: bool, ref: str) -> Mail:
+                           write_step: bool, ticket_auto: bool, ref: str, who: str = "") -> Mail:
     subject = f"Your unattended {_bt(bot, task)} run failed: {title}"
     callout = ("warn", "Some records were already created before the failure. Check them before you run the task "
                        "again, so nothing is created twice.") if write_step else None
     e = Email("user", "action", "Action needed", title, preheader=message[:120],
-              intro=[message, RERUN_TEXT.get(rerun, "")], callout=callout,
+              intro=[message, who, RERUN_TEXT.get(rerun, "")], callout=callout,
               steps_title="How to fix it" if steps else "", steps=list(steps),
               facts={"Bot / task": _bt(bot, task),
-                     "Ticket": "raised automatically for Genie L2 support" if ticket_auto else ""}, ref=ref)
+                     "Ticket": "raised automatically for Genie support" if ticket_auto else ""}, ref=ref)
     return subject, e.html()
 
 

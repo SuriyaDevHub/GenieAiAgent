@@ -131,9 +131,10 @@ def _from_yaml(settings: Settings) -> Knowledge:
 
 
 def _from_db(settings: Settings) -> Knowledge:
-    from genie_ai.rules_store import load_rows, seed_if_needed
+    from genie_ai.rules_store import load_rows, refresh_unedited_texts, seed_if_needed
 
     seed_if_needed(settings)
+    refresh_unedited_texts(settings)
     rule_rows, system_rows = load_rows()
     rules = []
     for rid, data in rule_rows:

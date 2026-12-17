@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import select
 
-from genie_ai import bot_tasks, known_issues, pilot
+from genie_ai import bot_tasks, known_issues, pilot, plain_language
 from genie_ai.config import Settings, get_settings
 from genie_ai.connectors.storage import get_store
 from genie_ai.contracts import ObjectStore
@@ -197,6 +197,8 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
     if data_note:  # input problems logged before the failure: point the user at the input first
         status_doc["data_warnings"] = data_note
         status_doc["message"] = (status_doc.get("message", "") + " " + data_note["user_hint"]).strip()
+    # the four-part message a Business Ops user sees: what happened · whose problem · what to do · what next
+    status_doc["user_view"] = plain_language.user_view(status_doc, write_step=bool(inp.write_step_reached))
     evidence = {
         "data_warnings": data_note,
         "masking_counts": masked.counts,

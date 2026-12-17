@@ -7,6 +7,7 @@ import logging
 
 from sqlalchemy import select
 
+from genie_ai import plain_language
 from genie_ai.config import get_settings
 from genie_ai.db import DependencyIncident, Incident, KnownIssue, Run, TicketRequest, session_scope, utcnow
 from genie_ai.integrations.jira import CATEGORY_LABEL
@@ -104,7 +105,8 @@ def unattended_result(inc_id: int) -> None:
         subject, html = em.unattended_result_user(bot=bot, task=task, title=title, message=d.get("message", ""),
                                                   steps=list(d.get("user_steps") or []),
                                                   rerun=(d.get("rerun") or {}).get("mode") or "none",
-                                                  write_step=write_step, ticket_auto=ticket_auto, ref=ref)
+                                                  write_step=write_step, ticket_auto=ticket_auto, ref=ref,
+                                                  who=plain_language.owner_text(cat))
         enqueue("unattended_result", f"unattended:{inc_id}", [f"user:{uid}"], subject, html, inc_id)
     subject, html = em.unattended_result_team(bot=bot, task=task, title=title, diagnosis=CATEGORY_LABEL.get(cat, cat),
                                               owner=d.get("owner", ""), ticket_auto=ticket_auto,

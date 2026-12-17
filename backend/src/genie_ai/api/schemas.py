@@ -44,3 +44,5 @@ class ReviewIn(BaseModel):
     action: str = Field(..., pattern="^(approve|reject|reset)$")
     root_cause: str | None = Field(None, max_length=2000)
     resolution: str | None = Field(None, max_length=3000)
+    user_message: str | None = Field(None, max_length=400)  # "What to tell the user" – plain words for Business Ops
+    user_steps: list[str] | None = Field(None, max_length=5)

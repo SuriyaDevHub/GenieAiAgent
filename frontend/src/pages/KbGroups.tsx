@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Dropdown, Field, Input, Option, Textarea } from "@fluentui/react-components";
 import { api } from "../api/client";
+import { UserTextEditor } from "./PlainText";
 import { useCan } from "../api/auth";
 import { useJob } from "../api/useJob";
 import { ErrorBar, Hint, JiraLink, JobStatus, Kpi, Masked } from "./common";
@@ -15,7 +16,7 @@ interface Sol { kind: "fix" | "workaround"; text: string; source: string; added_
 interface Group {
   id: number; key: string; title: string; status: "proposed" | "approved" | "rejected"; size: number; first: string; last: string;
   tiers: Record<string, number>; new_members: number; root_cause: string; solutions: Sol[]; approved_by: string | null;
-  members: Member[]; suggested: { root_cause: string; solutions: Sol[] };
+  members: Member[]; suggested: { root_cause: string; solutions: Sol[] }; user_text: { message: string; steps: string[] } | null;
 }
 interface GroupList { groups: Group[]; counts: Record<string, number>; tickets_in_groups: number; thresholds: Record<string, number> }
 
@@ -101,9 +102,11 @@ function GroupCard({ g, others }: { g: Group; others: Group[] }) {
   const [rc, setRc] = useState(start.rc);
   const [sols, setSols] = useState<Sol[]>(start.sols.length ? start.sols : [{ kind: "fix", text: "", source: "reviewer" }]);
   const [into, setInto] = useState<number | null>(null);
+  const [um, setUm] = useState(g.user_text?.message ?? "");
+  const [us, setUs] = useState<string[]>(g.user_text?.steps ?? []);
   const done = () => qc.invalidateQueries({ queryKey: ["kb-groups"] });
   const approve = useMutation({ mutationFn: () => api.post(`/kb/groups/${g.id}/approve`,
-    { title, root_cause: rc, solutions: sols.filter((x) => x.text.trim()) }), onSuccess: done });
+    { title, root_cause: rc, solutions: sols.filter((x) => x.text.trim()), user_message: um, user_steps: us }), onSuccess: done });
   const reject = useMutation({ mutationFn: () => api.post(`/kb/groups/${g.id}/reject`), onSuccess: done });
   const merge = useMutation({ mutationFn: () => api.post(`/kb/groups/${g.id}/merge`, { into }), onSuccess: done });
   const split = useMutation({ mutationFn: (docId: number) => api.post(`/kb/groups/split/${docId}`), onSuccess: done });
@@ -146,7 +149,7 @@ function GroupCard({ g, others }: { g: Group; others: Group[] }) {
             ? "Pre-filled from the AI suggestion – check it before approving." : undefined}>
             <Textarea value={rc} onChange={(_, d) => setRc(d.value)} resize="vertical" />
           </Field>
-          <div className="lbl" style={{ marginTop: 8 }}>Fixes and workarounds (users see the approved ones in order)</div>
+          <div className="lbl" style={{ marginTop: 8 }}>Fixes and workarounds (for L2 – users get the plain text below)</div>
           {sols.map((x, n) => (
             <div key={n} className="sol-row">
               <Dropdown className="sol-kind" value={x.kind === "fix" ? "Fix" : "Workaround"} selectedOptions={[x.kind]}
@@ -161,6 +164,12 @@ function GroupCard({ g, others }: { g: Group; others: Group[] }) {
             </div>
           ))}
           <Button size="small" onClick={() => setSols([...sols, { kind: "workaround", text: "", source: "reviewer" }])}>+ Add fix or workaround</Button>
+          <details className="ut-details" open={!!(um || us.length)}>
+            <summary>What to tell the user (optional) – Business Ops wording</summary>
+            <p className="muted small">Left empty, users get the plain text of the error type plus “This problem has been solved before”.</p>
+            <UserTextEditor message={um} steps={us} onChange={(m, st) => { setUm(m); setUs(st); }} refKey={g.key}
+              sourceText={[rc && `Cause: ${rc}`, ...sols.filter((x) => x.text.trim()).map((x) => `${x.kind}: ${x.text}`)].filter(Boolean).join("\n")} />
+          </details>
           <div className="row" style={{ marginTop: 10 }}>
             <Button appearance="primary" disabled={busy || !sols.some((x) => x.text.trim())} onClick={() => approve.mutate()}>
               {g.status === "approved" ? "Save card" : "Approve as one card"}</Button>

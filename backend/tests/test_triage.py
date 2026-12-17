@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from genie_ai.config import Settings, get_settings
 from genie_ai.connectors.storage import get_store
 from genie_ai.intake.processor import process_run
-from genie_ai.triage.engine import TriageEngine, TriageInput
+from genie_ai.triage.engine import Decision, TriageEngine, TriageInput
 from genie_ai.triage.knowledge import get_knowledge
 from genie_ai.triage.llm import LlmClient
 
@@ -231,7 +231,9 @@ def test_approved_kb_fix_answers_without_a_rule_and_skips_the_ai():
     d = eng.triage(TriageInput(run_id="k" * 10, bot="B", exception_type="System.ArgumentOutOfRangeException",
                                message="Index was out of range"))
     assert d.source == "kb" and d.kb_key == "GIAT-123" and seen == []  # no AI call
-    assert d.user_steps[0].startswith("Re-upload the allocation file")
+    # the Jira fix is for L2; the user gets plain steps (L2 can set "What to tell the user" on the KB fix)
+    assert "Re-upload the allocation file" in d.technical_summary
+    assert d.message.startswith("This problem has been solved before") and d.user_steps
     assert not d.ticket["recommended"] and d.rerun["mode"] == "offer"
     assert "no known-error rule matched" in d.trace
 
@@ -260,3 +262,21 @@ def test_kb_not_loaded_is_recorded():
     d = eng.triage(TriageInput(run_id="n" * 10, bot="B", exception_type="System.ArgumentOutOfRangeException",
                                message="Index was out of range"))
     assert any(t.startswith("KB not available: index v3") for t in d.trace)
+
+
+def test_technical_ai_wording_is_replaced_for_the_user():
+    from genie_ai import plain_language
+
+    assert plain_language.check("Close the Excel files used by this task.", ["Rerun the task"], allowed=["Excel"],
+                                terms={})["ok"]
+    r = plain_language.check("Pricing API returned (503) – timeout", ["Check VPN"], allowed=[], terms={})
+    assert not r["ok"] and {"api", "timeout", "vpn"} <= {h["word"] for h in r["hints"]}
+    eng = TriageEngine.__new__(TriageEngine)
+    d = Decision(category="EXTERNAL_DEPENDENCY", source="ai", title="t",
+                 message="The REST API threw a System.Net.WebException (timeout).", user_steps=["Restart the server"])
+    eng._plain(d, None)
+    assert "API" not in d.message and "server" not in " ".join(d.user_steps)
+    assert "Original wording" in d.technical_summary and any("too technical" in n for n in d.notes)
+    rule_d = Decision(category="ENVIRONMENT", source="rule", title="t", message="Clear the cache", user_steps=[])
+    eng._plain(rule_d, None)
+    assert rule_d.message == "Clear the cache" and any("Runbooks" in n for n in rule_d.notes)

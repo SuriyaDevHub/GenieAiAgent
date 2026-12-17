@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { PlainCheck, RewriteButton } from "./PlainText";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Checkbox, Dropdown, Field, Input, Option, Switch, Textarea } from "@fluentui/react-components";
 import { useSearchParams } from "react-router-dom";
@@ -120,6 +121,9 @@ export default function Rules() {
             <Field label="Steps for the user (one per line, max 5)">
               <Textarea rows={3} value={edit.data.user_steps.join("\n")} disabled={!canEdit}
                 onChange={(_, d) => setD("user_steps", d.value.split("\n").filter((x) => x.trim()))} /></Field>
+            <PlainCheck message={`${edit.data.title}. ${edit.data.message}`} steps={edit.data.user_steps} />
+            {canEdit && <RewriteButton text={[edit.data.message, ...edit.data.user_steps].join("\n")} category={edit.data.category}
+              refKey={`rule:${edit.id || "new"}`} onResult={(m, st) => { setD("message", m); setD("user_steps", st); }} />}
           </div>
           <h3>3 · What happens next</h3>
           <div className="row">

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { PlainCheck } from "./PlainText";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Checkbox, Field, Input, Switch, Textarea } from "@fluentui/react-components";
 import { api } from "../api/client";
@@ -87,6 +88,7 @@ export default function Outages() {
             <Field label="What users are told when their bot fails" hint="Shown instead of the standard text. No names or IDs.">
               <Textarea rows={3} value={declaring.user_message} placeholder={`${declaring.name} is not available at the moment. You do not need to raise a ticket.`}
                 onChange={(_, d) => setDeclaring({ ...declaring, user_message: d.value })} /></Field>
+              <PlainCheck message={declaring.user_message} />
             <div>
               <Field label="Expected back" hint="e.g. 15:00 or end of day"><Input value={declaring.eta} onChange={(_, d) => setDeclaring({ ...declaring, eta: d.value })} /></Field>
               <Field label="Internal note (L2 and owner team)"><Input value={declaring.note} onChange={(_, d) => setDeclaring({ ...declaring, note: d.value })} /></Field>
@@ -112,6 +114,7 @@ export default function Outages() {
             <Field label="Advanced: regular expressions (one per line)"><Textarea className="mono" rows={2} value={edit.data.regex.join("\n")} disabled={!canEdit} onChange={(_, d) => setD("regex", lines(d.value))} /></Field>
             <Field label="Standard message to users while it is down" hint="Optional – the one typed when marking it down wins"><Textarea rows={2} value={edit.data.user_message} disabled={!canEdit} onChange={(_, d) => setD("user_message", d.value)} /></Field>
             <Field label="Steps for users (one per line)"><Textarea rows={2} value={edit.data.user_steps.join("\n")} disabled={!canEdit} onChange={(_, d) => setD("user_steps", lines(d.value))} /></Field>
+            <PlainCheck message={edit.data.user_message} steps={edit.data.user_steps} />
           </div>
           <Checkbox label="A log line alone is not proof – only blame it when an outage is open or several users fail at once"
             checked={edit.data.needs_correlation} disabled={!canEdit} onChange={(_, d) => setD("needs_correlation", !!d.checked)} />

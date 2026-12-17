@@ -15,8 +15,8 @@
   match: { text_regex: "\\((50[0234])\\)|\\bHTTP[/ ]?\\S*\\s*50[0234]\\b|Service Unavailable|Bad Gateway|Gateway Time-?out" }
   category: EXTERNAL_DEPENDENCY
   title: A system the bot uses is not responding
-  message: The bot stopped because a system it depends on returned an error. This is not a problem with the bot or your PC.
-  user_steps: ["Wait a few minutes and rerun the task", "If it keeps failing, Prod Support is already informed"]
+  message: A system the bot uses did not work, so the bot stopped. Nothing is wrong with your PC or your input.
+  user_steps: ["Wait about 15 minutes", "Rerun the task"]
   rerun_safe: true
 
 - id: CONNECTION_FAILED
@@ -26,17 +26,17 @@
     text_regex: "(?i)refused|timed? ?out|could not be resolved|unable to connect|host is unreachable|connection was closed"
   category: EXTERNAL_DEPENDENCY
   title: The bot could not reach a system it needs
-  message: The bot could not connect to a system it depends on. This is usually a temporary network or service problem.
-  user_steps: ["Check you are connected to the network / VPN", "Rerun the task in a few minutes"]
+  message: The bot could not connect to a system it uses. This is usually a short network problem.
+  user_steps: ["Check you are connected to the company network", "Wait a few minutes", "Rerun the task"]
   rerun_safe: true
 
 - id: LOGIN_REJECTED
   description: Login rejected by the target application
   match: { text_regex: "(?i)invalid (credentials|password|user ?name)|password (has )?expired|account (is )?locked|\\(401\\)|\\(403\\)|unauthori[sz]ed|access (is )?denied" }
   category: ACCESS
-  title: Your login was rejected
-  message: The application rejected the login used by the bot. Your password may have expired, the account may be locked or a role may be missing.
-  user_steps: ["Check you can log in to the application yourself", "Reset your password or request access if needed", "Rerun the task"]
+  title: Your login was not accepted
+  message: The application did not accept your login. Your password may have expired, or you may be missing access.
+  user_steps: ["Check you can log in to the application yourself", "Reset your password or ask for access if needed", "Rerun the task"]
   rerun_safe: false
 
 - id: FILE_LOCKED
@@ -53,8 +53,8 @@
   match: { exception_type: [System.IO.FileNotFoundException, System.IO.DirectoryNotFoundException] }
   category: DATA
   title: An input file is missing
-  message: The bot could not find a file it needs. The input file may have been moved, renamed or not created yet.
-  user_steps: ["Check the input file is in the expected folder with the expected name", "Rerun the task"]
+  message: The bot could not find the input file. It may have been moved, renamed or not saved yet.
+  user_steps: ["Check the input file is in the usual folder with the usual name", "Rerun the task"]
   rerun_safe: false
 
 - id: INPUT_COLUMN_MISSING
@@ -62,7 +62,7 @@
   match: { text_regex: "Column '.*' does not belong to table|Cannot find column|is not a valid column" }
   category: DATA
   title: The input file does not match the template
-  message: The input file is missing a column the bot expects. It may be an old version of the template.
+  message: A column the bot needs is missing from the input file. It may be an old copy of the template.
   user_steps: ["Use the latest input template", "Fix the file and rerun the task"]
   rerun_safe: false
 
@@ -71,7 +71,7 @@
   match: { exception_type: [System.FormatException, System.InvalidCastException] }
   category: DATA
   title: A value in the input file has the wrong format
-  message: The bot found a value it could not read (for example a date or number in the wrong format).
+  message: The bot could not read a value in the input file, for example a date or number typed differently.
   user_steps: ["Check the dates and numbers in the input file", "Fix the file and rerun the task"]
   rerun_safe: false
 
@@ -80,8 +80,8 @@
   match: { exception_type: AutomationException, message_regex: "(?i)couldn'?t find window|window .* not found|element not found" }
   category: ENVIRONMENT
   title: The bot could not find the application window
-  message: The bot could not find the application window it works with. Usually a pop-up was open, the application was slow or it was minimised.
-  user_steps: ["Close any pop-ups in the application", "Make sure the application is open and not frozen", "Rerun the task (do not use the PC while it runs)"]
+  message: The bot could not find the application screen it works on. Usually a pop-up was open or the application was slow.
+  user_steps: ["Close any pop-ups in the application", "Make sure the application is open and responding", "Rerun the task and leave the PC alone while it runs"]
   rerun_safe: true
   dependency: ICON
   on_correlation: EXTERNAL_DEPENDENCY
@@ -91,7 +91,7 @@
   match: { failure_type: HANG }
   category: ENVIRONMENT
   title: The bot stopped responding
-  message: The bot stopped responding and was closed by GenieGuard. This is often caused by a hidden pop-up or a slow application.
+  message: The bot stopped responding, so GenieGuard closed it. A hidden pop-up or a slow application usually causes this.
   user_steps: ["Check for pop-ups or messages in the application", "Rerun the task"]
   rerun_safe: true
 
@@ -99,7 +99,7 @@
   description: Unhandled null reference in bot code
   match: { exception_type: System.NullReferenceException }
   category: BOT_DEFECT
-  title: The bot hit an internal error
-  message: The bot hit an internal error that needs a fix from the Genie team.
-  user_steps: ["Review the prepared ticket and submit it"]
+  title: The bot needs a fix
+  message: The bot ran into a problem it cannot handle. The Genie team needs to fix the bot.
+  user_steps: ["Check the prepared ticket and submit it"]
   rerun_safe: false

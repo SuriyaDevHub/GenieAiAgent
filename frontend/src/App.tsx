@@ -27,6 +27,7 @@ import Users from "./pages/Users";
 import Bots from "./pages/Bots";
 import FetchLogs from "./pages/FetchLogs";
 import UsageCost from "./pages/UsageCost";
+import UserWording from "./pages/UserWording";
 import Rules from "./pages/Rules";
 import AiSuggestions from "./pages/AiSuggestions";
 import Glossary from "./pages/Glossary";
@@ -67,7 +68,7 @@ const SECTIONS: Section[] = [
            { path: "/kb/index", label: "3 · Build index", min: "manager" }, { path: "/kb/search", label: "4 · Test search", min: "admin" }] },
   { group: "Incident Intelligence", path: "/runbooks", label: "Runbooks", icon: <DocumentBulletList24Regular />, purpose: "What the service answers without AI: known-error rules, the bot's own exceptions, and the systems each task depends on (declare or end an outage here). Changes apply immediately.",
     tabs: [{ path: "/intake/rules", label: "Known-error rules", min: "admin" }, { path: "/intake/glossary", label: "Exception glossary", min: "admin" },
-           { path: "/incidents/outages", label: "Systems & outages", min: "viewer" }] },
+           { path: "/incidents/outages", label: "Systems & outages", min: "viewer" }, { path: "/intake/wording", label: "User wording", min: "admin" }] },
   { group: "Platform", path: "/metrics", label: "Metrics & Cost", icon: <DataBarVertical24Regular />, purpose: "How well the service answers, and what the AI costs.",
     tabs: [{ path: "/metrics", label: "Outcomes", min: "viewer" }, { path: "/metrics/cost", label: "Cost per day", min: "admin" }, { path: "/admin/usage", label: "AI usage & cost", min: "admin" }] },
   { group: "Platform", path: "/audit", label: "Audit & Logs", icon: <ShieldCheckmark24Regular />, purpose: "Who did what, and exactly what the AI was asked and answered.",
@@ -253,6 +254,7 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
             <Route path="/intake/glossary" element={page("/intake/glossary", <Glossary />)} />
             <Route path="/intake/rules" element={page("/intake/rules", <Rules />)} />
             <Route path="/incidents/outages" element={page("/incidents/outages", <Outages />)} />
+            <Route path="/intake/wording" element={page("/intake/wording", <UserWording />)} />
           </Route>
           <Route element={<SectionPage section={sec("/admin")} />}>
             <Route path="/admin/integrations" element={page("/admin/integrations", <Integrations />)} />

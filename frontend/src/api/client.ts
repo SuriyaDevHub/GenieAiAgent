@@ -201,7 +201,9 @@ export interface IncidentDetail extends IncidentSummary {
   decision: { title: string; message: string; user_steps: string[]; owner: string; ai_generated: boolean;
               dependency_incident: { id: number; dependency: string; status: string } | null;
               l2_suggestion?: L2Suggestion; l2_suggestion_error?: string;
-              partial?: { completed: boolean; failed_items: number; error_kinds: number } };
+              partial?: { completed: boolean; failed_items: number; error_kinds: number };
+              category?: string; technical_summary?: string; notes?: string[];
+              user_view?: { what: string; who: string; steps: string[]; next: string } };
   evidence: { masking_counts: Record<string, number>; groups: IncidentGroup[]; breadcrumbs: string[];
               data_warnings?: { count: number; items: { message: string; count: number }[]; user_hint: string } | null;
               error_text: string; log_excerpt: { line: number; ts: string; level: string; text: string }[];

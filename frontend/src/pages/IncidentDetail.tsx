@@ -8,6 +8,7 @@ import { useCan } from "../api/auth";
 import { api, IncidentDetail as Detail, Meta } from "../api/client";
 import { answeredColor, CATEGORY, NEXT_STEP, RERUN, SOURCE, STATE, TERMS } from "./catalog";
 import { AnswerProof, Decision, Progress } from "./IncidentDecision";
+import { ownerText, PlainCheck, UserPreview } from "./PlainText";
 import { CountChips, ErrorBar, Hint, JiraLink, Masked } from "./common";
 import Notifications from "./Notifications";
 import { KI_STATUS, MoveOut } from "./KnownIssues";
@@ -90,8 +91,11 @@ export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { 
             <div className="card">
               <h3 className="h">What the user is told</h3>
               {d.ai_generated && <Badge color="warning" style={{ marginBottom: 6 }}>AI suggestion – not checked by L2 yet</Badge>}
-              <p><Masked text={d.message} /></p>
-              {d.user_steps.length > 0 && <ol className="advice">{d.user_steps.map((x, n) => <li key={n}><Masked text={x} /></li>)}</ol>}
+              <UserPreview title="As the user sees it" view={d.user_view ?? { what: d.message, who: ownerText(i.category),
+                steps: d.user_steps, next: "Rerun the task. If it fails again, Genie support is told automatically." }} />
+              {(i.evidence.notes ?? []).filter((n) => n.startsWith("Wording for the user")).map((n) =>
+                <MessageBar key={n} intent="warning" style={{ marginTop: 6 }}><MessageBarBody>{n}{n.includes("Runbooks") ? "" : " – the technical text is kept for L2 below."}</MessageBarBody></MessageBar>)}
+              <PlainCheck message={d.message} steps={d.user_steps} />
               <div className="muted">Who fixes it: {d.owner}{d.dependency_incident && ` · outage #${d.dependency_incident.id} of ${d.dependency_incident.dependency}`}</div>
             </div>
             <div className="card">

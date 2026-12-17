@@ -92,6 +92,7 @@ class KbDocument(Base):
     reviewed_by: Mapped[str | None] = mapped_column(String(100), nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ai: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # last AI extraction result (masked)
+    user_text: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # L2's "What to tell the user": {message, steps}
     problem_group: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)  # KbGroup.id (2+ similar tickets)
     group_locked: Mapped[bool | None] = mapped_column(Boolean, nullable=True)  # set by L2 split / merge: regroup keeps it
 
@@ -107,6 +108,7 @@ class KbGroup(Base):
     root_cause: Mapped[str] = mapped_column(Text, default="")  # masked
     # several fixes / workarounds per problem: [{"kind": "fix"|"workaround", "text", "source", "added_by", "at"}]
     solutions: Mapped[list] = mapped_column(JSON, default=list)
+    user_text: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # L2's "What to tell the user": {message, steps}
     card_doc_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     new_members: Mapped[int] = mapped_column(Integer, default=0)  # joined after approval – worth a look
     approved_by: Mapped[str] = mapped_column(String(100), default="")

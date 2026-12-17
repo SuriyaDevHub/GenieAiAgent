@@ -428,3 +428,20 @@ details.prompt { border-top: 1px solid #eee; padding: 6px 0; } details.prompt su
 dl.sugg { display: grid; grid-template-columns: 220px 1fr; gap: 6px 14px; margin: 0 0 8px; font-size: 13px; }
 dl.sugg dt { color: var(--muted); font-weight: 600; } dl.sugg dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 640px) { dl.sugg { grid-template-columns: 1fr; } dl.sugg dd { margin-bottom: 6px; } }
+
+/* ── business-friendly wording ─────────────────────────────────────────── */
+.user-preview { border: 1px solid var(--colorNeutralStroke2, #e0e0e0); border-radius: 8px; padding: 10px 12px; margin: 8px 0;
+  background: var(--colorNeutralBackground2, #fafafa); }
+.user-preview .up-head { text-transform: uppercase; letter-spacing: .04em; color: var(--colorNeutralForeground3, #616161); margin-bottom: 6px; }
+.user-preview dl { display: grid; grid-template-columns: 140px 1fr; gap: 6px 12px; margin: 0; }
+.user-preview dt { font-weight: 600; color: var(--colorNeutralForeground2, #424242); }
+.user-preview dd { margin: 0; }
+.user-preview ol { margin: 0; padding-left: 18px; }
+.plain-hints { margin: 6px 0; }
+.plain-hints ul { margin: 4px 0 0; padding-left: 18px; }
+.plain-ok { margin: 6px 0; }
+.rewrite-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; }
+.user-text-editor { margin-top: 8px; }
+.ut-details { margin-top: 10px; border-top: 1px dashed var(--colorNeutralStroke2, #e0e0e0); padding-top: 8px; }
+.ut-details summary { cursor: pointer; font-weight: 600; }
+@media (max-width: 560px) { .user-preview dl { grid-template-columns: 1fr; } .user-preview dt { margin-top: 4px; } }

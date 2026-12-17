@@ -6,6 +6,7 @@ import { Badge, Button, Dropdown, Field, Input, MessageBar, MessageBarBody, Opti
 import { useCan } from "../api/auth";
 import { api, Category, KiTestingSettings, KnownIssue, KnownIssueDetail, KnownIssueList, KnownIssueStatus } from "../api/client";
 import { CATEGORY, SOURCE, STATE } from "./catalog";
+import { ownerText, PlainCheck, RewriteButton, UserPreview } from "./PlainText";
 import { Empty, ErrorBar, Hint, JiraLink, Kpi, Masked } from "./common";
 import { Match, MatchEditor } from "./MatchEditor";
 
@@ -214,6 +215,22 @@ function KnownIssuePage({ id }: { id: number }) {
   );
 }
 
+function WorkaroundField({ k, value, onChange, source }:
+  { k: KnownIssueDetail; value: string; onChange: (v: string) => void; source: string }) {
+  return (
+    <div className="user-text-editor">
+      <Field label="Workaround for the user (optional)" hint="What a Business Ops user can do until it is fixed. Plain words only; masked before saving.">
+        <Textarea value={value} onChange={(_, d) => onChange(d.value)} resize="vertical" />
+      </Field>
+      <PlainCheck message={value} />
+      <RewriteButton text={source.trim() || value} category={k.category} refKey={`KI-${k.id}`}
+        onResult={(m, st) => onChange(st.length ? st.join(". ").replace(/\.\./g, ".") : m)} />
+      <UserPreview view={{ what: "This is a known problem. Genie support is already working on it.", who: ownerText(k.category),
+        steps: value.trim() ? [value.trim()] : [], next: "You will get an email when it is fixed." }} />
+    </div>
+  );
+}
+
 function Actions({ k, jiraEnabled, others, onDone, onMerged }:
   { k: KnownIssueDetail; jiraEnabled: boolean; others: KnownIssue[]; onDone: () => void; onMerged: (into: number) => void }) {
   const [raise, setRaise] = useState(jiraEnabled);
@@ -246,9 +263,7 @@ function Actions({ k, jiraEnabled, others, onDone, onMerged }:
                     label={jiraEnabled ? "Raise one Jira ticket now" : "Raise in Jira (Jira not enabled)"} />
             <Field label="…or link an existing ticket"><Input placeholder="GEN-123" value={key} onChange={(_, d) => setKey(d.value)} /></Field>
           </div>
-          <Field label="Workaround shown to users (optional, masked before saving)">
-            <Textarea value={workaround} onChange={(_, d) => setWorkaround(d.value)} resize="vertical" />
-          </Field>
+          <WorkaroundField k={k} value={workaround} onChange={setWorkaround} source={note} />
           <div className="row" style={{ marginTop: 8 }}>
             <Button appearance="primary" disabled={confirm.isPending || (!raise && !key.trim())} onClick={() => confirm.mutate()}>
               {confirm.isPending ? "Confirming…" : key.trim() ? `Confirm and link ${key.trim()}` : "Confirm and raise ticket"}
@@ -259,9 +274,14 @@ function Actions({ k, jiraEnabled, others, onDone, onMerged }:
       )}
       <div className="grid2" style={{ marginTop: 12 }}>
         <div>
-          <Field label="Title"><Input value={title} onChange={(_, d) => setTitle(d.value)} /></Field>
-          <Field label="Workaround for users"><Textarea value={workaround} onChange={(_, d) => setWorkaround(d.value)} resize="vertical" /></Field>
-          <Field label="L2 note (internal)"><Textarea value={note} onChange={(_, d) => setNote(d.value)} resize="vertical" /></Field>
+          <Field label="Title" hint="Users see the title in their emails – keep it in everyday words.">
+            <Input value={title} onChange={(_, d) => setTitle(d.value)} />
+          </Field>
+          <PlainCheck message={title} />
+          <WorkaroundField k={k} value={workaround} onChange={setWorkaround} source={note} />
+          <Field label="Technical notes for L2 (never shown to users)" hint="Cause, exception, what was changed – technical words are fine here.">
+            <Textarea value={note} onChange={(_, d) => setNote(d.value)} resize="vertical" />
+          </Field>
           <Button style={{ marginTop: 8 }} disabled={save.isPending} onClick={() => save.mutate()}>Save</Button>
         </div>
         <div>

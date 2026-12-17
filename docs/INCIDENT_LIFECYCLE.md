@@ -220,3 +220,35 @@ e.g. `[WARNING] [DATA] Duplicate ISINs present: 3`.
 * L2 can write guidance per warning type ("remove the duplicate ISINs and rerun"); it becomes an approved
   knowledge-base answer. Data warnings never get a Jira ticket – they are the user's input, not the bot's code.
 * ISINs and other identifiers are masked; only counts and the warning type are kept.
+
+## Business-friendly L1 resolution
+
+Bot users work in Business Ops, not IT, so every message they get has four parts:
+
+| Part | Example |
+| --- | --- |
+| What happened | "Excel was open, so the bot could not read the input file." |
+| Whose problem | "Something on your PC needs a quick fix." (set by the category) |
+| What to do | Up to 3 short steps, each starting with an action |
+| What happens next | "Rerun the task. If it fails again, Genie support is told automatically." |
+
+The status document carries these as `user_view`; the incident page shows them as "As the user sees it".
+
+**Free plain-language check (no AI).** Flags technical words (exception, API, HTTP, server, timeout, VPN, cache…) with a
+plain alternative, code-like text (class names, error numbers, file paths), sentences over 20 words and more than 3 steps.
+Application names users know (ICON, Excel, Fidessa…) are allowed. L2 edits both lists in **Runbooks → User wording**.
+
+| Where the answer came from | What the user gets |
+| --- | --- |
+| Known-error rule, outage message | L2's own text. If it fails the check, L2 sees a note to reword it in Runbooks |
+| AI, reused AI answer, approved answer | Its wording if plain; otherwise the plain text of the error type. The AI's wording is kept for L2 |
+| Knowledge base (past Jira fix) | L2's "What to tell the user" if set, else "This problem has been solved before" + the error type's plain text. The Jira fix is L2-only |
+| Known issue | Fixed plain message + L2's "Workaround for the user". "Technical notes for L2" are never shown |
+
+User emails apply the same check: a ticket title, workaround or Jira fix text that fails it is left out, and "L2" is
+written as "Genie support".
+
+**Make it business-friendly (AI).** A button on the rules, KB review, KB groups and known-issue editors. It runs only on
+click, shows the token estimate first, sends masked text, and its result is checked before L2 saves it.
+
+Built-in rule texts were reworded. Rules L2 never edited take the new wording once at startup; edited rules are left alone.
