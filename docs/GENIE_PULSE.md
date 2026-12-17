@@ -8,16 +8,15 @@ Genie Pulse is the new name of the console (subtitle: AI L1 Production Support).
 |---|---|---|---|
 | Operations | Command Centre | Health banner, KPIs (logs read, failures, answered automatically, awaiting L2, awaiting rerun, escalations, outages, SLA, AI cost), who answered today's failures, open work, safety counts | everyone (logs/cost: L2+) |
 | | Intake & Pipeline | Fetch logs, try a log, bots & tasks | L2 |
-| | Dependency Health | Connection checks every 5 min + Systems & outages | everyone |
-| | Service Health | Poller, worker, masker, triage, knowledge index, e-mail | everyone |
+| | System Health | Overview, service components (poller, worker, masker, triage, knowledge index, e-mail), connections – checked every 5 min | everyone |
 | Incident Intelligence | Incidents | Incidents with decision path, journey timeline and recommended next action | everyone |
 | | L2 Review | Needs review, AI suggestions, notifications | L2 |
-| | Tickets & SLA | Pick-up within 2 h, closed/updated within 1 business day | L2 (targets: manager) |
-| | Automation & Rerun | Reruns we wait for, results, write-step blocks, pilot control | L2 / manager |
-| | Knowledge Index, Runbooks | As before | |
+| | Tickets, SLA & Reruns | SLA board (pick-up within 2 h, closed/updated within 1 business day); reruns we wait for, results, write-step blocks | L2 (targets: manager) |
+| | Knowledge Index | As before | |
+| | Runbooks | Known-error rules, exception glossary, Systems & outages | L2 (outages: everyone) |
 | Platform | Metrics & Cost | Outcomes, cost per day, AI usage | everyone / L2 |
 | | Audit & Logs | Audit log; AI call record (managers, every view audited) | L2 / manager |
-| | Admin | Integrations, e-mails, users, database, platform settings (read-only) | L2 / manager |
+| | Admin | Integrations, e-mails, users, database, platform settings (read-only), pilot control | L2 / manager |
 
 Old addresses redirect to the new pages.
 

@@ -11,7 +11,7 @@ interface RerunBoard {
 }
 const RESULT: Record<string, string> = { success: "Rerun succeeded after the advice", failed: "Rerun failed again", clean_run: "Ran cleanly (advice not seen / L2 ticket open)", expired: "No rerun in time" };
 
-/** Automation & Rerun: who we are waiting for, what reruns showed, and where rerunning is not safe. */
+/** Reruns (Tickets, SLA & Reruns): who we are waiting for, what reruns showed, and where rerunning is not safe. */
 export default function Reruns() {
   const q = useQuery({ queryKey: ["pulse-reruns"], queryFn: () => api.get<RerunBoard>("/pulse/reruns"), refetchInterval: 60000 });
   const r = q.data;

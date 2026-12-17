@@ -39,7 +39,7 @@ import CostDaily from "./pages/pulse/CostDaily";
 import AiCalls from "./pages/pulse/AiCalls";
 import Platform from "./pages/pulse/Platform";
 import { HealthSnap } from "./api/pulse";
-import { Alert20Regular, ArrowDownload24Regular, BookDatabase24Regular, Bot24Regular, ChevronDown16Regular, DocumentBulletList24Regular, Home24Regular,
+import { Alert20Regular, ArrowDownload24Regular, BookDatabase24Regular, ChevronDown16Regular, DocumentBulletList24Regular, Home24Regular,
   Navigation24Regular, Search20Regular, Settings24Regular, TaskListLtr24Regular, Warning24Regular,
   HeartPulse24Regular, TicketDiagonal24Regular, DataBarVertical24Regular, ShieldCheckmark24Regular } from "@fluentui/react-icons";
 
@@ -60,10 +60,8 @@ const SECTIONS: Section[] = [
     tabs: [{ path: "/incidents", label: "All incidents", min: "viewer" }, { path: "/incidents/known", label: "Known issues", min: "viewer" }, { path: "/incidents/code-findings", label: "Code findings", min: "admin" }, { path: "/incidents/data-warnings", label: "Data warnings", min: "admin" }] },
   { group: "Incident Intelligence", path: "/requests", label: "L2 Review", icon: <TaskListLtr24Regular />, purpose: "Answers L2 should check, AI answers that worked and can be made permanent, tickets users asked for, and the e-mails sent.", count: "tickets_pending",
     tabs: [{ path: "/incidents/review", label: "Needs review", min: "admin" }, { path: "/incidents/suggestions", label: "AI suggestions", min: "admin" }, { path: "/incidents/notifications", label: "Notifications", min: "admin" }] },
-  { group: "Incident Intelligence", path: "/tickets", label: "Tickets & SLA", icon: <TicketDiagonal24Regular />, purpose: "Jira tickets the service raised: picked up within 2 hours, closed or updated within 1 business day.",
-    tabs: [{ path: "/tickets/sla", label: "SLA board", min: "admin" }] },
-  { group: "Incident Intelligence", path: "/automation", label: "Automation & Rerun", icon: <Bot24Regular />, purpose: "Reruns we are waiting for, what they showed, where rerunning is not safe – and the pilot switches.",
-    tabs: [{ path: "/automation/reruns", label: "Reruns", min: "admin" }, { path: "/admin/pilot", label: "Pilot control", min: "manager" }] },
+  { group: "Incident Intelligence", path: "/tickets", label: "Tickets, SLA & Reruns", icon: <TicketDiagonal24Regular />, purpose: "Follow-up after the L1 resolution or the ticket: Jira tickets (picked up within 2 hours, closed or updated within 1 business day) and the reruns we are waiting for.",
+    tabs: [{ path: "/tickets/sla", label: "SLA board", min: "admin" }, { path: "/automation/reruns", label: "Reruns", min: "admin" }] },
   { group: "Incident Intelligence", path: "/kb", label: "Knowledge Index", icon: <BookDatabase24Regular />, purpose: "Past Jira tickets the AI learns from: import → review → build index → test.",
     tabs: [{ path: "/kb/imports", label: "1 · Import Jira", min: "manager" }, { path: "/kb/review", label: "2 · Review fixes", min: "admin" },
            { path: "/kb/index", label: "3 · Build index", min: "manager" }, { path: "/kb/search", label: "4 · Test search", min: "admin" }] },
@@ -74,10 +72,10 @@ const SECTIONS: Section[] = [
     tabs: [{ path: "/metrics", label: "Outcomes", min: "viewer" }, { path: "/metrics/cost", label: "Cost per day", min: "admin" }, { path: "/admin/usage", label: "AI usage & cost", min: "admin" }] },
   { group: "Platform", path: "/audit", label: "Audit & Logs", icon: <ShieldCheckmark24Regular />, purpose: "Who did what, and exactly what the AI was asked and answered.",
     tabs: [{ path: "/admin/audit", label: "Audit log", min: "admin" }, { path: "/audit/ai-calls", label: "AI call record", min: "manager" }] },
-  { group: "Platform", path: "/admin", label: "Admin", icon: <Settings24Regular />, purpose: "Connections, e-mails, users, data and how this instance is set up.",
+  { group: "Platform", path: "/admin", label: "Admin", icon: <Settings24Regular />, purpose: "Connections, e-mails, users, data, the pilot switches and how this instance is set up.",
     tabs: [{ path: "/admin/integrations", label: "Integrations", min: "admin" }, { path: "/admin/emails", label: "Email templates", min: "admin" },
            { path: "/admin/users", label: "Users", min: "manager" }, { path: "/admin/database", label: "Database", min: "manager" },
-           { path: "/admin/platform", label: "Platform settings", min: "manager" }] },
+           { path: "/admin/platform", label: "Platform settings", min: "manager" }, { path: "/admin/pilot", label: "Pilot control", min: "manager" }] },
 ];
 const MIN_ROLE: Record<string, Role> = Object.fromEntries(SECTIONS.flatMap((s) => s.tabs.map((t) => [t.path, t.min])));
 const firstTab = (s: Section, role: Role) => s.tabs.find((t) => atLeast(role, t.min));
@@ -94,7 +92,7 @@ const MOVED: Record<string, string> = {
   "/dashboard": "/metrics", "/outages": "/incidents/outages", "/review": "/incidents/review", "/notifications": "/incidents/notifications",
   "/intake": "/intake/fetch", "/lab": "/intake/lab", "/bots": "/intake/bots", "/integrations": "/admin/integrations",
   "/pilot": "/admin/pilot", "/users": "/admin/users", "/audit": "/admin/audit", "/kb": "/kb/imports", "/kb/documents": "/kb/review", "/admin": "/admin/integrations",
-  "/requests": "/incidents/review", "/runbooks": "/intake/rules", "/automation": "/automation/reruns",
+  "/requests": "/incidents/review", "/runbooks": "/intake/rules", "/automation": "/automation/reruns", "/tickets/reruns": "/automation/reruns",
   "/tickets": "/tickets/sla", "/system": "/health", "/deps": "/health/dependencies", "/svc": "/health/service",
 };
 
@@ -214,6 +212,7 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
           </Route>
           <Route element={<SectionPage section={sec("/tickets")} />}>
             <Route path="/tickets/sla" element={page("/tickets/sla", <TicketsSla />)} />
+            <Route path="/automation/reruns" element={page("/automation/reruns", <Reruns />)} />
           </Route>
           <Route element={<SectionPage section={sec("/metrics")} />}>
             <Route path="/metrics" element={page("/metrics", <Dashboard />)} />
@@ -255,16 +254,13 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
             <Route path="/intake/rules" element={page("/intake/rules", <Rules />)} />
             <Route path="/incidents/outages" element={page("/incidents/outages", <Outages />)} />
           </Route>
-          <Route element={<SectionPage section={sec("/automation")} />}>
-            <Route path="/automation/reruns" element={page("/automation/reruns", <Reruns />)} />
-            <Route path="/admin/pilot" element={page("/admin/pilot", <PilotControl />)} />
-          </Route>
           <Route element={<SectionPage section={sec("/admin")} />}>
             <Route path="/admin/integrations" element={page("/admin/integrations", <Integrations />)} />
             <Route path="/admin/emails" element={page("/admin/emails", <EmailTemplates />)} />
             <Route path="/admin/users" element={page("/admin/users", <Users />)} />
             <Route path="/admin/database" element={page("/admin/database", <DbBrowser />)} />
             <Route path="/admin/platform" element={page("/admin/platform", <Platform />)} />
+            <Route path="/admin/pilot" element={page("/admin/pilot", <PilotControl />)} />
           </Route>
           <Route path="*" element={<Placeholder title="Not found" />} />
         </Routes>
