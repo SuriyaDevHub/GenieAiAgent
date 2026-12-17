@@ -239,6 +239,23 @@ def suggest(incident_id: int, actor: str = "system", force: bool = False) -> dic
     return out
 
 
+def incident_estimate(incident_id: int) -> dict:
+    """What "Ask Genie" about one incident would cost – shown before the click. A saved answer costs nothing."""
+    from genie_ai.triage.llm import build_prompt
+
+    s_ = get_settings()
+    with session_scope() as s:
+        inc = s.get(Incident, incident_id)
+        if inc is None:
+            raise SuggestError("Incident not found")
+        saved = (inc.decision or {}).get("l2_suggestion")
+        prompt = build_prompt(_context(inc), s_.llm_max_input_tokens)
+    t_in = (len(SYSTEM) + len(prompt)) // 4
+    return {"incident_id": incident_id, "saved": bool(saved), "tokens": t_in + MAX_OUT,
+            "cost_usd": round(t_in / 1e6 * s_.llm_price_in_per_1m + MAX_OUT / 1e6 * s_.llm_price_out_per_1m, 6),
+            "ai_enabled": s_.llm_provider != "none"}
+
+
 def fill_pending(limit: int = 5) -> dict:
     """Worker: incidents that reached L2 in the last 14 days and have no suggestion yet (before the Jira ticket)."""
     s_ = get_settings()

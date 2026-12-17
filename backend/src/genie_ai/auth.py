@@ -36,6 +36,8 @@ POLICY: list[tuple[set[str], re.Pattern[str], str]] = [
     ({"GET"}, re.compile(r"^/incidents/\d+/log$"), "admin"),  # original log with personal data: L2 and managers
     ({"GET"}, re.compile(r"^/(dependencies|usage/summary|bots)$"), "viewer"),
     ({"GET"}, re.compile(r"^/known-issues(/\d+)?$"), "viewer"),
+    ({"GET"}, re.compile(r"^/work$"), "admin"),
+    ({"POST"}, re.compile(r"^/work/(claim|release)$"), "admin"),
     ({"GET"}, re.compile(r"^/(pulse/(health|overview|command-centre)|incidents/\d+/journey)$"), "viewer"),
     ({"GET"}, re.compile(r"^/pulse/(sla|reruns|metrics)$"), "admin"),
     ({"POST"}, re.compile(r"^/pulse/health/check$"), "admin"),
@@ -46,6 +48,7 @@ POLICY: list[tuple[set[str], re.Pattern[str], str]] = [
     ({"POST"}, re.compile(r"^/kb/documents/\d+/review$"), "admin"),
     ({"GET"}, re.compile(r"^/kb/groups$"), "admin"),
     ({"POST"}, re.compile(r"^/incidents/\d+/l2-suggestion$"), "admin"),
+    ({"GET"}, re.compile(r"^/incidents/\d+/l2-suggestion/estimate$"), "admin"),
     ({"POST"}, re.compile(r"^/kb/groups/(rebuild|\d+/(approve|reject|merge)|split/\d+)$"), "admin"),
     ({"GET", "POST"}, re.compile(r"^/lab/"), "admin"),
     ({"GET"}, re.compile(r"^/incidents/\d+/ticket-preview$"), "admin"),

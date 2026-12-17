@@ -87,10 +87,51 @@ def summary(user: User = Depends(current_user)) -> dict:
         {"label": "Systems down", "count": len(down), "to": "/incidents/outages", "min": "viewer"},
         {"label": "E-mails failed (7 days)", "count": mail_failed, "to": "/incidents/notifications", "min": "admin"},
     ] if x["count"]]
+    my_work = 0
+    if {"admin", "manager"} & set(user.roles):
+        try:
+            from genie_ai import work as _work
+
+            my_work = len(_work.items())
+        except Exception:  # noqa: BLE001 – the frame must load even if one source fails
+            my_work = 0
     return {
         "kpis": {"open": open_, "needs_triage": needs_triage, "in_progress": n(WAITING) + by_state.get("TICKET_RAISED", 0),
                  "resolved_24h": resolved_24h,
                  "avg_hours_to_resolve": round(sum(times) / len(times), 1) if times else None},
-        "counts": {"incidents_open": open_, "known_to_confirm": ki_to_confirm, "ai_suggestions": suggestions, "tickets_pending": tickets_pending},
+        "counts": {"incidents_open": open_, "known_to_confirm": ki_to_confirm, "ai_suggestions": suggestions, "tickets_pending": tickets_pending,
+                   "my_work": my_work},
         "health": health, "bell": bell, "pilot_mode": pilot.get("pilot_mode"), "env": s.env,
     }
+
+
+# ---------------------------------------------------------------- L2's My Work list
+
+from pydantic import BaseModel  # noqa: E402
+
+from genie_ai import work  # noqa: E402
+
+
+class ClaimIn(BaseModel):
+    key: str
+    take_over: bool = False
+
+
+@router.get("/work")
+def my_work(user: User = Depends(current_user)) -> dict:
+    return work.listing(user.id)
+
+
+@router.post("/work/claim")
+def work_claim(body: ClaimIn, user: User = Depends(current_user)) -> dict:
+    from fastapi import HTTPException
+
+    try:
+        return work.claim(body.key, user.id, body.take_over)
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from None
+
+
+@router.post("/work/release")
+def work_release(body: ClaimIn, user: User = Depends(current_user)) -> dict:
+    return work.release(body.key, user.id)

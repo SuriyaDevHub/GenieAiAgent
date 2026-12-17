@@ -107,3 +107,22 @@ export function answeredColor(label: string): "success" | "brand" | "warning" | 
   if (label.startsWith("System outage")) return "informative";
   return "success";
 }
+
+/** Five plain stages used everywhere (lists, incident page, Command Centre). The exact state stays in the tooltip. */
+export type Stage = "new" | "needs_l2" | "with_user" | "with_ticket" | "closed";
+export const STAGES: { id: Stage; label: string; help: string }[] = [
+  { id: "new", label: "New", help: "The L1 resolution was sent; L2 has not checked it yet." },
+  { id: "needs_l2", label: "Needs L2", help: "A person must decide: the rerun failed, or the user asked for a ticket." },
+  { id: "with_user", label: "With user", help: "Waiting for the user's rerun after the L1 resolution or a fix." },
+  { id: "with_ticket", label: "With L2 ticket", help: "A Jira ticket is open; L2 is working on it." },
+  { id: "closed", label: "Closed", help: "Fixed, or closed by L2 or automatically." },
+];
+export function stageOf(state: string, reviewed = false, kiJira = ""): Stage {
+  if (state === "RESOLVED" || state === "CLOSED") return "closed";
+  if (state === "FIX_FAILED" || state === "TICKET_REQUESTED") return "needs_l2";
+  if (state === "TICKET_RAISED") return "with_ticket";
+  if (state === "AWAITING_RERUN" || state === "TICKET_RESOLVED") return "with_user";
+  if (kiJira) return "with_ticket";
+  return reviewed ? "with_user" : "new";
+}
+export const STAGE_LABEL: Record<Stage, string> = Object.fromEntries(STAGES.map((s) => [s.id, s.label])) as Record<Stage, string>;

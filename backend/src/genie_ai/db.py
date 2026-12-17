@@ -208,6 +208,8 @@ class Incident(Base):
     evidence: Mapped[dict] = mapped_column(JSON, default=dict)  # masked: groups, breadcrumbs, similar tickets
     dependency_incident_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     known_issue_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    # L2 removed this run from a known issue (different cause): it is never grouped back into that issue
+    ki_removed_from: Mapped[int | None] = mapped_column(Integer, nullable=True)
     tokens_in: Mapped[int] = mapped_column(Integer, default=0)
     tokens_out: Mapped[int] = mapped_column(Integer, default=0)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
@@ -226,6 +228,16 @@ class Incident(Base):
     wait_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # fix released at
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class WorkClaim(Base):
+    """"Assign to me" on an item of L2's My Work list, so two people do not take the same one."""
+
+    __tablename__ = "work_claims"
+
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)  # e.g. ki:3, inc:12, ticket:GIAT-7
+    user: Mapped[str] = mapped_column(String(100))
+    claimed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 INCIDENT_STATES = ("DIAGNOSED", "AWAITING_RERUN", "RESOLVED", "FIX_FAILED", "TICKET_REQUESTED", "TICKET_RAISED", "TICKET_RESOLVED",

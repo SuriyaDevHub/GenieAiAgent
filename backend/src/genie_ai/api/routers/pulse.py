@@ -10,7 +10,7 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, SecretStr
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 
 from genie_ai import ai_log, health, sla
 from genie_ai.api.deps import User, current_user, sees_user_ids
@@ -132,10 +132,27 @@ def _who(actor: str, show_ids: bool) -> str:
 
 
 def _next_action(inc: Incident, tr: TicketRequest | None, jt: JiraTicket | None, ki: KnownIssue | None = None) -> dict:
+    """The one next step, who owns it, and where its button goes ("here" = the decision panel on this page)."""
+    out = _next_text(inc, tr, jt, ki)
+    st = inc.state
+    if out["who"] == "L2":
+        if ki is not None and ki.status != "dismissed" and st not in ("RESOLVED", "CLOSED"):
+            out["action"] = {"label": f"Open KI-{ki.id}", "to": f"/incidents/known/{ki.id}"}
+        elif st == "TICKET_RAISED" and (jt or tr):
+            out["action"] = {"label": "Open the ticket", "jira": (tr.jira_key if tr else "") or (jt.key if jt else "")}
+        else:
+            out["action"] = {"label": "Decide below", "to": "here"}
+    return out
+
+
+def _next_text(inc: Incident, tr: TicketRequest | None, jt: JiraTicket | None, ki: KnownIssue | None = None) -> dict:
     st = inc.state
     if ki is not None and ki.status in ("regression", "closed_not_fixed") and st not in ("RESOLVED", "CLOSED"):
         return {"who": "L2", "text": f"Came back after {ki.jira_key} was closed – in Known issues, reopen it (a comment is "
                                      f"added; move it out of Done in Jira) or raise a new ticket linked to it."}
+    if ki is not None and ki.status != "dismissed" and st not in ("RESOLVED", "CLOSED") and ki.status in (
+            "proposed", "testing_failed", "ready_to_close", "l1_resolved", "reruns_ok"):
+        return {"who": "L2", "text": f"Decided once for all its runs on KI-{ki.id} – open the known issue."}
     if st == "DIAGNOSED":
         if inc.source == "none":
             return {"who": "L2", "text": "No confident answer – review the evidence and decide (advice, known issue or ticket)."}
@@ -418,23 +435,27 @@ def _pct_change(cur: float, prev: float) -> float | None:
 
 
 @router.get("/pulse/command-centre")
-def command_centre(user: User = Depends(current_user)) -> dict:
-    """Everything the Command Centre shows, from real data only (no AI calls)."""
+def command_centre(period: str = Query("7d", pattern="^(24h|7d|30d)$"), user: User = Depends(current_user)) -> dict:
+    """Everything the Command Centre shows, from real data only (no AI calls). KPIs compare with the period before."""
     from genie_ai.db import CodeFinding, CodeFindingHit
     from genie_ai.db import TicketRequest as TR
 
     now = utcnow()
-    wk, wk2, d30 = now - timedelta(days=7), now - timedelta(days=14), now - timedelta(days=30)
+    span = {"24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}[period]
+    trend_days = 30 if period == "30d" else 7
+    wk, wk2, d30 = now - span, now - 2 * span, now - timedelta(days=30)
+    since = min(wk2, now - timedelta(days=trend_days))
     with session_scope() as s:
         rows = list(s.execute(select(Incident.id, Incident.created_at, Incident.source, Incident.category,
                                      Incident.state, Incident.closed_at, Incident.outcome)
-                              .where(Incident.created_at >= wk2)))
+                              .where(Incident.created_at >= since)))
 
         def aware(t):
             return t if t is None or t.tzinfo else t.replace(tzinfo=now.tzinfo)
 
         cur = [r for r in rows if aware(r.created_at) >= wk]
-        prev = [r for r in rows if aware(r.created_at) < wk]
+        prev = [r for r in rows if wk2 <= aware(r.created_at) < wk]
+        trend_rows = [r for r in rows if aware(r.created_at) >= now - timedelta(days=trend_days)]
 
         def stats(xs):
             resolved = [r for r in xs if r.state in ("RESOLVED", "CLOSED") and r.closed_at]
@@ -451,32 +472,34 @@ def command_centre(user: User = Depends(current_user)) -> dict:
                                   .where(Incident.state.in_(OPEN_STATES)).group_by(Incident.state)).all())
         kpis = [
             {"key": "intake", "label": "Incident intake", "value": c["intake"], "unit": "", "trend": _pct_change(c["intake"], p["intake"]),
-             "good": "down", "to": "/incidents", "hint": "Failed runs diagnosed in the last 7 days (trend: vs the 7 days before)"},
+             "good": "down", "to": "/incidents", "hint": f"Failed runs diagnosed in the last {period} (trend: vs the {period} before)"},
             {"key": "auto", "label": "Resolved by L1", "value": c["auto_resolved"], "unit": "",
              "trend": _pct_change(c["auto_resolved"], p["auto_resolved"]), "good": "up", "to": "/automation/reruns",
-             "hint": "Incidents of the last 7 days fixed by the L1 resolution – the user's rerun worked"},
+             "hint": f"Incidents of the last {period} fixed by the L1 resolution – the user's rerun worked"},
             {"key": "triage", "label": "In triage", "value": open_now.get("DIAGNOSED", 0), "unit": "", "trend": None,
              "good": "down", "to": "/incidents/review", "hint": "Diagnosed now, waiting for L2 to check the answer"},
             {"key": "l2", "label": "L2 escalations", "value": sum(open_now.get(x, 0) for x in L2_STATES), "unit": "",
              "trend": None, "good": "down", "to": "/tickets/sla", "hint": "Open now: rerun failed, ticket requested or with L2"},
             {"key": "mttr", "label": "Avg time to resolve", "value": c["avg_hours"], "unit": "h",
              "trend": _pct_change(c["avg_hours"] or 0, p["avg_hours"] or 0) if c["avg_hours"] is not None else None,
-             "good": "down", "to": "/metrics", "hint": "Average hours from diagnosis to resolved/closed, last 7 days"},
+             "good": "down", "to": "/metrics", "hint": f"Average hours from diagnosis to resolved/closed, last {period}"},
             {"key": "rate", "label": "Resolution rate", "value": c["rate"], "unit": "%",
              "trend": (c["rate"] - p["rate"]) if c["rate"] is not None and p["rate"] is not None else None, "trend_unit": "pt",
-             "good": "up", "to": "/metrics", "hint": "Share of the last 7 days' incidents resolved or closed"},
+             "good": "up", "to": "/metrics", "hint": f"Share of the last {period}'s incidents resolved or closed"},
         ]
-        days = [(now - timedelta(days=i)).date() for i in range(6, -1, -1)]
+        days = [(now - timedelta(days=i)).date() for i in range(trend_days - 1, -1, -1)]
         trend = []
         for d in days:
-            day_rows = [r for r in cur if aware(r.created_at).date() == d]
+            day_rows = [r for r in trend_rows if aware(r.created_at).date() == d]
             g: dict[str, int] = {}
             for r in day_rows:
                 k = ANSWER_GROUP.get(r.source, "none")
                 g[k] = g.get(k, 0) + 1
+            done = sum(1 for r in day_rows if r.state in ("RESOLVED", "CLOSED"))
             trend.append({"day": d.isoformat(), "total": len(day_rows), **g,
                           "resolved": sum(1 for r in rows if r.closed_at and aware(r.closed_at).date() == d
-                                          and r.state in ("RESOLVED", "CLOSED"))})
+                                          and r.state in ("RESOLVED", "CLOSED")),
+                          "rate": round(done / len(day_rows) * 100) if day_rows else None})
         cats: dict[str, int] = {}
         for r in cur:
             cats[r.category] = cats.get(r.category, 0) + 1
@@ -567,6 +590,34 @@ def command_centre(user: User = Depends(current_user)) -> dict:
                                                                     AiCall.ok.is_(False))) or 0)
         cost = float(s.scalar(select(func.coalesce(func.sum(TokenUsage.cost_usd), 0.0))
                               .where(TokenUsage.at >= now - timedelta(hours=24))) or 0)
+        # ── Genie Pulse stages: how each step of the pipeline did in the period (real counts, not "agents") ──
+        n_cur = len(cur)
+        answered = sum(1 for r in cur if r.source not in ("none", ""))
+        by_kb = sum(1 for r in cur if r.source in ("kb", "history"))
+        ai_rows = s.execute(select(func.count(AiCall.id), func.coalesce(func.sum(case((AiCall.ok.is_(True), 1), else_=0)), 0))
+                            .where(AiCall.at >= wk)).one()
+        mails = dict(s.execute(select(Notification.status, func.count(Notification.id))
+                               .where(Notification.created_at >= wk).group_by(Notification.status)).all())
+    sent, failed_m = int(mails.get("sent", 0)), int(mails.get("failed", 0))
+
+    def pct(a, b):
+        return round(a / b * 100) if b else None
+
+    def tone(p, good=90, warn=70):
+        return "off" if p is None else "ok" if p >= good else "warn" if p >= warn else "down"
+
+    stages = [
+        {"key": "intake", "label": "Intake", "detail": f"{n_cur} failed run(s) read and masked", "rate": 100 if n_cur else None,
+         "status": "ok" if n_cur else "off"},
+        {"key": "triage", "label": "Triage", "detail": f"{answered} of {n_cur} answered without a person",
+         "rate": pct(answered, n_cur), "status": tone(pct(answered, n_cur), 80, 50)},
+        {"key": "kb", "label": "Knowledge match", "detail": f"{by_kb} answered from past Jira fixes", "rate": pct(by_kb, n_cur),
+         "status": "ok" if n_cur else "off"},
+        {"key": "ai", "label": "AI diagnosis", "detail": f"{int(ai_rows[1])} of {int(ai_rows[0])} AI call(s) succeeded",
+         "rate": pct(int(ai_rows[1]), int(ai_rows[0])), "status": tone(pct(int(ai_rows[1]), int(ai_rows[0])))},
+        {"key": "notify", "label": "Notifications", "detail": f"{sent} e-mail(s) sent, {failed_m} failed",
+         "rate": pct(sent, sent + failed_m), "status": tone(pct(sent, sent + failed_m))},
+    ]
     snap = health.snapshot()
     st = {i["name"]: i["status"] for i in snap.get("components", []) + snap.get("connections", [])}
     sv = get_settings()
@@ -597,5 +648,5 @@ def command_centre(user: User = Depends(current_user)) -> dict:
             "sla": board["summary"] | {"targets": board["targets"]},
             "ai": {"calls": int(ai_today[0]), "avg_latency_ms": round(float(ai_today[1] or 0)), "tokens": int(ai_today[2] or 0),
                    "failed": ai_failed, "cost_usd": round(cost, 4)},
-            "pipeline": pipeline, "outputs": outputs,
+            "pipeline": pipeline, "outputs": outputs, "stages": stages, "period": period,
             "service": snap.get("service", "unknown"), "dependencies": snap.get("dependencies", "unknown")}

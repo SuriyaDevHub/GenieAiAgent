@@ -1,10 +1,11 @@
 import { useState } from "react";
+import { StageBadge } from "./StageBadge";
 import { useSearchParams } from "react-router-dom";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Badge, Checkbox, Tab, TabList } from "@fluentui/react-components";
 import { api, QueueItem } from "../api/client";
-import { CATEGORY, SOURCE, STATE } from "./catalog";
+import { CATEGORY, SOURCE } from "./catalog";
 import { ErrorBar, JiraLink, Masked } from "./common";
 import { KI_STATUS } from "./KnownIssues";
 import { KnownIssueStatus } from "../api/client";
@@ -74,7 +75,7 @@ export default function ReviewQueue() {
               <td>{i.bot || "–"}</td>
               <td><Badge color={CATEGORY[i.category].color}>{CATEGORY[i.category].label}</Badge></td>
               <td><Link to={`/incidents/${i.id}`}>{i.title}</Link><div className="muted mono">{i.exception_type}</div></td>
-              <td><Badge appearance="tint" color={STATE[i.state]?.color ?? "subtle"}>{STATE[i.state]?.label ?? i.state}</Badge></td>
+              <td><StageBadge state={i.state} reviewed={!!i.review_verdict} detail /></td>
               {kind === "tickets"
                 ? <td>{i.ticket_request && <>
                     {i.ticket_request.urgency === "urgent" && <Badge color="danger">urgent</Badge>}{" "}

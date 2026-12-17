@@ -317,6 +317,9 @@ def after_incident(inc_id: int, matched_id: int | None = None, force: bool = Fal
             return inc.known_issue_id
         db.expunge(inc)
     ki = find_for(inc) if matched_id is None else None
+    removed = getattr(inc, "ki_removed_from", None)
+    if removed and (matched_id or (ki.id if ki else None)) == removed:
+        return None  # L2 took this run out of that issue: it is handled on its own
     if matched_id or ki:
         attach(inc_id, matched_id or ki.id, actor)
         return matched_id or ki.id
@@ -560,23 +563,50 @@ def merge(src_id: int, into_id: int, actor: str) -> dict:
     return get(into_id)
 
 
-def move_incident(inc_id: int, ki_id: int | None, actor: str) -> None:
+def move_incident(inc_id: int, ki_id: int | None, actor: str, reason: str = "") -> dict:
+    """L2 takes a run out of its known issue (different cause), optionally into another one.
+
+    The run never joins the old issue again (not by a new grouping, not by "Group again"). Taken out with no new
+    issue, it is handled on its own: it gets back its own L2 decision, and the old issue's Jira ticket is refreshed.
+    """
+    reason = (reason or "").strip()[:300]
     with session_scope() as db:
         inc = db.get(Incident, inc_id)
         if inc is None:
             raise KnownIssueError("Incident not found")
+        old = inc.known_issue_id
         if ki_id is not None:
             _get(db, ki_id)
-        old = inc.known_issue_id
-        inc.known_issue_id = ki_id
-        audit(db, actor, "known_issue.incident_moved", "incident", inc_id, old=old, new=ki_id)
+            if ki_id == old:
+                raise KnownIssueError("The incident is already in this known issue")
+        if old is None and ki_id is None:
+            raise KnownIssueError("The incident is not in a known issue")
+        inc.known_issue_id = None
+        if old is not None:
+            inc.ki_removed_from = old
+            okie = db.get(KnownIssue, old)
+            if okie is not None and okie.jira_key:
+                jt = db.get(JiraTicket, okie.jira_key)
+                if jt is not None:
+                    jt.desc_dirty = True  # Users Affected / Log File Path(s) without this run
+            if not inc.reviewed_by:  # the group's verdict no longer applies – L2 decides this run on its own
+                inc.review_verdict = ""
+            tr = db.scalar(select(TicketRequest).where(TicketRequest.incident_id == inc_id))
+            if tr is not None and tr.status == "linked" and tr.handled_by == "known-issue":
+                tr.status, tr.jira_key, tr.handled_by = "pending", "", ""  # the user's ticket request is open again
+        audit(db, actor, "known_issue.incident_removed" if ki_id is None else "known_issue.incident_moved",
+              "incident", inc_id, old=old, new=ki_id, reason=reason)
+    if ki_id is not None:
+        attach(inc_id, ki_id, actor)
+    return {"incident_id": inc_id, "removed_from": old, "known_issue_id": ki_id}
 
 
 def rebuild(actor: str) -> dict:
     """Group the incidents that are not in a known issue yet (e.g. after the first install). Oldest first."""
     with session_scope() as db:
         ids = list(db.scalars(select(Incident.id).join(Run, Run.run_id == Incident.run_id).where(
-            Incident.known_issue_id.is_(None), Run.origin != "replay").order_by(Incident.id)))
+            Incident.known_issue_id.is_(None), Incident.ki_removed_from.is_(None), Run.origin != "replay")
+            .order_by(Incident.id)))
     grouped = 0
     for i in ids:
         if after_incident(i, actor=actor):

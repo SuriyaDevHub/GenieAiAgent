@@ -5,7 +5,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Dropdown, Field, Input, MessageBar, MessageBarBody, Option, Switch, Textarea } from "@fluentui/react-components";
 import { useCan } from "../api/auth";
 import { api, Category, KiTestingSettings, KnownIssue, KnownIssueDetail, KnownIssueList, KnownIssueStatus } from "../api/client";
-import { CATEGORY, SOURCE, STATE } from "./catalog";
+import { CATEGORY, SOURCE } from "./catalog";
+import { StageBadge } from "./StageBadge";
 import { ownerText, PlainCheck, RewriteButton, UserPreview } from "./PlainText";
 import { Empty, ErrorBar, Hint, JiraLink, Kpi, Masked } from "./common";
 import { Match, MatchEditor } from "./MatchEditor";
@@ -203,9 +204,9 @@ function KnownIssuePage({ id }: { id: number }) {
                 <td>{ago(i.created_at)}</td><td>{i.task || "–"}</td>
                 <td className="mono">{k.user_ids_shown && i.user !== "unknown"
                   ? <Link to={`/incidents?q=${encodeURIComponent(i.user)}`}>{i.user}</Link> : i.user}</td>
-                <td>{STATE[i.state]?.label ?? i.state}</td><td>{i.title}</td>
+                <td><StageBadge state={i.state} /></td><td>{i.title}</td>
                 {k.user_ids_shown && <td>{i.log_available ? <LogDownload incidentId={i.id} compact /> : <span className="muted">–</span>}</td>}
-                {canAct && <td><MoveOut incidentId={i.id} onDone={done} /></td>}
+                {canAct && <td><MoveOut incidentId={i.id} onDone={done} bot={k.bot} fromId={k.id} /></td>}
               </tr>
             ))}
           </tbody>
@@ -306,9 +307,38 @@ function Actions({ k, jiraEnabled, others, onDone, onMerged }:
   );
 }
 
-export function MoveOut({ incidentId, onDone }: { incidentId: number; onDone: () => void }) {
-  const m = useMutation({ mutationFn: () => api.post(`/incidents/${incidentId}/known-issue`, { known_issue_id: null }), onSuccess: onDone });
-  return <Button size="small" disabled={m.isPending} onClick={() => m.mutate()} title="This run has a different cause">Remove</Button>;
+/** L2 takes one run out of a known issue (different cause): handled on its own, or moved to another issue. */
+export function MoveOut({ incidentId, onDone, bot, fromId }: { incidentId: number; onDone: () => void; bot?: string; fromId?: number }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [target, setTarget] = useState<string>("own");
+  const others = useQuery({ enabled: open, queryKey: ["known-issues", "open"], queryFn: () => api.get<KnownIssueList>("/known-issues?status=open") });
+  const choices = (others.data?.items ?? []).filter((k) => k.id !== fromId && (!bot || k.bot === bot));
+  const m = useMutation({
+    mutationFn: () => api.post(`/incidents/${incidentId}/known-issue`, { known_issue_id: target === "own" ? null : Number(target), reason }),
+    onSuccess: () => { setOpen(false); setReason(""); onDone(); },
+  });
+  if (!open) return <Button size="small" onClick={() => setOpen(true)} title="This run has a different cause">Remove from group</Button>;
+  return (
+    <div className="move-out" role="dialog" aria-label={`Remove incident ${incidentId} from the group`}>
+      <ErrorBar error={m.error} />
+      <Field label="Why does this run not belong here?" required hint="Saved in the audit log.">
+        <Textarea value={reason} onChange={(_, d) => setReason(d.value)} placeholder="e.g. a different file is locked – the user's own PC" />
+      </Field>
+      <Field label="Then">
+        <Dropdown value={target === "own" ? "Handle it on its own (L2 checks its answer)" : `Move to KI-${target}`}
+          selectedOptions={[target]} onOptionSelect={(_, d) => setTarget(String(d.optionValue))}>
+          <Option value="own">Handle it on its own (L2 checks its answer)</Option>
+          {choices.map((k) => <Option key={k.id} value={String(k.id)} text={`Move to KI-${k.id}`}>{`Move to KI-${k.id} · ${k.title.slice(0, 60)}`}</Option>)}
+        </Dropdown>
+      </Field>
+      <p className="muted small">The run is never grouped back into this issue. Its Jira ticket's Users Affected is updated within 15 minutes.</p>
+      <div className="row">
+        <Button appearance="primary" disabled={reason.trim().length < 5 || m.isPending} onClick={() => m.mutate()}>Remove</Button>
+        <Button appearance="subtle" onClick={() => setOpen(false)}>Cancel</Button>
+      </div>
+    </div>
+  );
 }
 
 /** After the Jira ticket is closed: the fix text users got, the rerun check, and L2's choice on a regression. */

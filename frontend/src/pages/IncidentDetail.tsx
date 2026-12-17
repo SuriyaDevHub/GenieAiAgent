@@ -1,4 +1,5 @@
 import LogDownload from "./LogDownload";
+import { StageBadge } from "./StageBadge";
 import { ReactNode, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -53,7 +54,7 @@ export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { 
           </div>
           <div className="chips">
             <Badge color={CATEGORY[i.category].color}>{CATEGORY[i.category].label}</Badge>
-            <Badge appearance="tint" color={STATE[i.state]?.color ?? "subtle"}>{STATE[i.state]?.label ?? i.state}</Badge>
+            <StageBadge state={i.state} reviewed={!!i.review_verdict} kiJira={i.known_issue?.jira_key} detail />
             <Badge appearance="filled" color={answeredColor(answer)}>Answered by: {answer}{i.rule_id ? ` · ${i.rule_id}` : ""}</Badge>
             {i.log_available && <LogDownload incidentId={i.id} />}
             {d.partial && <Badge color="warning" title="The bot reached its end; only some items failed">Partly completed – {d.partial.failed_items} item(s) failed</Badge>}
@@ -114,7 +115,7 @@ export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { 
                   Jira ticket and close it there once for all of them – not here one by one.
                   {canAct && <> If this run does not belong to it, move it out on the Impact tab.</>}
                 </MessageBarBody></MessageBar>
-              : canAct ? <Decision detail={i} /> : <ReadOnlyNote />}
+              : canAct ? <div id="decide"><Decision detail={i} /></div> : <ReadOnlyNote />}
             {canAct && <FollowUp detail={i} />}
             {canAct && <RerunUpload detail={i} />}
           </>}
@@ -412,7 +413,7 @@ function KnownIssueBox({ kiId, incidentId, canAct }: { kiId: number; incidentId:
       <MessageBarBody>
         Part of <Link to={`/incidents/known/${k.id}`}>known issue KI-{k.id}</Link> ({KI_STATUS[k.status].label}
         {k.jira_key ? <> · <JiraLink k={k.jira_key} /></> : ""}) – {k.runs} runs, {k.users} users. <Link to={`/incidents?known_issue=${k.id}`}>See all</Link>
-        {canAct && <> · <MoveOut incidentId={incidentId} onDone={() => { qc.invalidateQueries({ queryKey: ["incident"] }); qc.invalidateQueries({ queryKey: ["known-issue", kiId] }); }} /></>}
+        {canAct && <> · <MoveOut incidentId={incidentId} fromId={kiId} onDone={() => { qc.invalidateQueries({ queryKey: ["incident"] }); qc.invalidateQueries({ queryKey: ["known-issue", kiId] }); }} /></>}
       </MessageBarBody>
     </MessageBar>
   );

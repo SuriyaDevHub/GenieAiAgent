@@ -48,6 +48,7 @@ class RerunCloseIn(BaseModel):
 
 class MoveIn(BaseModel):
     known_issue_id: int | None = None
+    reason: str = ""
 
 
 def _wrap(fn, *a, **kw):
@@ -163,6 +164,5 @@ def merge(ki_id: int, body: MergeIn, user: User = Depends(current_user)) -> dict
 
 @router.post("/incidents/{inc_id}/known-issue")
 def move(inc_id: int, body: MoveIn, user: User = Depends(current_user)) -> dict:
-    _wrap(ki.move_incident, inc_id, body.known_issue_id, user.id)
-    return {"incident_id": inc_id, "known_issue_id": body.known_issue_id}
+    return _wrap(ki.move_incident, inc_id, body.known_issue_id, user.id, body.reason)
 

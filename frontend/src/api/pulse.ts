@@ -19,7 +19,7 @@ export interface SlaTicket { key: string; bot: string; task: string; summary: st
   created_at: string; picked_at: string | null; updated_at: string | null; done_at: string | null;
   pickup: { due: string; state: SlaState }; update: { due: string; state: SlaState } }
 export interface Journey { incident_id: number; run_id: string; state: string; pipeline: PipeStep[]; events: JourneyEvent[];
-  next_action: { who: string; text: string }; ai_calls: { id: number; at: string; purpose: string; model: string; ok: boolean; tokens: number; cost_usd: number; latency_ms: number }[];
+  next_action: { who: string; text: string; action?: { label: string; to?: string; jira?: string } }; ai_calls: { id: number; at: string; purpose: string; model: string; ok: boolean; tokens: number; cost_usd: number; latency_ms: number }[];
   sla: SlaTicket | null }
 export interface SlaTargets { pickup_hours: number; update_business_days: number; at_risk_pct: number }
 export interface SlaBoard { targets: SlaTargets; days: number; tickets: SlaTicket[];

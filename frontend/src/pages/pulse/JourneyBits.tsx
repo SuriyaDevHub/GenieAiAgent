@@ -1,5 +1,5 @@
 import { Fragment } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { useCan } from "../../api/auth";
@@ -14,10 +14,22 @@ const ICON: Record<string, string> = { ok: "✓", blocked: "✕", warn: "!", ski
 /** Recommended next action: who has to do what now. */
 export function NextAction({ id, fallback }: { id: number; fallback: string }) {
   const q = useJourney(id);
+  const nav = useNavigate();
   const n = q.data?.next_action;
+  const a = n?.action;
+  const mine = n?.who === "L2";
   return (
-    <div className="next-action"><strong>Next action{n?.who ? ` – ${n.who}` : ""}: </strong>{n?.text ?? fallback}
-      {q.data?.sla && <span style={{ marginLeft: 8 }}>Pick-up <SlaTag s={q.data.sla.pickup.state} due={q.data.sla.pickup.due} /> · Update <SlaTag s={q.data.sla.update.state} due={q.data.sla.update.due} /></span>}
+    <div className={`next-card ${mine ? "l2" : n?.who === "User" ? "user" : "done"}`}>
+      <div className="next-text">
+        <span className="next-label">Next step{n?.who ? ` · ${n.who === "L2" ? "for L2" : n.who === "User" ? "with the user" : n.who}` : ""}</span>
+        <b>{n?.text ?? fallback}</b>
+        {q.data?.sla && <span className="small">Pick-up <SlaTag s={q.data.sla.pickup.state} due={q.data.sla.pickup.due} /> · Update <SlaTag s={q.data.sla.update.state} due={q.data.sla.update.due} /></span>}
+      </div>
+      {a && (a.jira ? <JiraLink k={a.jira} className="next-btn" />
+        : <button className="next-btn" onClick={() => {
+            if (a.to === "here") document.getElementById("decide")?.scrollIntoView({ behavior: "smooth", block: "start" });
+            else if (a.to) nav(a.to);
+          }}>{a.label} →</button>)}
     </div>
   );
 }

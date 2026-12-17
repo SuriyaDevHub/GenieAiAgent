@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
+import { StageBadge } from "./StageBadge";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { Badge, Button, Dropdown, Field, Input, Option, Tab, TabList } from "@fluentui/react-components";
 import { api, ConsoleSummary, IncidentSummary, StatusBucket } from "../api/client";
 import IncidentDetail from "./IncidentDetail";
 import { SectionHeader } from "./Section";
-import { answeredColor, CATEGORY, RERUN, SOURCE, STATE } from "./catalog";
+import { answeredColor, CATEGORY, RERUN, SOURCE } from "./catalog";
 import { BotTaskPicker, Empty, ErrorBar } from "./common";
 
 const PAGE = 25;
@@ -68,8 +69,8 @@ export default function Incidents() {
 
   return (
     <>
-      <SectionHeader title="Incidents" purpose="Every failed bot run, its diagnosis and what happened next."
-        tabs={[{ path: "/incidents", label: "All incidents", min: "viewer" }, { path: "/incidents/known", label: "Known issues", min: "viewer" }]} />
+      <SectionHeader title="Incidents" purpose="Every failed bot run, its diagnosis and what happened next – one by one, or grouped by known issue."
+        tabs={[{ path: "/incidents", label: "All incidents", min: "viewer" }, { path: "/incidents/known", label: "Grouped by known issue", min: "viewer" }]} />
       <KpiStrip />
       <div className={`workspace ${id ? "has-detail" : ""}`}>
         <section className="card list-pane" aria-label="Incident list">
@@ -116,7 +117,7 @@ export default function Incidents() {
                     <div className="inc-meta muted small">{i.bot || "–"}{i.task ? ` · ${i.task}` : ""}
                       {i.user_id && i.user_id !== "hidden" ? <> · <span className="mono">{i.user_id}</span></> : ""}</div>
                     <div className="inc-chips">
-                      <Badge size="small" appearance="tint" color={STATE[i.state]?.color ?? "subtle"}>{STATE[i.state]?.label ?? i.state}</Badge>
+                      <StageBadge state={i.state} reviewed={!!i.review_verdict} kiJira={i.known_issue?.jira_key} />
                       <Badge size="small" appearance="outline" color={answeredColor(answer)}>{answer}</Badge>
                       {i.known_issue_id ? <Badge size="small" appearance="outline" color="important">KI-{i.known_issue_id}{i.known_issue?.jira_key ? ` · ${i.known_issue.jira_key}` : ""}</Badge> : null}
                     </div>

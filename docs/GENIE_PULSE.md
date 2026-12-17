@@ -6,19 +6,23 @@ Genie Pulse is the new name of the console (subtitle: AI L1 Production Support).
 
 | Workspace | Section | What it shows | Who |
 |---|---|---|---|
-| Operations | Command Centre | Health banner, KPIs (logs read, failures, answered automatically, awaiting L2, awaiting rerun, escalations, outages, SLA, AI cost), who answered today's failures, open work, safety counts | everyone (logs/cost: L2+) |
-| | Intake & Pipeline | Fetch logs, try a log, bots & tasks | L2 |
-| | System Health | Overview, service components (poller, worker, masker, triage, knowledge index, e-mail), connections – checked every 5 min | everyone |
-| Incident Intelligence | Incidents | Incidents with decision path, journey timeline and recommended next action | everyone |
-| | L2 Review | Needs review, AI suggestions, notifications | L2 |
-| | Tickets, SLA & Reruns | SLA board (pick-up within 2 h, closed/updated within 1 business day); reruns we wait for, results, write-step blocks | L2 (targets: manager) |
-| | Knowledge Index | As before | |
-| | Runbooks | Known-error rules, exception glossary, Systems & outages | L2 (outages: everyone) |
-| Platform | Metrics & Cost | Outcomes, cost per day, AI usage | everyone / L2 |
-| | Audit & Logs | Audit log; AI call record (managers, every view audited) | L2 / manager |
-| | Admin | Integrations, e-mails, users, database, platform settings (read-only), pilot control | L2 / manager |
+| Work | Command Centre | KPIs with change vs the previous period (24 h / 7 d / 30 d), live pipeline, incident trend, failure categories, automation opportunities, Genie Assistant (rule-based *Recommend*; *Ask Genie* calls the AI only on click, cost shown first), Genie Pulse stages, service health, ticket & SLA summary, recent learnings | everyone (Ask Genie: L2+) |
+| | My Work | **Inbox**: every item waiting for L2 in one list, most urgent first, one main action per card; *Assign to me* / take over (changes nothing in Jira). Answers to check, sent e-mails | L2 |
+| | Incidents | All incidents (five stages: New, Needs L2, With user, With L2 ticket, Closed); Grouped by known issue | everyone |
+| | Tickets & Follow-up | Tickets & SLA (pick-up within 2 h, closed/updated within 1 business day); Waiting for reruns | L2 |
+| Teach Genie | Knowledge | Review fixes, AI answers that worked, test search, import Jira, build index | L2 / manager |
+| | Runbooks | Known-error rules, exception glossary, systems & outages, user wording | L2 |
+| | Findings | Code findings, data warnings | L2 |
+| Run the service | Intake & Pipeline | Fetch logs, try a log, bots & tasks | L2 |
+| | System Health | Overview, service components, connections | everyone |
+| | Insights | Outcomes, cost per day, AI usage, audit log, AI call record | L2 / manager |
+| | Admin | Integrations, e-mails, users, database, platform settings, pilot control | manager |
 
-Old addresses redirect to the new pages.
+Old links (`/requests`, `/my-work`, `/insights`, `/findings`, `/pilot`, `/automation/...`) redirect to the new pages.
+
+**Helpers on every page:** Ctrl+K (or ⌘K) opens quick search – type `#123`, `KI-4` or a page name. The **?** button explains the current page, the five stages and the terms used. The sun/moon button switches light/dark; the user menu also offers *Follow Windows*.
+
+**Remove a run from a known-issue group (L2):** on the known issue's incident table, *Remove from group* asks for a reason (audit log) and either handles the run on its own (it appears in My Work as "check the answer") or moves it to another open known issue of the same bot. A removed run is never grouped back into that issue; the old ticket's Users Affected is refreshed on the next Jira sync.
 
 ## Health checks
 Every 5 minutes, from the background worker: S3 (listing an empty prefix), AI-platform sign-in (cached token), Jira profile,

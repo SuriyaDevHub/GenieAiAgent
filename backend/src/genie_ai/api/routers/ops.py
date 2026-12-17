@@ -760,6 +760,16 @@ def reload_rules(user: User = Depends(current_user)) -> dict:
 
 
 
+@router.get("/incidents/{incident_id}/l2-suggestion/estimate")
+def l2_suggestion_estimate(incident_id: int) -> dict:
+    from genie_ai import l2_suggest
+
+    try:
+        return l2_suggest.incident_estimate(incident_id)
+    except l2_suggest.SuggestError as e:
+        raise HTTPException(404, str(e)) from e
+
+
 @router.post("/incidents/{incident_id}/l2-suggestion")
 def l2_suggestion(incident_id: int, force: bool = False, user: User = Depends(current_user)) -> dict:
     """The AI's fix / workaround suggestion for L2 (made automatically when an issue reaches L2; again on request)."""
