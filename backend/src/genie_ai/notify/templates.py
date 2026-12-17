@@ -77,12 +77,20 @@ def _p(text: str, style: str = "") -> str:
 
 
 def _header() -> str:
+    # Outlook (Word engine) ignores margin, inline-block and border-radius on spans,
+    # so every piece of the header is its own table cell with padding.
     env = get_settings().env
-    chip = (f'<span style="display:inline-block;margin-left:8px;padding:1px 7px;border:1px solid #ffffff;'
-            f'border-radius:3px;font-size:11px;font-weight:700;letter-spacing:.04em">{escape(env.upper())}</span>')
-    return (f'<tr><td style="background:{TOPBAR.get(env, BRAND)};color:#ffffff;padding:14px 20px;font-family:{FONT}">'
-            f'<span style="font-size:18px;font-weight:700;letter-spacing:.01em">{"" if env == "prod" else "[TEST] "}Genie Pulse</span>{chip}'
-            f'<span style="font-size:13px;opacity:.85;margin-left:10px">AI L1 Production Support</span></td></tr>')
+    title = f'{"" if env == "prod" else "[TEST] "}Genie Pulse'
+    chip = ("" if env == "prod" else
+            f'<td valign="middle" style="padding:0 0 0 10px"><table role="presentation" cellpadding="0" cellspacing="0">'
+            f'<tr><td style="border:1px solid #ffffff;padding:1px 7px;font-family:{FONT};font-size:11px;font-weight:700;'
+            f'color:#ffffff;letter-spacing:.04em">{escape(env.upper())}</td></tr></table></td>')
+    return (f'<tr><td bgcolor="{TOPBAR.get(env, BRAND)}" style="background:{TOPBAR.get(env, BRAND)};padding:14px 20px">'
+            f'<table role="presentation" cellpadding="0" cellspacing="0"><tr>'
+            f'<td valign="middle" style="font-family:{FONT};font-size:18px;font-weight:700;color:#ffffff">{escape(title)}</td>'
+            f'{chip}'
+            f'<td valign="middle" style="padding:0 0 0 12px;font-family:{FONT};font-size:13px;color:#e6ecf5">'
+            f'AI L1 Production Support</td></tr></table></td></tr>')
 
 
 def _status(e: Email) -> str:
@@ -95,10 +103,14 @@ def _status(e: Email) -> str:
 def _steps(e: Email) -> str:
     if not e.steps:
         return ""
+    # A fixed-size table cell renders the number badge in Outlook too (spans with
+    # width/height/border-radius collapse to a tiny box there).
     rows = "".join(
-        f'<tr><td valign="top" style="width:28px;padding:0 0 8px 0"><span style="display:inline-block;width:22px;'
-        f'height:22px;line-height:22px;border-radius:11px;background:{BRAND};color:#ffffff;text-align:center;'
-        f'font-size:12px;font-weight:700">{n}</span></td><td style="padding:2px 0 8px 6px;font-size:14px;color:{INK}">'
+        f'<tr><td valign="top" width="32" style="padding:0 10px 8px 0"><table role="presentation" cellpadding="0" '
+        f'cellspacing="0"><tr><td width="22" height="22" align="center" valign="middle" bgcolor="{BRAND}" '
+        f'style="width:22px;height:22px;background:{BRAND};color:#ffffff;font-family:{FONT};font-size:12px;'
+        f'font-weight:700;line-height:22px;text-align:center;border-radius:11px">{n}</td></tr></table></td>'
+        f'<td valign="top" style="padding:2px 0 8px 0;font-family:{FONT};font-size:14px;color:{INK}">'
         f'{escape(s)}</td></tr>' for n, s in enumerate(e.steps, 1))
     head = _p(e.steps_title, "font-weight:700") if e.steps_title else ""
     return head + f'<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 12px 0">{rows}</table>'
@@ -142,7 +154,7 @@ def _buttons(e: Email) -> str:
     cells = "".join(
         f'<td style="padding:0 8px 0 0"><table role="presentation" cellpadding="0" cellspacing="0"><tr>'
         f'<td bgcolor="{BRAND if n == 0 else "#ffffff"}" style="border:1px solid {BRAND};border-radius:4px">'
-        f'<a href="{escape(url)}" style="display:inline-block;padding:9px 16px;font-family:{FONT};font-size:13px;'
+        f'<a href="{escape(url)}" style="display:block;padding:9px 16px;border:0;font-family:{FONT};font-size:13px;'
         f'font-weight:600;text-decoration:none;color:{"#ffffff" if n == 0 else BRAND}">{escape(label)}</a>'
         f'</td></tr></table></td>' for n, (label, url) in enumerate(btns))
     return f'<table role="presentation" cellpadding="0" cellspacing="0" style="margin:4px 0 14px 0"><tr>{cells}</tr></table>'
