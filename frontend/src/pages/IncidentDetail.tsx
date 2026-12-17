@@ -109,7 +109,7 @@ export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { 
               </tbody></table>
             </div>
             {canAct && k && k.status !== "dismissed"
-              ? <MessageBar intent="info"><MessageBarBody>
+              ? <MessageBar intent="info" layout="multiline" style={{ marginBottom: 16 }}><MessageBarBody>
                   <b>Decided on the known issue.</b> This run is one of {k.runs} with the same root cause
                   (<Link to={`/incidents/known/${k.id}`}>KI-{k.id}</Link> · {KI_STATUS[k.status].label}). Confirm, raise the
                   Jira ticket and close it there once for all of them – not here one by one.

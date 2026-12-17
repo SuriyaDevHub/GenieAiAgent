@@ -652,3 +652,7 @@ dl.sugg dt { color: var(--muted); font-weight: 600; } dl.sugg dd { margin: 0; ov
 }
 .cc-left > .cc-grid.g-4 { margin-top: 16px; }
 @media (min-width: 1401px) and (max-width: 1799px) { .cc-left > .cc-grid.g-4 { grid-template-columns: 1fr 1fr; } }
+
+/* Message bars always wrap: a long single-line bar must never widen its column (and make the page scroll sideways) */
+.main .fui-MessageBar { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.main .fui-MessageBarBody { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
