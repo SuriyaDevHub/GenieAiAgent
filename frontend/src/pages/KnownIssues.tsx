@@ -550,6 +550,17 @@ function WhyGrouped({ k }: { k: KnownIssueDetail }) {
         <tr><th>Diagnosed as</th><td>{Object.entries(g.categories).map(([c, n]) => `${CATEGORY[c as keyof typeof CATEGORY]?.label ?? c} (${n})`).join(", ") || "–"}</td></tr>
         {g.extra_conditions > 0 && <tr><th>Extra conditions</th><td>{g.extra_conditions} condition(s) added by L2 (below)</td></tr>}
       </tbody></table>
+      {(k.by_task?.length ?? 0) > 0 && <>
+        <h4 style={{ marginBottom: 4 }}>By bot and task <Hint text="The same breakdown is in the Jira ticket's Users Affected section – as counts only, without user IDs." /></h4>
+        <div className="table-scroll"><table className="t"><thead><tr><th>Bot</th><th>Task</th><th>Users</th><th>Failed runs</th><th>First seen</th><th>Last seen</th></tr></thead><tbody>
+          {k.by_task!.map((r) => <tr key={`${r.bot}/${r.task}`}>
+            <td>{r.bot || "–"}</td><td>{r.task || "–"}</td>
+            <td title={r.users.join(", ")}>{r.user_count}</td><td>{r.runs}</td>
+            <td className="nowrap">{new Date(r.first).toLocaleString()}</td><td className="nowrap">{new Date(r.last).toLocaleString()}</td>
+          </tr>)}
+          {k.by_task!.length > 1 && <tr><th>Total</th><th>{k.by_task!.length} tasks</th><th>{k.users}</th><th>{k.runs}</th><td /><td /></tr>}
+        </tbody></table></div>
+      </>}
       {g.variants.length > 1 && <>
         <h4 style={{ marginBottom: 4 }}>Error texts in this group</h4>
         <table className="t"><thead><tr><th>Error</th><th>Runs</th></tr></thead><tbody>

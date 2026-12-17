@@ -257,6 +257,7 @@ export interface KnownIssueDetail extends KnownIssue {
   conditions?: import("../pages/MatchEditor").Match[];
   incidents: { id: number; created_at: string; task: string; state: string; source: string; title: string; user: string; log_available?: boolean }[];
   affected_users: { user: string; runs: number; last_seen: string; tasks: string[] }[];
+  by_task?: { bot: string; task: string; runs: number; user_count: number; users: string[]; first: string; last: string }[];
   user_ids_shown: boolean;
   fix_check: { waiting: number; rerun_ok: number; rerun_failed: number; no_rerun: number };
   jira: { status: string; assignee: boolean; resolution: string } | null;

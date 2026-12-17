@@ -252,3 +252,19 @@ written as "Genie support".
 click, shows the token estimate first, sends masked text, and its result is checked before L2 saves it.
 
 Built-in rule texts were reworded. Rules L2 never edited take the new wording once at startup; edited rules are left alone.
+
+## Users Affected in Jira: split by bot and task
+
+For a known issue ticket, **Users Affected** is a table with one row per bot and task (busiest first) and a **Total** row:
+
+| Bot | Task | Users | Failed runs | First seen | Last seen |
+|---|---|---|---|---|---|
+| IM | MF Task | 3 | 3 | … | … |
+| IM | DMDS Bond Set-up | 2 | 2 | … | … |
+| **Total** | **2 tasks** | **4** | **5** | … | … |
+
+- Counts only – user IDs stay in the console (known issue page → *Why these runs are grouped → By bot and task*).
+- A user who failed in two tasks is counted in each task row but once in the total; a note under the table says so.
+- The table is refreshed with the rest of the description (at most every 15 minutes per ticket).
+- Open tickets created before this change were refreshed once (`jira_users_by_task_v1`); closed tickets are not touched.
+- The "new ticket" email to the team lists the tasks with their user and run counts.

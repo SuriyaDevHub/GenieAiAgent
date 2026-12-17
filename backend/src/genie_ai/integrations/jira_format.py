@@ -124,20 +124,38 @@ class Member:
     created_at: datetime
     user_id: str
     task: str
+    bot: str = ""
+
+
+def by_task(members: list[Member]) -> list[dict]:
+    """Users and failed runs per bot and task, busiest first (counts only – no user IDs)."""
+    groups: dict[tuple[str, str], list[Member]] = {}
+    for m in members:
+        groups.setdefault((m.bot or "", m.task or ""), []).append(m)
+    rows = [{"bot": b, "task": t, "users": len({m.user_id for m in ms if m.user_id}), "runs": len(ms),
+             "first": min(m.created_at for m in ms), "last": max(m.created_at for m in ms)}
+            for (b, t), ms in groups.items()]
+    return sorted(rows, key=lambda r: (-r["runs"], -r["users"], r["bot"], r["task"]))
 
 
 def users_section(members: list[Member]) -> str:
     if not members:
         return "–"
     users = {m.user_id for m in members if m.user_id}
-    tasks = sorted({m.task for m in members if m.task})
     first, last = min(m.created_at for m in members), max(m.created_at for m in members)
+    rows = by_task(members)
     link = get_settings().console_base_url.rstrip("/")
-    return "\n".join([
-        "||Users||Failed runs||Task(s)||First seen||Last seen||",
-        f"|{len(users)}|{len(members)}|{', '.join(tasks) or '–'}|{first:%d %b %Y %H:%M}|{last:%d %b %Y %H:%M}|",
-        "_For privacy, user IDs are not shown in Jira. L2 can see them in the Genie Pulse console"
-        + (f": {link}/incidents" if link else "") + "._"])
+    lines = ["||Bot||Task||Users||Failed runs||First seen||Last seen||"]
+    lines += [f"|{r['bot'] or '–'}|{r['task'] or '–'}|{r['users']}|{r['runs']}|{r['first']:%d %b %Y %H:%M}|"
+              f"{r['last']:%d %b %Y %H:%M}|" for r in rows]
+    n_tasks = len({(r["bot"], r["task"]) for r in rows})
+    lines.append(f"|*Total*|*{n_tasks} task{'s' if n_tasks != 1 else ''}*|*{len(users)}*|*{len(members)}*|"
+                 f"{first:%d %b %Y %H:%M}|{last:%d %b %Y %H:%M}|")
+    if sum(r["users"] for r in rows) > len(users):
+        lines.append("_A user who failed in more than one task is counted in each task row but once in the total._")
+    lines.append("_For privacy, user IDs are not shown in Jira. L2 can see them in the Genie Pulse console"
+                 + (f": {link}/incidents" if link else "") + "._")
+    return "\n".join(lines)
 
 
 def logs_section(members: list[Member]) -> str:

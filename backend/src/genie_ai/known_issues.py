@@ -919,6 +919,15 @@ def get(ki_id: int, show_users: bool = False) -> dict:
         out["affected_users"] = sorted(({**e, "tasks": sorted(e["tasks"])} for e in per_user.values()),
                                        key=lambda e: -e["runs"])
         out["user_ids_shown"] = show_users
+        per_task: dict[tuple[str, str], dict] = {}
+        for i, u in rows:
+            e = per_task.setdefault((i.bot or k.bot or "", i.task or ""), {"bot": i.bot or k.bot or "", "task": i.task or "",
+                                    "runs": 0, "users": set(), "first": i.created_at, "last": i.created_at})
+            e["runs"] += 1
+            e["users"].add(who(u))
+            e["first"], e["last"] = min(e["first"], i.created_at), max(e["last"], i.created_at)
+        out["by_task"] = sorted(({**e, "user_count": len(e["users"]), "users": sorted(e["users"])} for e in per_task.values()),
+                                key=lambda e: (-e["runs"], -e["user_count"]))
         out["grouping"] = grouping(k, [i for i, _ in rows])
         out["l1_answers"] = l1_answers([i for i, _ in rows])
         out["reruns"] = rerun_summary(db, ki_id)

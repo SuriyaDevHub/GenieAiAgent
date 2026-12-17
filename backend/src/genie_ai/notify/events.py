@@ -167,6 +167,15 @@ def known_issue_matched(inc_id: int, ki_id: int) -> None:
             incident_id=inc_id, ref=key)
 
 
+def _task_split(rows) -> list[str]:
+    """'DMDS Bond Set-up (4 users, 9 runs)' per task, busiest first – counts only."""
+    per: dict[str, list] = {}
+    for r in rows:
+        per.setdefault(r[1] or "–", []).append(r)
+    out = sorted(per.items(), key=lambda kv: -len(kv[1]))
+    return [f"{t} ({len({x[3] for x in rs if x[3]})} user(s), {len(rs)} run(s))" for t, rs in out]
+
+
 @_safe
 def known_issue_ticket_raised(ki_id: int, key: str, regression_of: str = "", record: dict | None = None) -> None:
     """Prod Support: a Jira ticket was raised for a known issue (one ticket for many failures)."""
@@ -184,7 +193,7 @@ def known_issue_ticket_raised(ki_id: int, key: str, regression_of: str = "", rec
     category = next((r[2] for r in rows if r[2]), "")
     first = min((r[4] for r in rows if r[4]), default=None)
     subject, html = em.new_ticket_team(key=key, bot=", ".join(sorted({r[0] for r in rows if r[0]})),
-                                       tasks=sorted({r[1] for r in rows if r[1]}), title=title,
+                                       tasks=_task_split(rows), title=title,
                                        diagnosis=CATEGORY_LABEL.get(category, category), runs=len(rows),
                                        users=len({r[3] for r in rows if r[3]}),
                                        first_seen=f"{first:%d %b}" if first else "–",

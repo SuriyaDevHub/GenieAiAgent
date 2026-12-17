@@ -98,9 +98,9 @@ def members_for(incident_ids: list[int] | None = None, ki_id: int | None = None,
             conds.append(Incident.id.in_(select(TicketRequest.incident_id).where(TicketRequest.jira_key == jira_key)))
         if not conds:
             return []
-        rows = db.execute(select(Incident.id, Incident.created_at, Run.user_id, Incident.task)
+        rows = db.execute(select(Incident.id, Incident.created_at, Run.user_id, Incident.task, Incident.bot)
                           .join(Run, Run.run_id == Incident.run_id).where(or_(*conds))).all()
-    return [jf.Member(i, c, u or "", t or "") for i, c, u, t in rows]
+    return [jf.Member(i, c, u or "", t or "", b or "") for i, c, u, t, b in rows]
 
 
 CATEGORY_NAMES = {"EXTERNAL_DEPENDENCY": "System / API down", "ENVIRONMENT": "User's PC", "ACCESS": "Access",
@@ -167,7 +167,8 @@ def build_fields(inc: Incident, run: Run | None, tr: TicketRequest, preview: boo
     comments = tr.comments_masked if preview else jira_comments(tr.comments_raw)
     title = d.get("title") or inc.exception_type or "Bot failure"
     members = members_for([inc.id]) or [jf.Member(inc.id or 0, inc.created_at or utcnow(),
-                                                  getattr(tr, "user_id", "") or (run.user_id if run else ""), inc.task or "")]
+                                                  getattr(tr, "user_id", "") or (run.user_id if run else ""), inc.task or "",
+                                                  inc.bot or "")]
     sections = {"problem": _problem(inc, run, real, comments, unmask, preview),
                 "l1": _l1(inc), "users": jf.users_section(members), "logs": jf.logs_section(members)}
     fields: dict = {
@@ -569,6 +570,7 @@ def refresh_descriptions(force_key: str = "") -> dict:
     if not s.jira_enabled:
         return {"updated": 0}
     cutoff = utcnow() - timedelta(minutes=REFRESH_EVERY_MIN)
+    _mark_all_once()
     with session_scope() as db:
         q = select(JiraTicket).where(JiraTicket.layout == jf.LAYOUT, JiraTicket.status_category != "done")
         q = q.where(JiraTicket.key == force_key) if force_key else q.where(JiraTicket.desc_dirty.is_(True))
@@ -601,6 +603,28 @@ def refresh_descriptions(force_key: str = "") -> dict:
         except IntegrationError as e:
             log.warning("description refresh for %s failed: %s", key, e)
     return {"updated": updated, "commented": commented}
+
+
+USERS_LAYOUT_KEY = "jira_users_by_task_v1"
+
+
+def _mark_all_once() -> int:
+    """Once: every open ticket in the standard layout gets the per-task Users Affected table on the next refresh."""
+    from genie_ai.db import ControlSetting
+
+    with session_scope() as db:
+        if db.get(ControlSetting, USERS_LAYOUT_KEY) is not None:
+            return 0
+        n = 0
+        made_before = utcnow() - timedelta(minutes=5)  # tickets raised just now already have the new table
+        for t in db.scalars(select(JiraTicket).where(JiraTicket.layout == jf.LAYOUT, JiraTicket.status_category != "done")):
+            if t.created_at is not None and _aware(t.created_at) > made_before:
+                continue
+            t.desc_dirty, t.desc_updated_at = True, None
+            n += 1
+        db.add(ControlSetting(key=USERS_LAYOUT_KEY, value={"tickets": n}, updated_by="system"))
+        audit(db, "system", "jira.users_layout_refresh", "jira", "users-affected", tickets=n)
+        return n
 
 
 def _aware(dt):

@@ -22,7 +22,7 @@ def test_summary_and_labels():
 def test_users_are_counts_and_logs_are_links():
     m = _members(4, 2)
     u, logs = jf.users_section(m), jf.logs_section(m)
-    assert "|2|4|" in u and "90000000" not in u and "90000000" not in logs
+    assert "|*2*|*4*|" in u and "90000000" not in u and "90000000" not in logs
     assert logs.count("|INC-") == 4
     many = jf.logs_section(_members(60, 3))
     assert many.count("|INC-") == jf.MAX_LOG_LINES and "… and 10 more" in many
@@ -53,3 +53,33 @@ def test_changed_layout_is_never_overwritten():
     desc = jf.render({"problem": "P"}, "R-1")
     assert jf.merge(desc.replace("h3. Users Affected:", "Users:"), {"users": "x"}) is None
     assert jf.merge("free text written by L2", {"users": "x"}) is None
+
+
+def test_users_affected_split_by_bot_and_task():
+    t = datetime(2026, 12, 14, 9, 0, tzinfo=UTC)
+    m = [jf.Member(1, t, "90000001", "DMDS Bond Set-up", "IM"), jf.Member(2, t, "90000002", "DMDS Bond Set-up", "IM"),
+         jf.Member(3, t, "90000001", "DMDS Bond Set-up", "IM"), jf.Member(4, t, "90000001", "MF Task", "IM")]
+    u = jf.users_section(m)
+    lines = u.splitlines()
+    assert lines[0] == "||Bot||Task||Users||Failed runs||First seen||Last seen||"
+    assert lines[1].startswith("|IM|DMDS Bond Set-up|2|3|") and lines[2].startswith("|IM|MF Task|1|1|")  # busiest first
+    assert lines[3].startswith("|*Total*|*2 tasks*|*2*|*4*|")
+    assert "counted in each task row but once in the total" in u  # 90000001 is in both tasks
+    assert "9000000" not in u  # counts only
+
+
+def test_open_tickets_get_the_task_table_once():
+    from genie_ai.db import ControlSetting, JiraTicket, session_scope, utcnow
+    from genie_ai.integrations import jira
+
+    with session_scope() as s:
+        s.query(ControlSetting).filter(ControlSetting.key == jira.USERS_LAYOUT_KEY).delete()
+        s.add(JiraTicket(key="GIAT-T1", bot="IM", layout=jf.LAYOUT, status_category="indeterminate",
+                         created_at=utcnow() - timedelta(days=2), desc_updated_at=utcnow()))
+        s.add(JiraTicket(key="GIAT-T2", bot="IM", layout=jf.LAYOUT, status_category="done",
+                         created_at=utcnow() - timedelta(days=2)))
+    assert jira._mark_all_once() >= 1
+    with session_scope() as s:
+        t1, t2 = s.get(JiraTicket, "GIAT-T1"), s.get(JiraTicket, "GIAT-T2")
+        assert t1.desc_dirty and t1.desc_updated_at is None and not t2.desc_dirty  # closed tickets untouched
+    assert jira._mark_all_once() == 0  # once only
