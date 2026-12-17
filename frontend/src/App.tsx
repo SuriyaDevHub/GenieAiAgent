@@ -32,7 +32,7 @@ import AiSuggestions from "./pages/AiSuggestions";
 import Glossary from "./pages/Glossary";
 import { SectionHeader, SubPage } from "./pages/Section";
 import CommandCentre from "./pages/pulse/CommandCentre";
-import Health from "./pages/pulse/Health";
+import Health, { HealthOverview } from "./pages/pulse/Health";
 import TicketsSla from "./pages/pulse/TicketsSla";
 import Reruns from "./pages/pulse/Reruns";
 import CostDaily from "./pages/pulse/CostDaily";
@@ -41,7 +41,7 @@ import Platform from "./pages/pulse/Platform";
 import { HealthSnap } from "./api/pulse";
 import { Alert20Regular, ArrowDownload24Regular, BookDatabase24Regular, Bot24Regular, ChevronDown16Regular, DocumentBulletList24Regular, Home24Regular,
   Navigation24Regular, Search20Regular, Settings24Regular, TaskListLtr24Regular, Warning24Regular,
-  PlugConnected24Regular, HeartPulse24Regular, TicketDiagonal24Regular, DataBarVertical24Regular, ShieldCheckmark24Regular } from "@fluentui/react-icons";
+  HeartPulse24Regular, TicketDiagonal24Regular, DataBarVertical24Regular, ShieldCheckmark24Regular } from "@fluentui/react-icons";
 
 // The console's sections, grouped in three workspaces; each section holds a few tabs. Minimum roles match the server
 // (genie_ai/auth.py). Tab paths are kept from earlier versions (bookmarks, e-mail links); a section is active when one of its tabs is.
@@ -53,10 +53,9 @@ const SECTIONS: Section[] = [
   { group: "Operations", path: "/intake", label: "Intake & Pipeline", icon: <ArrowDownload24Regular />, purpose: "Fetch bot logs from S3, try a single log, and manage bots and tasks.",
     tabs: [{ path: "/intake/fetch", label: "Fetch logs", min: "admin" }, { path: "/intake/lab", label: "Try a log", min: "admin" },
            { path: "/intake/bots", label: "Bots & tasks", min: "admin" }] },
-  { group: "Operations", path: "/deps", label: "Dependency Health", icon: <PlugConnected24Regular />, purpose: "The systems the service and the bots depend on: connection checks, and outages L2 declares.",
-    tabs: [{ path: "/health/dependencies", label: "Connections", min: "viewer" }, { path: "/incidents/outages", label: "Systems & outages", min: "viewer" }] },
-  { group: "Operations", path: "/svc", label: "Service Health", icon: <HeartPulse24Regular />, purpose: "The parts of Genie Pulse itself – poller, worker, masker, triage, knowledge index, e-mail.",
-    tabs: [{ path: "/health/service", label: "Components", min: "viewer" }] },
+  { group: "Operations", path: "/system", label: "System Health", icon: <HeartPulse24Regular />, purpose: "Genie Pulse's own parts and the systems it connects to, checked every 5 minutes.",
+    tabs: [{ path: "/health", label: "Overview", min: "viewer" }, { path: "/health/service", label: "Service components", min: "viewer" },
+           { path: "/health/dependencies", label: "Connections", min: "viewer" }] },
   { group: "Incident Intelligence", path: "/incidents", label: "Incidents", icon: <Warning24Regular />, purpose: "Every failed bot run, its diagnosis and what happened next.", count: "incidents_open",
     tabs: [{ path: "/incidents", label: "All incidents", min: "viewer" }, { path: "/incidents/known", label: "Known issues", min: "viewer" }, { path: "/incidents/code-findings", label: "Code findings", min: "admin" }, { path: "/incidents/data-warnings", label: "Data warnings", min: "admin" }] },
   { group: "Incident Intelligence", path: "/requests", label: "L2 Review", icon: <TaskListLtr24Regular />, purpose: "Answers L2 should check, AI answers that worked and can be made permanent, tickets users asked for, and the e-mails sent.", count: "tickets_pending",
@@ -68,8 +67,9 @@ const SECTIONS: Section[] = [
   { group: "Incident Intelligence", path: "/kb", label: "Knowledge Index", icon: <BookDatabase24Regular />, purpose: "Past Jira tickets the AI learns from: import → review → build index → test.",
     tabs: [{ path: "/kb/imports", label: "1 · Import Jira", min: "manager" }, { path: "/kb/review", label: "2 · Review fixes", min: "admin" },
            { path: "/kb/index", label: "3 · Build index", min: "manager" }, { path: "/kb/search", label: "4 · Test search", min: "admin" }] },
-  { group: "Incident Intelligence", path: "/runbooks", label: "Runbooks", icon: <DocumentBulletList24Regular />, purpose: "What the service answers without AI (known-error rules) and what it tells the AI about the bot's own exceptions. Changes apply immediately.",
-    tabs: [{ path: "/intake/rules", label: "Known-error rules", min: "admin" }, { path: "/intake/glossary", label: "Exception glossary", min: "admin" }] },
+  { group: "Incident Intelligence", path: "/runbooks", label: "Runbooks", icon: <DocumentBulletList24Regular />, purpose: "What the service answers without AI: known-error rules, the bot's own exceptions, and the systems each task depends on (declare or end an outage here). Changes apply immediately.",
+    tabs: [{ path: "/intake/rules", label: "Known-error rules", min: "admin" }, { path: "/intake/glossary", label: "Exception glossary", min: "admin" },
+           { path: "/incidents/outages", label: "Systems & outages", min: "viewer" }] },
   { group: "Platform", path: "/metrics", label: "Metrics & Cost", icon: <DataBarVertical24Regular />, purpose: "How well the service answers, and what the AI costs.",
     tabs: [{ path: "/metrics", label: "Outcomes", min: "viewer" }, { path: "/metrics/cost", label: "Cost per day", min: "admin" }, { path: "/admin/usage", label: "AI usage & cost", min: "admin" }] },
   { group: "Platform", path: "/audit", label: "Audit & Logs", icon: <ShieldCheckmark24Regular />, purpose: "Who did what, and exactly what the AI was asked and answered.",
@@ -95,7 +95,7 @@ const MOVED: Record<string, string> = {
   "/intake": "/intake/fetch", "/lab": "/intake/lab", "/bots": "/intake/bots", "/integrations": "/admin/integrations",
   "/pilot": "/admin/pilot", "/users": "/admin/users", "/audit": "/admin/audit", "/kb": "/kb/imports", "/kb/documents": "/kb/review", "/admin": "/admin/integrations",
   "/requests": "/incidents/review", "/runbooks": "/intake/rules", "/automation": "/automation/reruns",
-  "/tickets": "/tickets/sla", "/health": "/health/service", "/deps": "/health/dependencies", "/svc": "/health/service",
+  "/tickets": "/tickets/sla", "/system": "/health", "/deps": "/health/dependencies", "/svc": "/health/service",
 };
 
 export default function App() {
@@ -207,12 +207,10 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
           <Route element={<SectionPage section={sec("/home")} />}>
             <Route path="/home" element={page("/home", <CommandCentre />)} />
           </Route>
-          <Route element={<SectionPage section={sec("/deps")} />}>
-            <Route path="/health/dependencies" element={page("/health/dependencies", <Health kind="dependency" />)} />
-            <Route path="/incidents/outages" element={page("/incidents/outages", <Outages />)} />
-          </Route>
-          <Route element={<SectionPage section={sec("/svc")} />}>
+          <Route element={<SectionPage section={sec("/system")} />}>
+            <Route path="/health" element={page("/health", <HealthOverview />)} />
             <Route path="/health/service" element={page("/health/service", <Health kind="component" />)} />
+            <Route path="/health/dependencies" element={page("/health/dependencies", <Health kind="dependency" />)} />
           </Route>
           <Route element={<SectionPage section={sec("/tickets")} />}>
             <Route path="/tickets/sla" element={page("/tickets/sla", <TicketsSla />)} />
@@ -255,6 +253,7 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
           <Route element={<SectionPage section={sec("/runbooks")} />}>
             <Route path="/intake/glossary" element={page("/intake/glossary", <Glossary />)} />
             <Route path="/intake/rules" element={page("/intake/rules", <Rules />)} />
+            <Route path="/incidents/outages" element={page("/incidents/outages", <Outages />)} />
           </Route>
           <Route element={<SectionPage section={sec("/automation")} />}>
             <Route path="/automation/reruns" element={page("/automation/reruns", <Reruns />)} />
@@ -282,7 +281,7 @@ function PulseChip() {
   const n = h.data.degraded.length;
   const tone = h.data.service === "down" || h.data.dependencies === "down" ? "down" : h.data.service === "warn" || n ? "warn" : "ok";
   return (
-    <NavLink to={n ? "/health/dependencies" : "/health/service"} className={`pulse-chip ${tone}`} title={n ? h.data.degraded.join(", ") : "All checks healthy"}>
+    <NavLink to="/health" className={`pulse-chip ${tone}`} title={n ? h.data.degraded.join(", ") : "All checks healthy"}>
       <span className={`hdot ${tone}`} aria-hidden />{svc}{n ? ` · ${n} connection${n > 1 ? "s" : ""} degraded` : ""}
     </NavLink>
   );

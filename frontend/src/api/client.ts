@@ -295,6 +295,7 @@ export interface CodeFinding {
   has_fix: boolean; in_kb: boolean;
 }
 export interface CodeFindingDetail extends CodeFinding {
+  ai_suggestion: L2Suggestion | null; ai_available: boolean; ai_estimate: { tokens: number; cost_usd: number };
   sample: string; l2_cause: string; l2_fix: string; updated_by: string; updated_at: string | null; signature: string;
   recent_runs: { run_id: string; task: string; count: number; seen_at: string; incident_id: number | null; user: string }[];
 }

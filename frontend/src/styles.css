@@ -425,3 +425,6 @@ details.prompt { border-top: 1px solid #eee; padding: 6px 0; } details.prompt su
 @media (max-width: 1300px) { .cc-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } .cc-grid.g-3 { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 900px) { .cc-grid.g-2-1, .cc-grid.g-1-1, .cc-grid.g-3 { grid-template-columns: 1fr; } .topbar .brand-sub { display: none; } }
 @media (max-width: 560px) { .cc-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pipe { flex-direction: column; align-items: stretch; } .pipe-node, .pipe-outs { flex: none; } .pipe-arrow { transform: rotate(90deg); flex-basis: 20px; } .stat-grid, .hgrid { grid-template-columns: 1fr; } }
+dl.sugg { display: grid; grid-template-columns: 220px 1fr; gap: 6px 14px; margin: 0 0 8px; font-size: 13px; }
+dl.sugg dt { color: var(--muted); font-weight: 600; } dl.sugg dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 640px) { dl.sugg { grid-template-columns: 1fr; } dl.sugg dd { margin-bottom: 6px; } }

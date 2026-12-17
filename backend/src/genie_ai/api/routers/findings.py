@@ -62,6 +62,19 @@ def update(fid: int, body: FindingIn, user: User = Depends(current_user)) -> dic
         raise HTTPException(400, str(e)) from e
 
 
+@router.post("/code-findings/{fid}/ai-suggestion")
+def ai_suggestion(fid: int, force: bool = False, user: User = Depends(current_user)) -> dict:
+    """AI advice on how to handle this finding – only on request; L2 decides what to keep."""
+    from genie_ai.l2_suggest import SuggestError, suggest_finding
+
+    try:
+        return suggest_finding(fid, user.id, force)
+    except KeyError:
+        raise HTTPException(404, "Code finding not found") from None
+    except SuggestError as e:
+        raise HTTPException(409, str(e)) from e
+
+
 @router.post("/code-findings/{fid}/jira")
 def raise_jira(fid: int, user: User = Depends(current_user)) -> dict:
     try:

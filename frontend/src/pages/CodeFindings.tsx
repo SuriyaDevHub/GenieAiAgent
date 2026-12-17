@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Dropdown, Field, Input, MessageBar, MessageBarBody, Option, Textarea } from "@fluentui/react-components";
-import { api, CodeFinding, CodeFindingDetail } from "../api/client";
+import { api, CodeFinding, CodeFindingDetail, L2Suggestion } from "../api/client";
 import { Empty, ErrorBar, JiraLink, Kpi, Masked } from "./common";
 
 const ST: Record<CodeFinding["status"], { label: string; color: "warning" | "danger" | "success" | "subtle" | "informative" }> = {
@@ -115,6 +115,8 @@ function FindingPage({ id, kind }: { id: number; kind: Kind }) {
   const done = () => { setDraft(null); qc.invalidateQueries({ queryKey: ["code-finding", id] }); qc.invalidateQueries({ queryKey: ["code-findings"] }); };
   const save = useMutation({ mutationFn: (b: object) => api.post<CodeFindingDetail>(`/code-findings/${id}`, b), onSuccess: done });
   const jira = useMutation({ mutationFn: () => api.post<CodeFindingDetail>(`/code-findings/${id}/jira`), onSuccess: done });
+  const ask = useMutation({ mutationFn: (force: boolean) => api.post<L2Suggestion>(`/code-findings/${id}/ai-suggestion${force ? "?force=true" : ""}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["code-finding", id] }) });
   const f = q.data;
   if (q.error) return <ErrorBar error={q.error} />;
   if (!f) return null;
@@ -156,6 +158,38 @@ function FindingPage({ id, kind }: { id: number; kind: Kind }) {
         </div>
         {f.updated_by && <p className="muted small">Last changed by {f.updated_by}{f.updated_at ? ` · ${when(f.updated_at)}` : ""}</p>}
         {jira.data?.jira_key && <MessageBar intent="success"><MessageBarBody>Raised <JiraLink k={jira.data.jira_key} /> (counts only, no user IDs).</MessageBarBody></MessageBar>}
+      </div>
+      <div className="card">
+        <div className="card-head"><h3 style={{ margin: 0 }}>AI suggestion</h3><Badge appearance="tint" color="warning">advice only – not verified</Badge></div>
+        <p className="muted small">
+          {kind === "data" ? "Ask the AI how to explain this input problem to the user, what they should correct, and an input check the bot team could add."
+            : "Ask the AI for the likely cause, a workaround Prod Support can use now, and a fix for the bot team."}
+          {" "}Only the masked warning, sample lines, counts and approved past fixes are sent – no user IDs. Nothing is kept until you save it in L2 notes.
+        </p>
+        <ErrorBar error={ask.error} />
+        {f.ai_suggestion ? (
+          <>
+            <dl className="sugg">
+              <dt>Likely cause</dt><dd><Masked text={f.ai_suggestion.likely_root_cause} /></dd>
+              <dt>{kind === "data" ? "Guidance for the user" : "Workaround (Prod Support, now)"}</dt><dd><Masked text={f.ai_suggestion.workaround || "–"} /></dd>
+              <dt>{kind === "data" ? "Input check the bot could add" : "Permanent fix (bot team)"}</dt><dd><Masked text={f.ai_suggestion.permanent_fix || "–"} /></dd>
+              {f.ai_suggestion.checks.length > 0 && <><dt>Check first</dt><dd><ul style={{ margin: 0, paddingLeft: 18 }}>{f.ai_suggestion.checks.map((c, x) => <li key={x}><Masked text={c} /></li>)}</ul></dd></>}
+            </dl>
+            <p className="muted small">Confidence {Math.round(f.ai_suggestion.confidence * 100)}% · {f.ai_suggestion.model} · {f.ai_suggestion.tokens} tokens · ${f.ai_suggestion.cost_usd.toFixed(4)} · {when(f.ai_suggestion.at)}</p>
+            <div className="row">
+              <Button appearance="primary" onClick={() => setDraft({ ...v, l2_cause: f.ai_suggestion!.likely_root_cause,
+                l2_fix: kind === "data" ? f.ai_suggestion!.workaround : [f.ai_suggestion!.workaround, f.ai_suggestion!.permanent_fix].filter(Boolean).join("\n\nPermanent fix: ") })}>
+                Use as draft in L2 notes</Button>
+              <Button disabled={ask.isPending} onClick={() => ask.mutate(true)}>{ask.isPending ? "Asking…" : "Ask again"}</Button>
+            </div>
+          </>
+        ) : (
+          <div className="row">
+            <Button appearance="primary" disabled={!f.ai_available || ask.isPending} onClick={() => ask.mutate(false)}>
+              {ask.isPending ? "Asking the AI…" : "Ask AI for a suggestion"}</Button>
+            <span className="muted small">{f.ai_available ? `About ${f.ai_estimate.tokens.toLocaleString()} tokens ≈ $${f.ai_estimate.cost_usd.toFixed(4)}` : "The AI is switched off in this environment"}</span>
+          </div>
+        )}
       </div>
       <div className="card">
         <h3 style={{ marginTop: 0 }}>Recent runs ({f.recent_runs.length})</h3>

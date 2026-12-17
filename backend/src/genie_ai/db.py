@@ -253,6 +253,7 @@ class CodeFinding(Base):
     kb_doc_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     updated_by: Mapped[str] = mapped_column(String(100), default="")
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ai_suggestion: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # on request by L2 – advice, never a fix
 
 
 class CodeFindingHit(Base):

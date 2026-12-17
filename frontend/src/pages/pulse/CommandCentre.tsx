@@ -143,7 +143,7 @@ export default function CommandCentre() {
 
       <div className="cc-grid g-1-1">
         <div className="card">
-          <div className="card-head"><h2>Service &amp; dependency health</h2><Link to="/health/dependencies" className="muted">Details →</Link></div>
+          <div className="card-head"><h2>Service &amp; dependency health</h2><Link to="/health" className="muted">System Health →</Link></div>
           {d && <div className="hgrid">{[...d.pipeline.slice(2), ...d.outputs].map((n) => (
             <div key={n.key} title={`${n.label}: ${STATUS_LABEL[n.status] ?? n.status}`}><i className={`sdot ${n.status}`} /><span><b>{n.label}</b> · {STATUS_LABEL[n.status] ?? n.status}</span></div>))}</div>}
         </div>

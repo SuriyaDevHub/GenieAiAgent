@@ -113,8 +113,16 @@ def get(fid: int, show_users: bool = False) -> dict:
         if f is None:
             raise KeyError(fid)
         out = _row(s, f, show_users)
+        from genie_ai.config import get_settings
+        from genie_ai.l2_suggest import MAX_OUT
+
+        st = get_settings()
+        est = 1500 + MAX_OUT  # typical prompt + the answer cap
         out.update(sample=f.sample, l2_cause=f.l2_cause, l2_fix=f.l2_fix, updated_by=f.updated_by,
-                   updated_at=f.updated_at, signature=f.signature)
+                   updated_at=f.updated_at, signature=f.signature, ai_suggestion=f.ai_suggestion,
+                   ai_available=st.llm_provider != "none",
+                   ai_estimate={"tokens": est, "cost_usd": round(1500 / 1e6 * st.llm_price_in_per_1m
+                                                                 + MAX_OUT / 1e6 * st.llm_price_out_per_1m, 5)})
         hits = list(s.scalars(select(CodeFindingHit).where(CodeFindingHit.finding_id == fid)
                               .order_by(CodeFindingHit.seen_at.desc()).limit(50)))
         names: dict[str, str] = {}
