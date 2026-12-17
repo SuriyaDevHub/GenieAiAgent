@@ -396,3 +396,206 @@ def platform() -> dict:
                        "llm_daily_token_cap": s.llm_daily_token_cap},
             "role_groups": s.role_groups, "settings": values, "prompts": prompts,
             "note": "Read-only. Settings change in .env / the service definition and need a restart."}
+
+
+# ---------------------------------------------------------------- command centre
+
+ANSWER_GROUP = {"dependency": "outage", "known_issue": "known", "verified": "rule", "rule": "rule", "kb": "kb",
+                "history": "kb", "ai_reuse": "ai", "ai": "ai"}
+LEARN_ACTIONS = {
+    "verified_answer.approved": "L2 approved an answer – reused for the same error at no AI cost",
+    "ai_suggestion.approved": "A proven AI answer became a permanent rule",
+    "kb.group.approved": "L2 approved a knowledge-base fix",
+    "kb.index.activated": "A new knowledge-base index went live",
+    "code_finding.updated": "L2 noted a cause / fix on a code finding or data warning",
+}
+
+
+def _pct_change(cur: float, prev: float) -> float | None:
+    if not prev:
+        return None
+    return round((cur - prev) / prev * 100)
+
+
+@router.get("/pulse/command-centre")
+def command_centre(user: User = Depends(current_user)) -> dict:
+    """Everything the Command Centre shows, from real data only (no AI calls)."""
+    from genie_ai.db import CodeFinding, CodeFindingHit
+    from genie_ai.db import TicketRequest as TR
+
+    now = utcnow()
+    wk, wk2, d30 = now - timedelta(days=7), now - timedelta(days=14), now - timedelta(days=30)
+    with session_scope() as s:
+        rows = list(s.execute(select(Incident.id, Incident.created_at, Incident.source, Incident.category,
+                                     Incident.state, Incident.closed_at, Incident.outcome)
+                              .where(Incident.created_at >= wk2)))
+
+        def aware(t):
+            return t if t is None or t.tzinfo else t.replace(tzinfo=now.tzinfo)
+
+        cur = [r for r in rows if aware(r.created_at) >= wk]
+        prev = [r for r in rows if aware(r.created_at) < wk]
+
+        def stats(xs):
+            resolved = [r for r in xs if r.state in ("RESOLVED", "CLOSED") and r.closed_at]
+            auto = [r for r in xs if r.state == "RESOLVED" and (r.outcome or {}).get("result") in ("success", "clean_run")]
+            hours = [(aware(r.closed_at) - aware(r.created_at)).total_seconds() / 3600 for r in resolved]
+            return {"intake": len(xs), "auto_resolved": len(auto),
+                    "in_triage": sum(1 for r in xs if r.state == "DIAGNOSED"),
+                    "l2": sum(1 for r in xs if r.state in L2_STATES),
+                    "avg_hours": round(sum(hours) / len(hours), 1) if hours else None,
+                    "rate": round(len(resolved) / len(xs) * 100) if xs else None}
+
+        c, p = stats(cur), stats(prev)
+        open_now = dict(s.execute(select(Incident.state, func.count(Incident.id))
+                                  .where(Incident.state.in_(OPEN_STATES)).group_by(Incident.state)).all())
+        kpis = [
+            {"key": "intake", "label": "Incident intake", "value": c["intake"], "unit": "", "trend": _pct_change(c["intake"], p["intake"]),
+             "good": "down", "to": "/incidents", "hint": "Failed runs diagnosed in the last 7 days (trend: vs the 7 days before)"},
+            {"key": "auto", "label": "Resolved by L1", "value": c["auto_resolved"], "unit": "",
+             "trend": _pct_change(c["auto_resolved"], p["auto_resolved"]), "good": "up", "to": "/automation/reruns",
+             "hint": "Incidents of the last 7 days fixed by the L1 resolution – the user's rerun worked"},
+            {"key": "triage", "label": "In triage", "value": open_now.get("DIAGNOSED", 0), "unit": "", "trend": None,
+             "good": "down", "to": "/incidents/review", "hint": "Diagnosed now, waiting for L2 to check the answer"},
+            {"key": "l2", "label": "L2 escalations", "value": sum(open_now.get(x, 0) for x in L2_STATES), "unit": "",
+             "trend": None, "good": "down", "to": "/tickets/sla", "hint": "Open now: rerun failed, ticket requested or with L2"},
+            {"key": "mttr", "label": "Avg time to resolve", "value": c["avg_hours"], "unit": "h",
+             "trend": _pct_change(c["avg_hours"] or 0, p["avg_hours"] or 0) if c["avg_hours"] is not None else None,
+             "good": "down", "to": "/metrics", "hint": "Average hours from diagnosis to resolved/closed, last 7 days"},
+            {"key": "rate", "label": "Resolution rate", "value": c["rate"], "unit": "%",
+             "trend": (c["rate"] - p["rate"]) if c["rate"] is not None and p["rate"] is not None else None, "trend_unit": "pt",
+             "good": "up", "to": "/metrics", "hint": "Share of the last 7 days' incidents resolved or closed"},
+        ]
+        days = [(now - timedelta(days=i)).date() for i in range(6, -1, -1)]
+        trend = []
+        for d in days:
+            day_rows = [r for r in cur if aware(r.created_at).date() == d]
+            g: dict[str, int] = {}
+            for r in day_rows:
+                k = ANSWER_GROUP.get(r.source, "none")
+                g[k] = g.get(k, 0) + 1
+            trend.append({"day": d.isoformat(), "total": len(day_rows), **g,
+                          "resolved": sum(1 for r in rows if r.closed_at and aware(r.closed_at).date() == d
+                                          and r.state in ("RESOLVED", "CLOSED"))})
+        cats: dict[str, int] = {}
+        for r in cur:
+            cats[r.category] = cats.get(r.category, 0) + 1
+        active = [{"id": i.id, "bot": i.bot, "task": i.task or "", "category": i.category, "state": i.state,
+                   "title": (i.decision or {}).get("title", "") or i.error_message[:120], "created_at": i.created_at,
+                   "known_issue_id": i.known_issue_id}
+                  for i in s.scalars(select(Incident).where(Incident.state.in_(OPEN_STATES))
+                                     .order_by(Incident.created_at.desc()).limit(8))]
+
+        # ── recommended actions (rules only – no AI) ──
+        actions: list[dict] = []
+
+        def act(prio, tone, text, to, button):
+            actions.append({"prio": prio, "tone": tone, "text": text, "to": to, "button": button})
+
+        for d in s.scalars(select(DependencyIncident).where(DependencyIncident.state.in_(("OPEN", "SUSPECTED")))):
+            act(1, "bad", f"{d.dependency} looks down – {d.affected_runs} run(s) affected. Confirm the outage so users get one notice.",
+                "/incidents/outages", "Review outage")
+        for k in s.scalars(select(KnownIssue).where(KnownIssue.status.in_(("regression", "testing_failed", "closed_not_fixed")))):
+            act(1, "bad", f"KI-{k.id} {k.title[:60]} came back or failed testing – decide: reopen or raise a new ticket.",
+                f"/incidents/known/{k.id}", "Decide")
+        for k in s.scalars(select(KnownIssue).where(KnownIssue.status.in_(("l1_resolved", "reruns_ok", "ready_to_close")))):
+            act(2, "good", f"KI-{k.id}: every affected user reran OK – close it{' and move ' + k.jira_key + ' to Done' if k.jira_key else ''}.",
+                f"/incidents/known/{k.id}", "Close")
+        proposed = list(s.scalars(select(KnownIssue).where(KnownIssue.status == "proposed").order_by(KnownIssue.last_seen.desc())))
+        for k in proposed[:3]:
+            act(3, "warn", f"KI-{k.id}: runs grouped as one issue ({k.title[:60]}) – confirm the grouping and the L1 resolution.",
+                f"/incidents/known/{k.id}", "Confirm")
+        n = int(s.scalar(select(func.count(TR.id)).where(TR.status.in_(("pending", "failed")))) or 0)
+        if n:
+            act(2, "warn", f"{n} ticket request(s) waiting for L2.", "/incidents/review", "Review")
+        n = int(s.scalar(select(func.count(AiSuggestion.id)).where(AiSuggestion.status == "pending")) or 0)
+        if n:
+            act(3, "info", f"{n} AI answer(s) proven by a successful rerun – approve as a permanent rule (no AI cost next time).",
+                "/incidents/suggestions", "Approve")
+        board = sla.board(days=30)
+        for t in board["tickets"]:
+            if t["status_category"] != "done" and "breached" in (t["pickup"]["state"], t["update"]["state"]):
+                act(1, "bad", f"{t['key']} has breached its SLA (pick-up 2 h / update 1 business day).", "/tickets/sla", "Open SLA")
+            elif t["status_category"] != "done" and "at_risk" in (t["pickup"]["state"], t["update"]["state"]):
+                act(2, "warn", f"{t['key']} is close to its SLA limit.", "/tickets/sla", "Open SLA")
+        hits = dict(s.execute(select(CodeFindingHit.finding_id, func.count(CodeFindingHit.id))
+                              .where(CodeFindingHit.seen_at >= wk).group_by(CodeFindingHit.finding_id)).all())
+        findings = {f.id: f for f in s.scalars(select(CodeFinding).where(CodeFinding.id.in_(list(hits) or [0])))}
+        for fid, cnt in sorted(hits.items(), key=lambda x: -x[1]):
+            f = findings.get(fid)
+            if f and (f.kind or "code") == "data" and not f.l2_fix and cnt >= 3 and f.status != "ignored":
+                act(3, "warn", f"Data warning seen in {cnt} runs this week ({f.message[:60]}) – add guidance for users.",
+                    f"/incidents/data-warnings/{f.id}", "Add guidance")
+        n_new = int(s.scalar(select(func.count(CodeFinding.id)).where(CodeFinding.status == "new",
+                                                                      (CodeFinding.kind == "code") | CodeFinding.kind.is_(None))) or 0)
+        if n_new:
+            act(4, "info", f"{n_new} new code finding(s) for the developers to look at.", "/incidents/code-findings", "Review")
+        actions.sort(key=lambda a: a["prio"])
+
+        # ── automation opportunities (repeat problems worth a permanent fix) ──
+        opp: list[dict] = []
+        ki_counts = dict(s.execute(select(Incident.known_issue_id, func.count(Incident.id))
+                                   .where(Incident.created_at >= d30, Incident.known_issue_id.is_not(None))
+                                   .group_by(Incident.known_issue_id)).all())
+        kis = {k.id: k for k in s.scalars(select(KnownIssue).where(KnownIssue.id.in_(list(ki_counts) or [0])))}
+        for kid, cnt in sorted(ki_counts.items(), key=lambda x: -x[1])[:3]:
+            k = kis.get(kid)
+            if k and cnt >= 2:
+                opp.append({"kind": "Known issue", "ref": f"KI-{k.id}", "title": k.title[:90], "count": cnt,
+                            "idea": "Repeats – a bot change (retry, check, clearer message) would stop it", "to": f"/incidents/known/{k.id}"})
+        hits30 = dict(s.execute(select(CodeFindingHit.finding_id, func.count(CodeFindingHit.id))
+                                .where(CodeFindingHit.seen_at >= d30).group_by(CodeFindingHit.finding_id)).all())
+        f30 = {f.id: f for f in s.scalars(select(CodeFinding).where(CodeFinding.id.in_(list(hits30) or [0])))}
+        for fid, cnt in sorted(hits30.items(), key=lambda x: -x[1])[:6]:
+            f = f30.get(fid)
+            if not f or f.status in ("fixed", "ignored") or cnt < 2:
+                continue
+            data = (f.kind or "code") == "data"
+            opp.append({"kind": "Data warning" if data else "Code finding", "ref": f"{'DW' if data else 'CF'}-{f.id}",
+                        "title": f.message[:90], "count": cnt,
+                        "idea": "Validate the input file before the run starts" if data else "Fix in the bot code",
+                        "to": f"/incidents/{'data-warnings' if data else 'code-findings'}/{f.id}"})
+        opp.sort(key=lambda o: -o["count"])
+
+        learn = [{"at": a.at, "text": LEARN_ACTIONS[a.action], "by": a.actor}
+                 for a in s.scalars(select(AuditLog).where(AuditLog.action.in_(list(LEARN_ACTIONS)))
+                                    .order_by(AuditLog.at.desc()).limit(6))]
+        ai_today = s.execute(select(func.count(AiCall.id), func.coalesce(func.avg(AiCall.latency_ms), 0),
+                                    func.coalesce(func.sum(AiCall.tokens_in + AiCall.tokens_out), 0))
+                             .where(AiCall.at >= now - timedelta(hours=24))).one()
+        ai_failed = int(s.scalar(select(func.count(AiCall.id)).where(AiCall.at >= now - timedelta(hours=24),
+                                                                    AiCall.ok.is_(False))) or 0)
+        cost = float(s.scalar(select(func.coalesce(func.sum(TokenUsage.cost_usd), 0.0))
+                              .where(TokenUsage.at >= now - timedelta(hours=24))) or 0)
+    snap = health.snapshot()
+    st = {i["name"]: i["status"] for i in snap.get("components", []) + snap.get("connections", [])}
+    sv = get_settings()
+
+    def worst(*names):
+        xs = [st.get(n, "unknown") for n in names]
+        for level in ("down", "warn", "ok", "off"):
+            if level in xs:
+                return level
+        return "unknown"
+
+    pipeline = [
+        {"key": "desktops", "label": "User desktops", "sub": "Genie Bot tasks", "status": "ok"},
+        {"key": "guard", "label": "GenieGuard", "sub": "not built yet", "status": "planned"},
+        {"key": "s3", "label": "AWS S3", "sub": "bot logs · service bucket", "status": worst("s3_logs", "s3_service")},
+        {"key": "pulse", "label": "Genie Pulse", "sub": "mask → triage → decide",
+         "status": worst("intake_poller", "worker", "masker", "triage", "kb_index", "outbox")},
+    ]
+    outputs = [
+        {"key": "jira", "label": "Jira", "sub": "tickets", "status": st.get("jira", "unknown") if sv.jira_enabled else "off"},
+        {"key": "email", "label": "Exchange", "sub": "emails", "status": st.get("email", "unknown")},
+        {"key": "ai", "label": "AI platform", "sub": "GPT · embeddings", "status": worst("ai_signin", "llm", "embeddings")},
+        {"key": "auth", "label": "Genie Auth / SSO", "sub": "passkeys · sign-in", "status": worst("genie_auth", "sso")},
+    ]
+    return {"kpis": kpis, "trend": trend, "categories": [{"category": k, "count": v} for k, v in
+                                                          sorted(cats.items(), key=lambda x: -x[1])],
+            "active": active, "actions": actions[:8], "opportunities": opp[:6], "learnings": learn,
+            "sla": board["summary"] | {"targets": board["targets"]},
+            "ai": {"calls": int(ai_today[0]), "avg_latency_ms": round(float(ai_today[1] or 0)), "tokens": int(ai_today[2] or 0),
+                   "failed": ai_failed, "cost_usd": round(cost, 4)},
+            "pipeline": pipeline, "outputs": outputs,
+            "service": snap.get("service", "unknown"), "dependencies": snap.get("dependencies", "unknown")}

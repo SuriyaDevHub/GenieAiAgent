@@ -36,7 +36,7 @@ POLICY: list[tuple[set[str], re.Pattern[str], str]] = [
     ({"GET"}, re.compile(r"^/incidents/\d+/log$"), "admin"),  # original log with personal data: L2 and managers
     ({"GET"}, re.compile(r"^/(dependencies|usage/summary|bots)$"), "viewer"),
     ({"GET"}, re.compile(r"^/known-issues(/\d+)?$"), "viewer"),
-    ({"GET"}, re.compile(r"^/(pulse/(health|overview)|incidents/\d+/journey)$"), "viewer"),
+    ({"GET"}, re.compile(r"^/(pulse/(health|overview|command-centre)|incidents/\d+/journey)$"), "viewer"),
     ({"GET"}, re.compile(r"^/pulse/(sla|reruns|metrics)$"), "admin"),
     ({"POST"}, re.compile(r"^/pulse/health/check$"), "admin"),
     # manager (default): /pulse/ai-calls (masked prompts – every view audited), /pulse/platform, PUT /pulse/sla/targets
