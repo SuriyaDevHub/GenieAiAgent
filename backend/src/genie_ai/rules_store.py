@@ -425,7 +425,7 @@ def draft_rule(inc, answer: dict | None = None) -> dict:
 
 
 # ── plain-language wording of the built-in texts (once per text version) ───────────────
-TEXTS_KEY = "knowledge_texts_v2"
+TEXTS_KEY = "knowledge_texts_v3"  # bump when the YAML user texts are reworded
 
 
 def refresh_unedited_texts(settings: Settings) -> int:
@@ -436,7 +436,8 @@ def refresh_unedited_texts(settings: Settings) -> int:
         if s.get(ControlSetting, TEXTS_KEY) is not None:
             return 0
         yaml_rules = {str(r.get("id")): _rule_from_yaml(r) for r in _yaml(settings.config_dir / "rules.yaml") if r.get("id")}
-        for row in s.scalars(select(RuleDef).where(RuleDef.version == 1, RuleDef.updated_by == "system")):
+        # never edited by L2 = still written by "system" (seeded, or reworded by an earlier text version)
+        for row in s.scalars(select(RuleDef).where(RuleDef.updated_by == "system")):
             new = yaml_rules.get(row.id)
             if not new:
                 continue

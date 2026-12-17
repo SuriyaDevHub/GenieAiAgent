@@ -34,11 +34,8 @@ DEFAULT_TEXT = {
     "ACCESS": ("Your login or access was not accepted",
                "The application did not accept the login, or a permission is missing."),
     "DATA": ("There is a problem with the input", "The bot found a problem in the input file or its values."),
-    "BOT_DEFECT": ("The bot needs a fix",
-                   "The bot ran into a problem it cannot handle. A ticket is ready for Genie support – add any "
-                   "comments and submit it."),
-    "UNKNOWN": ("We could not find the cause",
-                "We could not find the cause automatically. Please check the prepared ticket and submit it."),
+    "BOT_DEFECT": ("The bot needs a fix", "The bot ran into a problem it cannot handle by itself."),
+    "UNKNOWN": ("We could not find the cause", "The bot stopped and we could not find the cause automatically."),
 }
 # plain steps per category – used when an answer's own wording is too technical for a Business Ops user
 DEFAULT_STEPS = {
@@ -47,9 +44,13 @@ DEFAULT_STEPS = {
     "ACCESS": ["Check you can log in to the application yourself", "Reset your password or ask for access if needed",
                "Rerun the task"],
     "DATA": ["Check the input file for missing or wrong values", "Fix the file and rerun the task"],
-    "BOT_DEFECT": ["Check the prepared ticket and submit it"],
-    "UNKNOWN": ["Check the prepared ticket and submit it"],
+    "BOT_DEFECT": ["Nothing to do – Genie support has already been told automatically",
+                   "Don't run this task again until you get the email saying it is fixed"],
+    "UNKNOWN": ["Nothing to do – Genie support has already been told automatically"],
 }
+# a declared / detected outage: the user waits for the "back" email (they are told when it ends)
+OUTAGE_STEPS = ["Nothing to do – Genie support already knows this system is down",
+                "Don't run this task again until you get the email saying the system is back"]
 TICKET_CATEGORIES = {"BOT_DEFECT", "UNKNOWN"}
 log = logging.getLogger(__name__)
 
@@ -172,6 +173,15 @@ class TriageEngine:
         plain text of the error type; L2's own rule / outage texts are only flagged for L2 to fix."""
         from genie_ai import plain_language
 
+        ai = d.source in ("ai", "ai_reuse")
+        if ai:  # the AI never decides what the user has to do about things the service already does
+            msg, steps, n = plain_language.strip_asks(d.message, d.user_steps)
+            if n:
+                d.message = msg or DEFAULT_TEXT.get(d.category, DEFAULT_TEXT["UNKNOWN"])[1]
+                d.user_steps = steps
+                d.notes.append(f"{n} step(s) removed – they asked the user to report the problem or send details")
+            if d.category == "BOT_DEFECT" or not d.user_steps:
+                d.user_steps = list(DEFAULT_STEPS.get(d.category, DEFAULT_STEPS["UNKNOWN"]))
         try:
             r = plain_language.check(d.message, d.user_steps)
         except Exception as e:  # noqa: BLE001 – never block a diagnosis on the wording check
@@ -270,7 +280,7 @@ class TriageEngine:
             category="EXTERNAL_DEPENDENCY", source="dependency", verified=True, confidence=1.0,
             title=f"{dep.name} is not available – not a bot problem",
             message=message,
-            user_steps=dep.user_steps or ["No action needed – we will tell you when it is back"],
+            user_steps=dep.user_steps or list(OUTAGE_STEPS),
             rule_id=rule.id if rule else "", owner=dep.owner_team, dependency=dep, dependency_incident_id=di_id,
             rerun_safe=True, notes=[f"dependency: {why}"],
         )
@@ -460,7 +470,7 @@ class TriageEngine:
         title, msg = DEFAULT_TEXT["UNKNOWN"]
         last = notes[-1] if notes else ""
         return Decision(category="UNKNOWN", source="none", verified=False, confidence=0.0, title=title, message=msg,
-                        user_steps=["Review the prepared ticket and submit it"], similar=similar, notes=notes,
+                        user_steps=list(DEFAULT_STEPS["UNKNOWN"]), similar=similar, notes=notes,
                         trace=[f"AI: {last}"] if last and not last.startswith("KB not available") else ["AI: no answer"])
 
     def _llm_context(self, inp: TriageInput, similar: list[dict]) -> dict:

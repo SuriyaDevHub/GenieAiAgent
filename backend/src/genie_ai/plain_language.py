@@ -100,6 +100,18 @@ TERMS: dict[str, str] = {
 CODE_RE = re.compile(r"(\b[A-Z][a-z]+(?:\.[A-Z][A-Za-z]+){1,}\b|\b0x[0-9a-f]+\b|\bline \d+\b|\.cs\b|\(\d{3}\)|\bHTTP ?\d{3}\b"
                      r"|\b[45]\d\d\b(?= error| status| response)|[A-Za-z]:\\|<[A-Z_]+_\d+>)")
 SENT_RE = re.compile(r"(?<=[.!?])\s+")
+# Genie Pulse already has the log, the error and the run details and tells Genie support itself, so a user is never
+# asked to report the problem, contact anyone, raise a ticket or send details. (An optional comment on the ticket
+# request is offered by the "What happens next" text, not as a step.)
+ASK_RE = re.compile(
+    r"\breport (?:this|it|the (?:issue|problem|error|failure))\b"
+    r"|\breport\b.{0,40}\bto (?:the )?(?:genie|support|it|helpdesk|help desk|service desk|team)\b"
+    r"|\b(?:contact|call|e-?mail|message|inform|notify|reach out to|get in touch with|escalate to)\b.{0,30}"
+    r"\b(?:support|helpdesk|help desk|service desk|it team|the team|genie team|l2|administrator|admin)\b"
+    r"|\b(?:raise|log|open|create|submit|file)\b (?:a |an |the )?(?:new )?(?:support )?(?:ticket|incident|request|case)\b"
+    r"|\b(?:provide|send|share|attach|forward|include|give|supply)\b.{0,40}"
+    r"\b(?:details?|logs?|screenshots?|input|steps|information|info|error messages?|files?)\b"
+    r"|\bsteps (?:leading to|to reproduce)\b", re.I)
 DEFAULT_ALLOWED = ["ICON", "Fidessa", "Excel", "Outlook", "Chrome", "Edge", "Windows", "GenieGuard", "Genie",
                    "Bloomberg", "Pricing service"]
 
@@ -186,6 +198,11 @@ def check(message: str = "", steps: list[str] | None = None, *, allowed: list[st
     terms = {**TERMS, **(extra_terms() if terms is None else terms)}
     text = " ".join([message, *steps])
     hints = _term_hits(text, terms, allowed)
+    for part in [*SENT_RE.split(message.strip()), *steps]:
+        if part and ASK_RE.search(part):
+            hints.append({"kind": "ask", "word": part[:40], "suggest": "",
+                          "hint": f"'{part[:60]}' asks the user to report or send something – Genie Pulse already "
+                                  "has the details and tells Genie support itself. Leave it out."})
     stripped = text
     for a in allowed:
         stripped = re.sub(rf"\b{re.escape(a)}\b", " ", stripped)
@@ -205,6 +222,14 @@ def check(message: str = "", steps: list[str] | None = None, *, allowed: list[st
     return {"ok": not hints, "hints": hints}
 
 
+def strip_asks(message: str, steps: list[str]) -> tuple[str, list[str], int]:
+    """Drop sentences and steps that ask the user to report the problem or send details. Returns the rest + count."""
+    sents = [x for x in SENT_RE.split((message or "").strip()) if x]
+    keep = [x for x in sents if not ASK_RE.search(x)]
+    kept_steps = [x for x in (steps or []) if not ASK_RE.search(x)]
+    return " ".join(keep), kept_steps, (len(sents) - len(keep)) + (len(steps or []) - len(kept_steps))
+
+
 def owner_text(category: str) -> str:
     return OWNER_TEXT.get(category, OWNER_TEXT["UNKNOWN"])
 
@@ -218,7 +243,8 @@ def next_text(*, category: str, source: str, rerun_safe: bool, write_step: bool,
         return ("Some records may already have been created. Check them before you rerun, "
                 "or ask Genie support to check for you.")
     if category in ("BOT_DEFECT", "UNKNOWN") or ticket:
-        return "Genie support will look into it. You will get an email when there is an update."
+        return ("Genie support is looking into it. You will get an email when it is fixed. "
+                "Want to add something, like how urgent it is? Raise a ticket and add a comment – this is optional.")
     return "Rerun the task. If it fails again, Genie support is told automatically."
 
 

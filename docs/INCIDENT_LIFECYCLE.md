@@ -253,6 +253,26 @@ click, shows the token estimate first, sends masked text, and its result is chec
 
 Built-in rule texts were reworded. Rules L2 never edited take the new wording once at startup; edited rules are left alone.
 
+### Users are never asked to report or send details
+
+Genie Pulse already has the log, the error, the last step and the run details, and Genie support sees every incident
+in My Work. So no user message asks the user to report the problem, contact support, raise a ticket, or send logs,
+screenshots, input or steps.
+
+- The AI is told this in its instructions. Steps it still writes that ask for it are **removed automatically**; the
+  incident shows L2 "N step(s) removed – they asked the user to report the problem or send details".
+- The plain-language check flags the same phrases in rules, KB texts and known-issue workarounds as you type
+  (Runbooks → User wording lists any saved text that fails).
+- **Bot fault (BOT_DEFECT):** steps are always "Nothing to do – Genie support has already been told automatically" and
+  "Don't run this task again until you get the email saying it is fixed".
+- **Declared or detected outage:** "Nothing to do – Genie support already knows this system is down" and "Don't run
+  this task again until you get the email saying the system is back" (unless the system has its own steps).
+- **Cause not found:** "Nothing to do – Genie support has already been told automatically".
+- **What happens next** for bot faults and unknown causes: "Genie support is looking into it. You will get an email
+  when it is fixed. Want to add something, like how urgent it is? Raise a ticket and add a comment – this is optional."
+- Built-in rules L2 never edited take the new steps once at startup; rules L2 changed are left alone. Messages users
+  already received are not changed.
+
 ## Users Affected in Jira: split by bot and task
 
 For a known issue ticket, **Users Affected** is a table with one row per bot and task (busiest first) and a **Total** row:

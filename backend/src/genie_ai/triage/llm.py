@@ -48,6 +48,10 @@ Rules:
   error numbers, class or file names). Application names users know (ICON, Excel, Fidessa) are fine.
   Good: "ICON did not respond, so the bot stopped." Bad: "HTTP 503 from ICON API – System.Net.WebException".
   Put all technical detail only in technical_summary and likely_cause.
+- Genie Pulse already has the log, the error and the run details, and tells Genie support by itself. Never ask the
+  user to report the problem, contact support or anyone else, raise a ticket, or send logs, screenshots, input files,
+  details or steps. user_steps are only things the user can do themselves (close a file, correct the input, run the
+  task again). If there is nothing they can do (a bot fault), give no steps.
 - Only recommend a rerun if the cause is temporary or the user can fix it first.
 - If unsure, use UNKNOWN with low confidence.
 - <genie_glossary>, when present, is written by the Genie bot team: what their own (custom) exception types mean and

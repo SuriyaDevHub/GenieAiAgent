@@ -101,5 +101,5 @@
   category: BOT_DEFECT
   title: The bot needs a fix
   message: The bot ran into a problem it cannot handle. The Genie team needs to fix the bot.
-  user_steps: ["Check the prepared ticket and submit it"]
+  user_steps: ["Nothing to do – Genie support has already been told automatically", "Don't run this task again until you get the email saying it is fixed"]
   rerun_safe: false

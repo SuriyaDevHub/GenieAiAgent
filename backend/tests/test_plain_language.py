@@ -61,3 +61,35 @@ def test_kb_user_text_must_be_plain():
     with pytest.raises(KbError, match="too technical"):
         clean_user_text("COM exception in interop", ["Restart the server"])
     assert clean_user_text(None, None) is None
+
+
+def test_users_are_never_asked_to_report_or_send_details(client):
+    """Genie Pulse already has the log and tells Genie support itself – an AI answer that asks the user to report the
+    problem or send details loses those steps; a bot fault gets the standard 'nothing to do / don't rerun' steps."""
+    from genie_ai import plain_language
+    from genie_ai.triage.engine import DEFAULT_STEPS, Decision, TriageEngine
+
+    r = plain_language.check("The bot stopped.", ["Report this issue to the Genie Bot support team.",
+                                                  "Provide details of the input and steps leading to the failure."])
+    assert [h["kind"] for h in r["hints"]].count("ask") == 2
+    assert plain_language.check("", ["Close the file in Excel and rerun the task",
+                                     "Ask your manager for access"])["ok"]
+
+    d = Decision(category="BOT_DEFECT", source="ai", title="Bot stopped",
+                 message="The bot stopped while processing Bloomberg data. Please contact support.",
+                 user_steps=["Report this issue to the Genie Bot support team.",
+                             "Provide details of the input and steps leading to the failure.",
+                             "Wait for a fix before rerunning the bot."])
+    TriageEngine._plain(None, d, None)  # type: ignore[arg-type]
+    assert d.message == "The bot stopped while processing Bloomberg data."
+    assert d.user_steps == DEFAULT_STEPS["BOT_DEFECT"]
+    assert any("3 step(s) removed" in n for n in d.notes)
+
+    d = Decision(category="DATA", source="ai", title="Input", message="A value in the input file is missing.",
+                 user_steps=["Fill in the missing price in the input file", "Send the corrected file to support",
+                             "Rerun the task"])
+    TriageEngine._plain(None, d, None)  # type: ignore[arg-type]
+    assert d.user_steps == ["Fill in the missing price in the input file", "Rerun the task"]
+
+    nxt = plain_language.next_text(category="BOT_DEFECT", source="ai", rerun_safe=False, write_step=False, ticket=True)
+    assert "optional" in nxt and "email" in nxt

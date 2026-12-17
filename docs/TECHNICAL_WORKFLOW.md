@@ -268,7 +268,7 @@ The first rules come from the historical Jira export (one-time LLM-assisted rule
 | ENVIRONMENT | "Something on your PC stopped the bot: …" + 2–3 steps | Offered / auto (verified + no write step) | Only if repeats ≥ 2 runs | Daily summary | – |
 | ACCESS | "Your ICON login was rejected – reset password / request role (link)" | After user action | No | Daily summary | – |
 | DATA | "The input file has a problem: column X missing" | After user fixes input | No | Daily summary | – |
-| BOT_DEFECT | "This is a Genie bot problem. A ticket is ready – add any comments and submit." | No auto-rerun | Yes (after user submit; unattended: auto) | Ticket in L2 queue + Teams | – |
+| BOT_DEFECT | "The bot ran into a problem it cannot handle by itself." Steps: nothing to do – Genie support is told automatically; don't rerun until the "fixed" email. Optional comment via Raise ticket. | No auto-rerun | Yes (after user submit; unattended: auto) | Ticket in L2 queue + Teams | – |
 | UNKNOWN | "We couldn't identify the cause. Please review and submit the ticket." | Offered only if verified-safe | Yes | Ticket | – |
 
 All user texts are short, non-technical, and state **whose problem it is**, **what happens next**
