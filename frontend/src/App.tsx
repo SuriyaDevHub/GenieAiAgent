@@ -58,7 +58,7 @@ const SECTIONS: Section[] = [
   { group: "Operations", path: "/svc", label: "Service Health", icon: <HeartPulse24Regular />, purpose: "The parts of Genie Pulse itself – poller, worker, masker, triage, knowledge index, e-mail.",
     tabs: [{ path: "/health/service", label: "Components", min: "viewer" }] },
   { group: "Incident Intelligence", path: "/incidents", label: "Incidents", icon: <Warning24Regular />, purpose: "Every failed bot run, its diagnosis and what happened next.", count: "incidents_open",
-    tabs: [{ path: "/incidents", label: "All incidents", min: "viewer" }, { path: "/incidents/known", label: "Known issues", min: "viewer" }, { path: "/incidents/code-findings", label: "Code findings", min: "admin" }] },
+    tabs: [{ path: "/incidents", label: "All incidents", min: "viewer" }, { path: "/incidents/known", label: "Known issues", min: "viewer" }, { path: "/incidents/code-findings", label: "Code findings", min: "admin" }, { path: "/incidents/data-warnings", label: "Data warnings", min: "admin" }] },
   { group: "Incident Intelligence", path: "/requests", label: "L2 Review", icon: <TaskListLtr24Regular />, purpose: "Answers L2 should check, AI answers that worked and can be made permanent, tickets users asked for, and the e-mails sent.", count: "tickets_pending",
     tabs: [{ path: "/incidents/review", label: "Needs review", min: "admin" }, { path: "/incidents/suggestions", label: "AI suggestions", min: "admin" }, { path: "/incidents/notifications", label: "Notifications", min: "admin" }] },
   { group: "Incident Intelligence", path: "/tickets", label: "Tickets & SLA", icon: <TicketDiagonal24Regular />, purpose: "Jira tickets the service raised: picked up within 2 hours, closed or updated within 1 business day.",
@@ -229,8 +229,10 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
           <Route element={<SectionPage section={sec("/incidents")} />}>
             <Route path="/incidents/known" element={page("/incidents/known", <KnownIssues />)} />
             <Route path="/incidents/code-findings" element={page("/incidents/code-findings", <CodeFindings />)} />
+            <Route path="/incidents/data-warnings" element={page("/incidents/data-warnings", <CodeFindings kind="data" />)} />
           </Route>
           <Route path="/incidents/code-findings/:id" element={page("/incidents/code-findings", <CodeFindings />)} />
+          <Route path="/incidents/data-warnings/:id" element={page("/incidents/data-warnings", <CodeFindings kind="data" />)} />
           <Route path="/incidents" element={page("/incidents", <Incidents />)} />
           <Route path="/incidents/:id" element={page("/incidents", <Incidents />)} />
           <Route path="/incidents/known/:id" element={page("/incidents/known", <KnownIssues />)} />

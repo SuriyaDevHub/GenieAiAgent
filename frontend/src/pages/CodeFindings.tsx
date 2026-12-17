@@ -11,28 +11,48 @@ const ST: Record<CodeFinding["status"], { label: string; color: "warning" | "dan
 };
 const when = (t: string) => new Date(t).toLocaleString();
 
-/** [WARN] lines: code issues that did not stop the run. L2 only – never shown to users. */
-export default function CodeFindings() {
+type Kind = "code" | "data";
+const KIND: Record<Kind, { title: string; base: string; prefix: string; badge: JSX.Element }> = {
+  code: { title: "Code findings", base: "/incidents/code-findings", prefix: "CF",
+    badge: <Badge appearance="tint" color="informative">For developers</Badge> },
+  data: { title: "Data warnings", base: "/incidents/data-warnings", prefix: "DW",
+    badge: <Badge appearance="tint" color="warning">Input data – bot continued</Badge> },
+};
+
+/** [WARNING] lines that did not stop the run. code = for developers; data = [WARNING] [DATA] input problems. L2 only. */
+export default function CodeFindings({ kind = "code" }: { kind?: Kind }) {
   const { id } = useParams();
-  return id ? <FindingPage id={Number(id)} /> : <FindingList />;
+  return id ? <FindingPage id={Number(id)} kind={kind} /> : <FindingList kind={kind} />;
 }
 
-function FindingList() {
+function FindingList({ kind }: { kind: Kind }) {
   const [status, setStatus] = useState("open");
-  const q = useQuery({ queryKey: ["code-findings", status], refetchInterval: 30000,
-    queryFn: () => api.get<{ items: CodeFinding[]; counts: Record<string, number> }>(`/code-findings?status=${status}`) });
+  const K = KIND[kind];
+  const q = useQuery({ queryKey: ["code-findings", kind, status], refetchInterval: 30000,
+    queryFn: () => api.get<{ items: CodeFinding[]; counts: Record<string, number> }>(`/code-findings?status=${status}&kind=${kind}`) });
   const items = q.data?.items ?? [];
   const c = q.data?.counts ?? {};
   const label = { open: "Open (new + acknowledged)", new: "New", acknowledged: "Acknowledged", fixed: "Fixed", ignored: "Ignored", all: "All" } as Record<string, string>;
   return (
+    <>
     <div className="card">
-      <h2 style={{ marginTop: 0 }}>Code findings</h2>
-      <p className="muted">
-        Lines logged as <span className="mono">[WARN]</span> / <span className="mono">[WARNING]</span>: code issues that did not
-        stop the bot run. They are never shown to users and never raise an incident. Each warning type per bot is one finding –
-        note the cause and fix, raise one Jira ticket for the bot team, or ignore it. A cause and fix you save is used as an
-        approved knowledge-base answer for users from the next index build.
-      </p>
+      <div className="row"><h2 style={{ margin: 0 }}>{K.title}</h2>{K.badge}</div>
+      {kind === "code" ? (
+        <p className="muted">
+          Lines logged as <span className="mono">[WARN]</span> / <span className="mono">[WARNING]</span>: code issues that did not
+          stop the bot run. They are never shown to users and never raise an incident. Each warning type per bot is one finding –
+          note the cause and fix, raise one Jira ticket for the bot team, or ignore it. A cause and fix you save is used as an
+          approved knowledge-base answer for users from the next index build.
+        </p>
+      ) : (
+        <p className="muted">
+          Lines logged as <span className="mono">[WARNING] [DATA]</span> (e.g. duplicate ISINs): problems in the user's input that
+          the bot carried on with. The run is not an incident and the user is not emailed – if they come back about the output,
+          you can tell them from here. If the run later failed, the incident shows these warnings as a likely cause. Guidance you
+          save (e.g. "remove the duplicate ISINs and rerun") becomes an approved knowledge-base answer. Values such as ISINs are
+          masked; only counts are kept.
+        </p>
+      )}
       <ErrorBar error={q.error} />
       <div className="row" style={{ margin: "12px 0" }}>
         <Kpi label="New" value={c.new ?? 0} /><Kpi label="Acknowledged" value={c.acknowledged ?? 0} />
@@ -44,24 +64,51 @@ function FindingList() {
         </Field>
       </div>
       <table className="t">
-        <thead><tr><th>#</th><th>Status</th><th>Bot / tasks</th><th>Warning</th><th>Times</th><th>Runs</th><th>Users</th><th>Jira</th><th>Last seen</th></tr></thead>
+        <thead><tr><th>#</th><th>Status</th><th>Bot / tasks</th><th>Warning</th><th>Times</th><th>Runs</th><th>Users</th>{kind === "code" && <th>Jira</th>}<th>Last seen</th></tr></thead>
         <tbody>{items.map((f) => (
           <tr key={f.id}>
-            <td><Link to={`/incidents/code-findings/${f.id}`}>CF-{f.id}</Link></td>
+            <td><Link to={`${K.base}/${f.id}`}>{K.prefix}-{f.id}</Link></td>
             <td><Badge color={ST[f.status].color}>{ST[f.status].label}</Badge>{f.in_kb && <div><Badge appearance="outline" color="success">in KB</Badge></div>}</td>
             <td>{f.bot}<div className="muted">{f.tasks.join(", ") || "–"}</div></td>
-            <td className="mono"><Link to={`/incidents/code-findings/${f.id}`}><Masked text={f.message} /></Link></td>
+            <td className="mono"><Link to={`${K.base}/${f.id}`}><Masked text={f.message} /></Link></td>
             <td>{f.occurrences}</td><td>{f.runs}</td><td>{f.users}</td>
-            <td><JiraLink k={f.jira_key} /></td><td>{when(f.last_seen)}</td>
+            {kind === "code" && <td><JiraLink k={f.jira_key} /></td>}<td>{when(f.last_seen)}</td>
           </tr>))}
         </tbody>
       </table>
-      {!items.length && q.data && <Empty title="No code findings here">Runs that log [WARN] lines appear here automatically.</Empty>}
+      {!items.length && q.data && <Empty title={`No ${K.title.toLowerCase()} here`}>
+        {kind === "code" ? "Runs that log [WARN] lines appear here automatically." : "Runs that log [WARNING] [DATA] lines appear here automatically."}
+      </Empty>}
+    </div>
+    {kind === "data" && <Keywords />}
+    </>
+  );
+}
+
+function Keywords() {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["dw-keywords"], queryFn: () => api.get<{ keywords: string[]; defaults: string[] }>("/data-warnings/keywords") });
+  const [text, setText] = useState<string | null>(null);
+  const save = useMutation({ mutationFn: (k: string[]) => api.post("/data-warnings/keywords", { keywords: k }),
+    onSuccess: () => { setText(null); qc.invalidateQueries({ queryKey: ["dw-keywords"] }); } });
+  const v = text ?? (q.data?.keywords ?? []).join("\n");
+  return (
+    <div className="card">
+      <h3 style={{ marginTop: 0 }}>Keywords for older logs</h3>
+      <p className="muted small">Logs written before the Genie team added the <span className="mono">[DATA]</span> tag: a <span className="mono">[WARNING]</span> line
+        containing one of these words is treated as a data warning, not a code finding. One per line; applies to logs processed from now on.</p>
+      <ErrorBar error={q.error ?? save.error} />
+      <Field label="Keywords"><Textarea rows={6} value={v} onChange={(_, d) => setText(d.value)} /></Field>
+      <div className="row" style={{ marginTop: 8 }}>
+        <Button appearance="primary" disabled={text === null || save.isPending} onClick={() => save.mutate(v.split("\n").map((x) => x.trim()).filter(Boolean))}>Save keywords</Button>
+        <Button onClick={() => setText((q.data?.defaults ?? []).join("\n"))}>Reset to defaults</Button>
+      </div>
     </div>
   );
 }
 
-function FindingPage({ id }: { id: number }) {
+function FindingPage({ id, kind }: { id: number; kind: Kind }) {
+  const K = KIND[kind];
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["code-finding", id], queryFn: () => api.get<CodeFindingDetail>(`/code-findings/${id}`) });
   const [draft, setDraft] = useState<{ l2_cause: string; l2_fix: string; fixed_in: string; jira_key: string } | null>(null);
@@ -74,17 +121,17 @@ function FindingPage({ id }: { id: number }) {
   const v = draft ?? { l2_cause: f.l2_cause, l2_fix: f.l2_fix, fixed_in: f.fixed_in, jira_key: f.jira_key };
   return (
     <>
-      <div className="row" style={{ marginBottom: 8 }}><Link to="/incidents/code-findings">← Code findings</Link></div>
+      <div className="row" style={{ marginBottom: 8 }}><Link to={K.base}>← {K.title}</Link></div>
       <div className="card">
         <div className="row">
-          <h2 style={{ margin: 0 }}>CF-{f.id} · {f.bot}</h2>
+          <h2 style={{ margin: 0 }}>{K.prefix}-{f.id} · {f.bot}</h2>{K.badge}
           <Badge color={ST[f.status].color}>{ST[f.status].label}</Badge>
           {f.in_kb && <Badge appearance="outline" color="success">approved KB answer</Badge>}
         </div>
         <p className="mono"><Masked text={f.message} /></p>
         <div className="row">
           <Kpi label="Times logged" value={f.occurrences} /><Kpi label="Runs" value={f.runs} /><Kpi label="Users" value={f.users} />
-          <Kpi label="Tasks" value={f.tasks.length} /><Kpi label="Jira" value={<JiraLink k={f.jira_key} className="" />} />
+          <Kpi label="Tasks" value={f.tasks.length} />{kind === "code" && <Kpi label="Jira" value={<JiraLink k={f.jira_key} className="" />} />}
         </div>
         <p className="muted">First seen {when(f.first_seen)} · last seen {when(f.last_seen)}{f.tasks.length ? ` · tasks: ${f.tasks.join(", ")}` : ""}</p>
         <h4 style={{ marginBottom: 4 }}>Sample (masked)</h4>
@@ -95,17 +142,17 @@ function FindingPage({ id }: { id: number }) {
         <p className="muted small">Saved text is masked. A fix saved here becomes an approved knowledge-base answer (in the next index build), so users hitting a matching error get it.</p>
         <ErrorBar error={save.error ?? jira.error} />
         <Field label="Cause"><Textarea value={v.l2_cause} onChange={(_, d) => setDraft({ ...v, l2_cause: d.value })} /></Field>
-        <Field label="Fix / workaround"><Textarea value={v.l2_fix} onChange={(_, d) => setDraft({ ...v, l2_fix: d.value })} /></Field>
-        <div className="row">
+        <Field label={kind === "data" ? "Guidance for the user (what to correct in the input)" : "Fix / workaround"}><Textarea value={v.l2_fix} onChange={(_, d) => setDraft({ ...v, l2_fix: d.value })} /></Field>
+        {kind === "code" && <div className="row">
           <Field label="Fixed in bot version"><Input value={v.fixed_in} onChange={(_, d) => setDraft({ ...v, fixed_in: d.value })} /></Field>
           <Field label="Jira key (raised by hand)"><Input value={v.jira_key} onChange={(_, d) => setDraft({ ...v, jira_key: d.value })} /></Field>
-        </div>
+        </div>}
         <div className="row" style={{ marginTop: 8 }}>
           <Button appearance="primary" disabled={!draft || save.isPending} onClick={() => save.mutate(v)}>Save notes</Button>
           {f.status !== "acknowledged" && <Button onClick={() => save.mutate({ status: "acknowledged" })}>Acknowledge</Button>}
-          {f.status !== "fixed" && <Button onClick={() => save.mutate({ status: "fixed" })}>Mark fixed</Button>}
+          {f.status !== "fixed" && <Button onClick={() => save.mutate({ status: "fixed" })}>{kind === "data" ? "Mark handled" : "Mark fixed"}</Button>}
           {f.status !== "ignored" && <Button onClick={() => save.mutate({ status: "ignored" })}>Ignore (noise)</Button>}
-          {!f.jira_key && <Button disabled={jira.isPending} onClick={() => jira.mutate()}>{jira.isPending ? "Raising…" : "Raise Jira ticket for the bot team"}</Button>}
+          {kind === "code" && !f.jira_key && <Button disabled={jira.isPending} onClick={() => jira.mutate()}>{jira.isPending ? "Raising…" : "Raise Jira ticket for the bot team"}</Button>}
         </div>
         {f.updated_by && <p className="muted small">Last changed by {f.updated_by}{f.updated_at ? ` · ${when(f.updated_at)}` : ""}</p>}
         {jira.data?.jira_key && <MessageBar intent="success"><MessageBarBody>Raised <JiraLink k={jira.data.jira_key} /> (counts only, no user IDs).</MessageBarBody></MessageBar>}

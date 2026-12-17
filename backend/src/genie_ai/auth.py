@@ -56,6 +56,8 @@ POLICY: list[tuple[set[str], re.Pattern[str], str]] = [
     ({"GET"}, re.compile(r"^/known-issues/testing-settings$"), "admin"),
     ({"GET"}, re.compile(r"^/code-findings(/\d+)?$"), "admin"),
     ({"POST"}, re.compile(r"^/code-findings/\d+(/jira)?$"), "admin"),
+    ({"GET"}, re.compile(r"^/data-warnings/keywords$"), "admin"),
+    ({"POST"}, re.compile(r"^/data-warnings/keywords$"), "admin"),
     ({"POST"}, re.compile(r"^/incidents/\d+/rerun-log$"), "admin"),
     ({"POST"}, re.compile(r"^/incidents/\d+/known-issue$"), "admin"),
     ({"POST"}, re.compile(r"^/ticket-requests/\d+(/jira)?$"), "admin"),

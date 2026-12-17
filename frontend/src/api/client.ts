@@ -203,6 +203,7 @@ export interface IncidentDetail extends IncidentSummary {
               l2_suggestion?: L2Suggestion; l2_suggestion_error?: string;
               partial?: { completed: boolean; failed_items: number; error_kinds: number } };
   evidence: { masking_counts: Record<string, number>; groups: IncidentGroup[]; breadcrumbs: string[];
+              data_warnings?: { count: number; items: { message: string; count: number }[]; user_hint: string } | null;
               error_text: string; log_excerpt: { line: number; ts: string; level: string; text: string }[];
               similar: { jira_key: string; score: number; band: string; summary: string; tier?: string; fix?: string }[];
               notes: string[]; technical_summary: string;
@@ -289,7 +290,7 @@ export interface L2Suggestion {
 }
 
 export interface CodeFinding {
-  id: number; bot: string; message: string; status: "new" | "acknowledged" | "fixed" | "ignored"; occurrences: number;
+  id: number; kind: "code" | "data"; bot: string; message: string; status: "new" | "acknowledged" | "fixed" | "ignored"; occurrences: number;
   runs: number; users: number; tasks: string[]; first_seen: string; last_seen: string; jira_key: string; fixed_in: string;
   has_fix: boolean; in_kb: boolean;
 }

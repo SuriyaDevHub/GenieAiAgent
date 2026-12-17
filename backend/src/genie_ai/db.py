@@ -241,6 +241,8 @@ class CodeFinding(Base):
     message: Mapped[str] = mapped_column(Text, default="")  # masked, normalised
     sample: Mapped[str] = mapped_column(Text, default="")  # masked first line(s) of one occurrence
     status: Mapped[str] = mapped_column(String(20), default="new")  # new | acknowledged | fixed | ignored
+    # code = [WARNING] code issue (for developers) | data = [WARNING] [DATA] input problem the bot carried on with
+    kind: Mapped[str | None] = mapped_column(String(10), nullable=True, default="code", index=True)
     occurrences: Mapped[int] = mapped_column(Integer, default=0)
     first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

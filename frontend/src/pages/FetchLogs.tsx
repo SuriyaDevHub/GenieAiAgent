@@ -6,10 +6,10 @@ import { api } from "../api/client";
 import { CATEGORY, SOURCE } from "./catalog";
 import { BotTaskPicker, ErrorBar, Kpi } from "./common";
 
-interface TaskScan { bot: string; task: string; found: number; new: number; processed: number; no_error: number; failed: number; enabled: boolean }
+interface TaskScan { bot: string; task: string; found: number; new: number; processed: number; no_error: number; data_warnings?: number; failed: number; enabled: boolean }
 interface Scan {
   date_from: string; date_to: string; mode: "range" | "recent"; folders: number; unmatched: number; tasks: TaskScan[];
-  totals: { found: number; new: number; processed: number; no_error: number; failed: number };
+  totals: { found: number; new: number; processed: number; no_error: number; data_warnings?: number; failed: number };
   diagnostics?: { prefix: string; folders_checked: string[]; folders_total: number; files_listed: number; outside_dates: number;
                  unmatched_examples: string[]; top_level_folders: string[]; flat_listing?: boolean; raw_key_examples?: string[];
                  store?: { type: string; bucket: string; key_prefix: string; endpoint: string } };
@@ -99,6 +99,7 @@ export default function FetchLogs() {
             <Kpi label="New – not processed yet" value={s.totals.new} />
             <Kpi label="Processed (incident created)" value={s.totals.processed} />
             <Kpi label="No error in the log" value={s.totals.no_error} />
+            <Kpi label="…of which with data warnings" value={s.totals.data_warnings ?? 0} />
             <Kpi label="Failed to process" value={s.totals.failed} />
             <Kpi label="File name not recognised" value={s.unmatched} />
           </div>
@@ -116,7 +117,8 @@ export default function FetchLogs() {
                   <td>{t.bot}</td>
                   <td>{t.task || <i className="muted">no task folder</i>}{!t.enabled && <> <Badge size="small" color="subtle">switched off</Badge></>}</td>
                   <td className="n">{t.found}</td><td className="n"><b>{t.new}</b></td><td className="n">{t.processed}</td>
-                  <td className="n">{t.no_error}</td><td className="n">{t.failed ? <span className="bad">{t.failed}</span> : 0}</td>
+                  <td className="n">{t.no_error}{t.data_warnings ? <> <Link to="/incidents/data-warnings" title="Finished, but the input had problems"><Badge size="small" color="warning">{t.data_warnings} data</Badge></Link></> : null}</td>
+                  <td className="n">{t.failed ? <span className="bad">{t.failed}</span> : 0}</td>
                   <td className="actions">
                     <Tooltip content={t.enabled ? "Process this task's new logs" : "Switched off in Bots & tasks"} relationship="label">
                       <Button size="small" disabled={!t.enabled || !t.new || running || process.isPending}

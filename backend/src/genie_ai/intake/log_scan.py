@@ -155,7 +155,7 @@ def scan(d_from: date, d_to: date, bot: str | None = None, task: str | None = No
     rows: dict[tuple[str, str], dict] = {}
     for obj, lk in found:
         r = rows.setdefault((lk.bot, lk.task), {"bot": lk.bot, "task": lk.task, "found": 0, "new": 0, "processed": 0,
-                                                 "no_error": 0, "failed": 0,
+                                                 "no_error": 0, "data_warnings": 0, "failed": 0,
                                                  "enabled": bot_tasks.is_enabled(lk.bot, lk.task)})
         r["found"] += 1
         st = states.get(obj.key)
@@ -165,6 +165,8 @@ def scan(d_from: date, d_to: date, bot: str | None = None, task: str | None = No
             r["processed"] += 1
         elif st.status == "skipped":
             r["no_error"] += 1
+            if (st.error or "").startswith("completed with"):
+                r["data_warnings"] += 1  # finished, but the input had problems (shown under Data warnings)
         else:
             r["failed"] += 1
     tasks = sorted(rows.values(), key=lambda r: (r["bot"].lower(), r["task"].lower()))
@@ -173,7 +175,8 @@ def scan(d_from: date, d_to: date, bot: str | None = None, task: str | None = No
     cost = tokens * 0.8 / 1e6 * s.llm_price_in_per_1m + tokens * 0.2 / 1e6 * s.llm_price_out_per_1m
     return {"date_from": d_from.isoformat(), "date_to": d_to.isoformat(), "mode": s.scan_mode,
             "folders": folders, "unmatched": unmatched, "tasks": tasks, "diagnostics": diag,
-            "totals": {k: sum(r[k] for r in tasks) for k in ("found", "new", "processed", "no_error", "failed")},
+            "totals": {k: sum(r[k] for r in tasks) for k in ("found", "new", "processed", "no_error", "data_warnings",
+                                                                  "failed")},
             "estimate": {"new_logs": new, "max_ai_calls": new, "max_tokens": tokens, "max_cost_usd": round(cost, 4),
                          "note": "upper bound – logs matched by rules, outages or past answers use no tokens"},
             "limit": s.intake_process_limit}

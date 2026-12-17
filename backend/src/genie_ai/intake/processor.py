@@ -72,6 +72,26 @@ def _str(meta: dict, key: str, limit: int = 200) -> str:
     return "" if v is None else str(v)[:limit]
 
 
+
+def _data_warning_note(outcome) -> dict | None:
+    """[WARNING] [DATA] lines logged before the first error: the input is a likely cause (text is already masked)."""
+    if not outcome.data_warnings or not outcome.errors:
+        return None
+    from genie_ai.intake.log_outcome import strip_data_tag
+
+    first_err = min((r.line_no for r in outcome.errors), default=None)
+    before = [r for r in outcome.data_warnings if first_err is None or r.line_no < first_err]
+    if not before:
+        return None
+    kinds: dict[str, int] = {}
+    for r in before:
+        msg = strip_data_tag(r.message).strip()[:200]
+        kinds[msg] = kinds.get(msg, 0) + 1
+    top = sorted(kinds.items(), key=lambda kv: -kv[1])[:5]
+    return {"count": len(before), "items": [{"message": m, "count": n} for m, n in top],
+            "user_hint": f"Your input also had problems before the failure ({top[0][0]}) – please check the input "
+                         "file or values, then run the task again."}
+
 def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "guard", source_key: str = "",
                 store: ObjectStore | None = None, engine: TriageEngine | None = None) -> Incident:
     """Idempotent: a run that was already processed returns its existing incident."""
@@ -173,11 +193,17 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
         status_doc["title"] = f"Partly completed – {status_doc.get('title', '')}".strip(" –")[:200]
         status_doc["message"] = (f"The bot run finished, but {n} item(s) reported an error and were not processed. "
                                  + status_doc.get("message", "")).strip()
+    data_note = _data_warning_note(outcome)
+    if data_note:  # input problems logged before the failure: point the user at the input first
+        status_doc["data_warnings"] = data_note
+        status_doc["message"] = (status_doc.get("message", "") + " " + data_note["user_hint"]).strip()
     evidence = {
+        "data_warnings": data_note,
         "masking_counts": masked.counts,
         "groups": [asdict(g) for g in groups],
         "outcome": {"kind": outcome.kind, "completed": outcome.completed, "partial": outcome.partial,
-                    "errors": len(outcome.errors), "warnings": len(outcome.warnings)},
+                    "errors": len(outcome.errors), "warnings": len(outcome.warnings),
+                    "data_warnings": len(outcome.data_warnings)},
         "breadcrumbs": inp.breadcrumbs,
         "error_text": inp.error_text[:4000],
         "log_excerpt": _excerpt(run),
@@ -214,11 +240,13 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
               source=decision.source, origin=origin)
         inc_id = inc.id
     record_usage("diagnosis", settings.llm_model, decision.tokens_in, decision.tokens_out, decision.cost_usd, inc_id)
-    if outcome.warnings and origin != "replay":  # [WARN] lines of the same run → code findings for L2
+    if (outcome.warnings or outcome.data_warnings) and origin != "replay":  # [WARNING] lines of the same run
         from genie_ai import code_findings
 
         try:
             code_findings.record(inp.bot, inp.task, inp.user_id, run_id, outcome.warnings, inc_id, masked=True)
+            code_findings.record(inp.bot, inp.task, inp.user_id, run_id, outcome.data_warnings, inc_id, masked=True,
+                                 kind="data")
         except Exception as e:  # noqa: BLE001 – findings are a side track
             log.warning("code findings failed: %s", type(e).__name__)
     from genie_ai import ai_log

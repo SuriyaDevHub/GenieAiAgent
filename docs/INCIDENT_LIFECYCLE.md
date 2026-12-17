@@ -199,3 +199,24 @@ When the user's rerun passes after the L1 resolution, Prod Support gets **one** 
 A user's ticket request makes the incident a one-run known issue, so it follows the known-issue flow above; its pending request is marked **not needed – the rerun after the L1 resolution passed**.
 
 In DEV and UAT, email subjects start with `[TEST] [ENV]` and the email header reads **[TEST] Genie Pulse**. PROD (and the pilot, which runs on the PROD settings) has neither.
+
+
+## Data warnings – input problems the bot carried on with
+
+The Genie team tags input problems that do not stop the run as `[WARNING] [DATA] <what is wrong>: <count>`,
+e.g. `[WARNING] [DATA] Duplicate ISINs present: 3`.
+
+| Log line | Meaning | What Genie Pulse does |
+|---|---|---|
+| `[ERROR]` / `[FATAL]` | The user is blocked | Incident with the L1 resolution |
+| `[WARNING] [DATA] …` | Input problem, bot continued | **Data warning** – console only: no incident, no ticket, no email |
+| `[WARNING]` (untagged) | Code issue, bot continued | Code finding for developers |
+
+* Older logs without the tag: a `[WARNING]` line containing one of the keywords L2 keeps on
+  **Incidents → Data warnings** (e.g. "duplicate isin") counts as a data warning.
+* A run that finishes with data warnings shows under **Fetch logs** as "N data" next to *No error*.
+* If the run later fails, the incident shows **"Likely caused by input data"** with the warnings, and the user's
+  message asks them to check the input first.
+* L2 can write guidance per warning type ("remove the duplicate ISINs and rerun"); it becomes an approved
+  knowledge-base answer. Data warnings never get a Jira ticket – they are the user's input, not the bot's code.
+* ISINs and other identifiers are masked; only counts and the warning type are kept.

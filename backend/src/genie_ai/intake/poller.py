@@ -146,11 +146,13 @@ def process_log(store: ObjectStore, obj, lk) -> str:
         outcome = classify(decode_log(data))
         if not outcome.is_error:  # clean, or [WARN] only: the run worked – warnings become code findings for L2
             bot_tasks.touch(lk.bot, lk.task)  # a successful run still shows the task is alive
-            if outcome.warnings:
+            if outcome.warnings or outcome.data_warnings:
                 from genie_ai import code_findings
 
                 code_findings.record(lk.bot, lk.task, lk.user_id, run_id, outcome.warnings)
-            _mark(obj.key, "log", "skipped", obj.etag, run_id)
+                code_findings.record(lk.bot, lk.task, lk.user_id, run_id, outcome.data_warnings, kind="data")
+            note = f"completed with {len(outcome.data_warnings)} data warning(s)" if outcome.data_warnings else ""
+            _mark(obj.key, "log", "skipped", obj.etag, run_id, note)
             lifecycle.settle_from_next_log(lk.bot, lk.task, lk.user_id, run_id, lk.started_at, None, obj.key)  # rerun worked
             return "skipped"
         meta = {"bot": lk.bot, "task": lk.task, "user_id": lk.user_id, "started_at": lk.started_at, "mode": "unknown"}

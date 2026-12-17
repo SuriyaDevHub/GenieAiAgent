@@ -56,8 +56,15 @@ export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { 
             <Badge appearance="filled" color={answeredColor(answer)}>Answered by: {answer}{i.rule_id ? ` · ${i.rule_id}` : ""}</Badge>
             {i.log_available && <LogDownload incidentId={i.id} />}
             {d.partial && <Badge color="warning" title="The bot reached its end; only some items failed">Partly completed – {d.partial.failed_items} item(s) failed</Badge>}
+            {i.evidence.data_warnings && <Badge color="warning" appearance="tint" title="[WARNING] [DATA] lines before the error">Input data warnings: {i.evidence.data_warnings.count}</Badge>}
           </div>
         </div>
+        {i.evidence.data_warnings && (
+          <MessageBar intent="warning" style={{ marginTop: 8 }}><MessageBarBody>
+            <b>Likely caused by input data.</b> Before the error the bot logged {i.evidence.data_warnings.count} input-data warning(s):{" "}
+            {i.evidence.data_warnings.items.map((w, x) => <span key={x} className="mono">{x ? "; " : ""}<Masked text={w.message} />{w.count > 1 ? ` (×${w.count})` : ""}</span>)}.
+            {" "}The user's message asks them to check the input first. See <Link to="/incidents/data-warnings">Data warnings</Link>.
+          </MessageBarBody></MessageBar>)}
         <div className="stat-tiles">
           {k ? <>
             <Stat l="Runs" v={k.runs} /><Stat l="Users" v={k.users} /><Stat l="Tasks" v={k.tasks.length} />

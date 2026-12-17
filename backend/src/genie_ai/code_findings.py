@@ -22,12 +22,20 @@ STATUSES = ("new", "acknowledged", "fixed", "ignored")
 KB_IMPORT_NAME = "Code findings (L2)"
 
 
-def signature(bot: str, message: str) -> str:
-    return hashlib.sha1(f"{bot.lower()}|warn|{message}".encode()).hexdigest()[:40]
+KINDS = ("code", "data")
+
+
+def signature(bot: str, message: str, kind: str = "code") -> str:
+    tag = "warn" if kind == "code" else "data"
+    return hashlib.sha1(f"{bot.lower()}|{tag}|{message}".encode()).hexdigest()[:40]
+
+
+def kind_of(f: CodeFinding) -> str:
+    return f.kind or "code"
 
 
 def record(bot: str, task: str, user_id: str, run_id: str, warnings: list[Record], incident_id: int | None = None,
-           masked: bool = False) -> int:
+           masked: bool = False, kind: str = "code") -> int:
     """Store the warnings of one run. `masked` = the records come from already-masked text. Returns findings touched."""
     if not warnings:
         return 0
@@ -35,11 +43,15 @@ def record(bot: str, task: str, user_id: str, run_id: str, warnings: list[Record
     grouped: dict[str, tuple[str, str, int]] = {}
     for r in warnings:
         text = r.full_text if masked else m.mask(r.full_text).text
+        if kind == "data":
+            from genie_ai.intake.log_outcome import strip_data_tag
+
+            text = strip_data_tag(text)
         first = text.splitlines()[0] if text else ""
         norm = normalise_message(first)[:2000]
         if not norm:
             continue
-        sig = signature(bot, norm)
+        sig = signature(bot, norm, kind)
         _, sample, n = grouped.get(sig, (norm, "\n".join(text.splitlines()[:6])[:1500], 0))
         grouped[sig] = (norm, sample, n + 1)
     now = utcnow()
@@ -47,7 +59,8 @@ def record(bot: str, task: str, user_id: str, run_id: str, warnings: list[Record
         for sig, (norm, sample, n) in grouped.items():
             f = s.scalar(select(CodeFinding).where(CodeFinding.signature == sig))
             if f is None:
-                f = CodeFinding(bot=bot, signature=sig, message=norm, sample=sample, first_seen=now, occurrences=0)
+                f = CodeFinding(bot=bot, signature=sig, message=norm, sample=sample, first_seen=now, occurrences=0,
+                                kind=kind)
                 s.add(f)
                 s.flush()
             if s.scalar(select(CodeFindingHit.id).where(CodeFindingHit.finding_id == f.id,
@@ -65,15 +78,23 @@ def record(bot: str, task: str, user_id: str, run_id: str, warnings: list[Record
 
 def _row(s, f: CodeFinding, show_users: bool) -> dict:
     hits = list(s.execute(select(CodeFindingHit.task, CodeFindingHit.user_id).where(CodeFindingHit.finding_id == f.id)))
-    return {"id": f.id, "bot": f.bot, "message": f.message, "status": f.status, "occurrences": f.occurrences,
+    return {"id": f.id, "kind": kind_of(f), "bot": f.bot, "message": f.message, "status": f.status, "occurrences": f.occurrences,
             "runs": len(hits), "users": len({u for _, u in hits if u}), "tasks": sorted({t for t, _ in hits if t}),
             "first_seen": f.first_seen, "last_seen": f.last_seen, "jira_key": f.jira_key, "fixed_in": f.fixed_in,
             "has_fix": bool(f.l2_fix), "in_kb": bool(f.kb_doc_id)}
 
 
-def listing(status: str = "", bot: str = "", show_users: bool = False) -> dict:
+def _kind_filter(q, kind: str):
+    if kind == "data":
+        return q.where(CodeFinding.kind == "data")
+    if kind == "code":
+        return q.where((CodeFinding.kind == "code") | CodeFinding.kind.is_(None))
+    return q
+
+
+def listing(status: str = "", bot: str = "", show_users: bool = False, kind: str = "") -> dict:
     with session_scope() as s:
-        q = select(CodeFinding)
+        q = _kind_filter(select(CodeFinding), kind)
         if status == "open":
             q = q.where(CodeFinding.status.in_(("new", "acknowledged")))
         elif status:
@@ -81,7 +102,8 @@ def listing(status: str = "", bot: str = "", show_users: bool = False) -> dict:
         if bot:
             q = q.where(CodeFinding.bot == bot)
         items = [_row(s, f, show_users) for f in s.scalars(q.order_by(CodeFinding.last_seen.desc()).limit(500))]
-        counts = dict(s.execute(select(CodeFinding.status, func.count()).group_by(CodeFinding.status)).all())
+        counts = dict(s.execute(_kind_filter(select(CodeFinding.status, func.count()), kind)
+                                .group_by(CodeFinding.status)).all())
     return {"items": items, "counts": {k: counts.get(k, 0) for k in STATUSES}}
 
 
@@ -147,7 +169,8 @@ def _sync_kb(s, f: CodeFinding) -> None:
                        stats={"note": "L2 notes on code findings"})
         s.add(imp)
         s.flush()
-    text = (f"Summary: {f.bot}: {f.message}\nWarning in the bot log: {f.message}\n"
+    what = "Input data warning in the bot log" if kind_of(f) == "data" else "Warning in the bot log"
+    text = (f"Summary: {f.bot}: {f.message}\n{what}: {f.message}\n"
             f"Root cause: {f.l2_cause or '–'}\nResolution: {f.l2_fix}")
     if doc is None:
         doc = KbDocument(import_id=imp.id, jira_key=f.jira_key or f"CF-{f.id}", masked_text=text, text_hash="")
@@ -177,6 +200,8 @@ def raise_jira(fid: int, actor: str) -> dict:
     d = get(fid)
     if d["jira_key"]:
         return d
+    if d["kind"] == "data":
+        raise ValueError("data warnings are input problems for the user, not the bot team – no Jira ticket")
     client = JiraClient()
     ref = f"CF-{fid}"
     key = jira.find_by_reference(client, ref)

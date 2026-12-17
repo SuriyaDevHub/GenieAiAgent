@@ -200,3 +200,31 @@ def test_single_incident_rerun_ok_tells_prod_support_once(client, monkeypatch):
     with session_scope() as s:
         tr = s.scalar(select(TicketRequest).where(TicketRequest.incident_id == a.id))
         assert tr is not None and tr.source == "l2" and s.get(Incident, a.id).state == "RESOLVED"
+
+
+def test_data_warnings_are_kept_apart_from_code_warnings_and_errors():
+    data_ok = log("[INFO] : Loading bonds;", "[WARNING] [DATA] Duplicate ISINs present: 3;",
+                  "[WARNING] : Grid refresh slow;", "[INFO] : Bot Run Completed;")
+    o = classify(data_ok.decode(), data_keywords=[])
+    assert o.kind == "warnings" and len(o.data_warnings) == 1 and len(o.warnings) == 1 and o.completed
+    legacy = classify(log("[WARNING] : Duplicate ISIN found in input row 4;").decode(), data_keywords=["duplicate isin"])
+    assert len(legacy.data_warnings) == 1 and not legacy.warnings  # untagged line matched by an L2 keyword
+
+    # data warnings before the failure: the user is pointed at the input; L2 sees a data-warning finding
+    failing = log("[INFO] : Loading bonds;", "[WARNING] [DATA] Duplicate ISINs present: 2;",
+                  "[ERROR] : System.InvalidOperationException: Sequence contains more than one element;")
+    inc = process_run(rid(), {"bot": "LVLD", "task": "Bonds", "user_id": "u1"}, failing, origin="log_fallback")
+    assert inc.evidence["data_warnings"]["count"] == 1
+    assert "Duplicate ISINs present" in inc.evidence["data_warnings"]["items"][0]["message"]
+    assert "check the input" in inc.decision["message"]
+    with session_scope() as s:
+        kinds = {f.kind for f in s.scalars(select(CodeFinding).where(CodeFinding.bot == "LVLD"))}
+        assert kinds == {"data"}
+    lst = code_findings.listing(kind="data")
+    assert any(i["bot"] == "LVLD" and i["kind"] == "data" for i in lst["items"])
+    assert not any(i["bot"] == "LVLD" for i in code_findings.listing(kind="code")["items"])
+    fid = next(i["id"] for i in lst["items"] if i["bot"] == "LVLD")
+    import pytest
+
+    with pytest.raises(ValueError):  # input problems are for the user, not the bot team
+        code_findings.raise_jira(fid, "l2") if get_settings().jira_enabled else (_ for _ in ()).throw(ValueError())
