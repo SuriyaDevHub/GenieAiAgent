@@ -656,3 +656,25 @@ dl.sugg dt { color: var(--muted); font-weight: 600; } dl.sugg dd { margin: 0; ov
 /* Message bars always wrap: a long single-line bar must never widen its column (and make the page scroll sideways) */
 .main .fui-MessageBar { min-width: 0; max-width: 100%; box-sizing: border-box; }
 .main .fui-MessageBarBody { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
+
+/* ── selected rows and light-only panels in dark mode ── */
+.inc-list a.sel { box-shadow: inset 3px 0 0 var(--brand); }
+:root[data-theme="dark"] .inc-list a.sel { background: #262c63; border-color: #4b3fa8; color: var(--ink); }
+:root[data-theme="dark"] .inc-list a.sel .muted { color: #c3c7e6; }
+:root[data-theme="dark"] :is(.db-tables button.on, .tmpl-list button.active) { background: #262c63; color: var(--ink); }
+:root[data-theme="dark"] :is(.db-tables button:hover, .decision button.choice:hover) { background: #1d2550; }
+:root[data-theme="dark"] .decision button.choice.sel { background: #13305a; border-color: #338ced; }
+:root[data-theme="dark"] :is(.kpi, .stat, .logview, .match-editor, .empty, .health-card, .sugg-err, .db-table th, .tmpl-frame) {
+  background: var(--panel-2); border-color: var(--line); color: var(--ink); }
+:root[data-theme="dark"] .hbar .track { background: #222a50; }
+:root[data-theme="dark"] .next { background: #13305a; border-left-color: #338ced; }
+:root[data-theme="dark"] .trace-step { background: #222a50; color: var(--ink); }
+:root[data-theme="dark"] .trace-step.final { background: #13305a; color: #b9d6ff; }
+:root[data-theme="dark"] :is(.warn-bar, .sev-warning, .stag.warn, .stag.sla-at_risk) { background: #43350a; border-color: #6a5414; color: #ffe08a; }
+:root[data-theme="dark"] :is(.alert-card, .err-group) { background: #2a1420; border-color: #6e2430; }
+:root[data-theme="dark"] :is(.pulse-chip.down, .stag.down, .stag.sla-breached) { background: #4a1720; color: #ffc2c8; }
+:root[data-theme="dark"] :is(.sev-success, .stag.ok, .stag.sla-met, .health-sum.ok) { background: #12391b; color: #b5ecbe; }
+:root[data-theme="dark"] .stag { background: #222a50; color: var(--ink); }
+:root[data-theme="dark"] .stag.sla-on_track { background: #13305a; color: #b9d6ff; }
+:root[data-theme="dark"] .health-sum.warn { background: #43350a; color: #ffe08a; }
+:root[data-theme="dark"] .steps .s.bad { color: #ff8a94; } :root[data-theme="dark"] .steps .s.bad::before { background: #4a1720; border-color: #ff8a94; }
