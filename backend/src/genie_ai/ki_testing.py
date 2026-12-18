@@ -158,12 +158,21 @@ def on_jira_testing(key: str, description: str = "", fresh: bool = True) -> list
                 n += 1
             audit(db, "system", "known_issue.in_testing", "known_issue", ki_id, jira_key=key, round=rnd,
                   incidents=n, fix_text=bool(fix_text))
+    from genie_ai.intake.processor import update_status_for_known_issue
     from genie_ai.notify import events
 
     for ki_id in ids:
         events.known_issue_testing(ki_id)
         _comment(ki_id, "started")
+        _safe_status(update_status_for_known_issue, ki_id, "testing")
     return ids
+
+
+def _safe_status(fn, *args) -> None:
+    try:
+        fn(*args)
+    except Exception as e:  # noqa: BLE001 – GenieGuard's status file is best effort; the emails already went out
+        log.warning("GenieGuard status not updated: %s", type(e).__name__)
 
 
 def on_jira_left_testing(key: str) -> list[int]:
@@ -179,6 +188,10 @@ def on_jira_left_testing(key: str) -> list[int]:
                                                          Incident.state == "TICKET_RESOLVED")):
                 inc.state, inc.wait_from = "TICKET_RAISED", None
             audit(db, "system", "known_issue.testing_ended", "known_issue", ki_id, jira_key=key)
+    from genie_ai.intake.processor import update_status_for_known_issue
+
+    for ki_id in ids:
+        _safe_status(update_status_for_known_issue, ki_id, "waiting")
     return ids
 
 

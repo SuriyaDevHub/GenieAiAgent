@@ -36,7 +36,7 @@ It pauses where you need to click in the console. Press Enter to go on.
 | ⏸ | | Close the outage in the console |
 | 5 · Bot defect | The same NullReferenceException for 3 users in 2 tasks | **One known issue** with a "Why these runs are grouped" section. Confirm it and **Raise Jira**: one ticket, users per bot and task |
 | ⏸ | | In Jira: fill in L2 RCA and L2 Resolution, move to **In Testing**. Click **Check Jira now** |
-| Reruns | The 3 users rerun; all work | One email per user ("fixed – please rerun", preview only in DEV). Then the team email: **all reruns OK – move the ticket to Done** |
+| Reruns | GenieGuard shows each of the 3 users "A fix is ready – please run the task again"; they rerun and all work | One email per user ("fixed – please rerun", preview only in DEV). Then the team email: **all reruns OK – move the ticket to Done** |
 | ⏸ | | Move the ticket to Done (Genie Pulse never changes ticket statuses) |
 | 6 · Regression | The same defect comes back | Flagged as a **regression**; the Genie team is emailed; L2 chooses Reopen or New linked ticket |
 | 7 · Hang | No log line for 30 seconds | GenieGuard stops the bot; incident with failure type **HANG** |
@@ -49,6 +49,8 @@ End on **Home**: KPIs, the pipeline and "Recommended actions" now reflect the de
 
 ## Tips
 
+- **After moving a ticket to In Testing by hand:** `sim.py fixes` plays what GenieGuard does at the next start – every
+  affected user sees "A fix is ready" and reruns.
 - **Replay one step:** `sim.py demo --only 4`, or `sim.py run outage`.
 - **Faster:** `--speed 0` writes the logs instantly; `--hang 5` shortens the hang.
 - **No popup available** (no tkinter, or a server session): add `--auto`.

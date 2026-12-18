@@ -46,7 +46,8 @@ cd backend
 |---|---|
 | `list` | The 11 scenarios, with the users and tasks each one uses |
 | `run <id or name>` | Plays one scenario for each of its users. The first user gets the popup; the others take the default action |
-| `rerun --user U [--task T] [--result ok\|fail]` | Reruns that user's last failed run (e.g. after L2 moved the known issue's ticket to In Testing) |
+| `rerun --user U [--task T] [--result ok\|fail]` | Reruns that user's last failed run |
+| `fixes [--user U] [--result ok\|fail]` | What GenieGuard does when the wrapper starts: for runs whose ticket is now In Testing or Done, it shows "A fix is ready – please run the task again" and reruns |
 | `demo` | The full POC story, pausing where you click in the console. `--only 2,4,5` plays only those steps |
 | `cleanup` | Deletes the files the simulator wrote to S3 (incidents remain in the database) |
 

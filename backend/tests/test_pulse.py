@@ -85,12 +85,20 @@ def test_sla_targets_manager_change_and_validation(client):
 
 
 def test_overview_platform_and_access(client):
+    from genie_ai.db import DependencyIncident
+
+    with session_scope() as s:  # an open outage must not break the Command Centre
+        s.add(DependencyIncident(dependency_id="PRICING_API", state="OPEN", source="correlation", affected_runs=4))
     ov = client.get("/api/v1/pulse/overview").json()
     assert {"kpis", "safety", "health", "answered_by_24h"} <= set(ov)
     cc = client.get("/api/v1/pulse/command-centre").json()
     assert {"kpis", "trend", "actions", "opportunities", "pipeline", "outputs", "sla", "ai", "learnings"} <= set(cc)
     assert len(cc["kpis"]) == 6 and len(cc["trend"]) == 7
     assert any(p["key"] == "guard" and p["status"] == "planned" for p in cc["pipeline"])
+    assert any("looks down" in x["text"] and "PRICING_API" not in x["text"] for x in cc["actions"])
+    with session_scope() as s:
+        for d in s.scalars(select(DependencyIncident).where(DependencyIncident.dependency_id == "PRICING_API")):
+            d.state = "RECOVERED"
     pf = client.get("/api/v1/pulse/platform").json()
     assert {p["purpose"] for p in pf["prompts"]} >= {"diagnosis", "l2_suggestion", "kb_extract"}
     assert not any(isinstance(x["value"], str) and "secret" in x["value"].lower() for x in pf["settings"])

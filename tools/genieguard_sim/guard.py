@@ -273,6 +273,45 @@ class Guard:
         else:
             self.wait_status(run["run_id"])
 
+    def check_fixes(self, users: list[str] | None = None, result: str = "ok", popup: bool | None = None) -> int:
+        """What GenieGuard does when the wrapper starts: re-read the answer for this user's unresolved failed runs.
+        When Genie Pulse says a fix is ready (Jira In Testing or Done) it shows that and offers the rerun."""
+        rerun_of = {r.get("parent") for r in self.state.data["runs"] if r.get("parent")}
+        latest: dict[tuple, dict] = {}
+        for r in self.state.data["runs"]:
+            if r["mode"] == "guard" and r.get("failed") and r["run_id"] not in rerun_of \
+                    and (not users or r["user"] in users):
+                latest[(r["user"], r["task"])] = r
+        found = 0
+        for (user, task), r in latest.items():
+            if self.poll_here:
+                self.fetch_status(r["run_id"])  # let Genie Pulse catch up first
+            key = f"incidents/status/{r['run_id']}.json"
+            try:
+                doc = json.loads(self.store.get(key))
+            except Exception:  # noqa: BLE001 – no answer for this run
+                continue
+            if doc.get("state") != "FIX_READY":
+                continue
+            found += 1
+            s = sc.BY_KEY.get(r["scenario"]) or sc.SCENARIOS[1]
+            say(f"  ✉ GenieGuard for user {user} · {task}: {doc.get('title', '')}")
+            show = self.interactive if popup is None else popup
+            if show:
+                from popup import show as show_window
+
+                choice = show_window(f"{sc.BOT} · {task}", lambda d=doc: d, write_step=False, wait_s=self.wait_s,
+                                     sim_note="SIMULATOR")
+                if choice.get("action") != "rerun":
+                    say("  ◦ the user did not rerun yet")
+                    continue
+            self.rerun({"run_id": r["run_id"], "task": task, "user": user, "write_step": False}, s, result,
+                       popup=popup)
+        if not found:
+            say("  ◦ no fix ready yet – is the Jira ticket In Testing (or Done)? Click 'Check Jira now' on the "
+                "known issue, or wait for the next Jira check.")
+        return found
+
     def rerun_last(self, user: str, task: str | None, result: str, mode: str = "guard") -> None:
         last = self.state.last_failed(user, task, mode)
         if last is None:

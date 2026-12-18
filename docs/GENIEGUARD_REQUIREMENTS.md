@@ -43,7 +43,7 @@ GenieGuard only watches, uploads and shows; every decision is made by Genie Puls
 
 ## Functional requirements
 
-Twenty requirements; FR-1 to FR-13 are needed for the pilot.
+Twenty-one requirements; FR-1 to FR-13 and FR-20 are needed for the pilot.
 
 ![GenieGuard in every scenario](images/genieguard-scenarios.png)
 
@@ -64,6 +64,7 @@ Every run passes through these five stages; a clean exit stops after stage 2, an
 | FR-11 | Rerun: when the user clicks Rerun (or the answer allows an automatic rerun), start the same task again with a new run ID and `parent_run_id` = the failed run. Never rerun when the answer or the kill switch says no. | MUST |
 | FR-12 | Report the rerun result as an outcome file: succeeded, failed again, or not rerun. | MUST |
 | FR-13 | Keep working when Genie Pulse or S3 cannot be reached: the bot runs as normal, the window says the service is unavailable and offers "Email support". Retry the upload in the background. | MUST |
+| FR-20 | Fix ready: when the wrapper starts (and at least every 30 minutes while it runs), re-read `status/<run_id>.json` for this user's failed runs of the last 14 days that were not rerun successfully. When `state` is `FIX_READY` (L2 moved the ticket to In Testing or Done), show a notice with the new `title`, `message` and a Rerun button, then rerun and report the outcome as in FR-11 and FR-12. Show each notice once per run. | MUST |
 | FR-14 | Before starting a task, read the shared status file; when a system the bot uses is down, warn the user and let them choose to wait or run anyway. | SHOULD |
 | FR-15 | Report a clean run that follows a failed one (no error) as an outcome, so Genie Pulse can close the incident. | SHOULD |
 | FR-16 | Unattended runs: no window; the failure is uploaded and a ticket is requested automatically when the answer says so. | SHOULD |
@@ -144,6 +145,7 @@ The fields GenieGuard uses; other fields may appear and must be ignored.
 
 | Field | Meaning | GenieGuard shows or does |
 | --- | --- | --- |
+| `state` | `DIAGNOSED` at first; `FIX_READY` once L2 has a fix for the user to check (Jira In Testing or Done). It can go back if L2 takes the fix back | FR-20: "A fix is ready – please run the task again" notice with Rerun |
 | `title`, `message` | Plain-language summary for the user | Heading and text of the window |
 | `user_steps` | Up to 5 steps | Numbered list |
 | `owner` | Who fixes it ("You (your PC)", "Owning team of the system", …) | "Who fixes this" line |

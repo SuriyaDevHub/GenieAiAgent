@@ -127,3 +127,33 @@ def test_testing_settings_and_access():
     assert not allowed("viewer", "POST", "/known-issues/5/testing-reminder")
     with session_scope() as s:
         assert s.scalar(select(func.count()).select_from(Notification)) >= 0
+
+
+def test_in_testing_tells_genieguard_the_fix_is_ready_and_moving_back_undoes_it():
+    """GenieGuard's status file must say 'run again' as soon as the ticket is In Testing – not only at Done."""
+    import json
+
+    from genie_ai.config import get_settings
+    from genie_ai.connectors.storage import get_store
+
+    a = _run("KIT_GG", "Task A", "g1", DEFECT, origin="guard")
+    b = _run("KIT_GG", "Task B", "g2", DEFECT, origin="guard")
+    with session_scope() as s:
+        ki_id = s.get(Incident, b.id).known_issue_id
+    known_issues.confirm(ki_id, "l2", jira_key="GIAT-904")
+    store = get_store(get_settings())
+
+    def doc(run):
+        return json.loads(store.get(f"incidents/status/{run.run_id}.json"))
+
+    before = doc(a)
+    assert before["state"] != "FIX_READY"
+    ki_testing.on_jira_testing("GIAT-904", DESC)
+    for run in (a, b):
+        d = doc(run)
+        assert d["state"] == "FIX_READY" and d["rerun"]["allowed"] and d["rerun"]["mode"] == "offer"
+        assert "run the task again" in d["message"].lower() and not d["ticket"]["recommended"]
+    ki_testing.on_jira_left_testing("GIAT-904")  # L2 took the fix back
+    assert doc(a)["state"] == before["state"] and doc(a)["title"] == before["title"]
+    known_issues.on_jira_done("GIAT-904", "Fixed", DESC)  # straight to Done, no testing round
+    assert doc(b)["state"] == "FIX_READY" and doc(b)["title"].startswith("Fixed")

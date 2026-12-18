@@ -339,6 +339,57 @@ def build_status(run_id: str, d: Decision) -> dict:
     }
 
 
+FIX_READY_TEXT = {
+    "testing": ("A fix is ready – please run the task again",
+                "Genie support has fixed the problem you had and needs you to check it. Please run the task again."),
+    "done": ("Fixed – please run the task again",
+             "Genie support has fixed the problem you had. Please run the task again."),
+}
+
+
+def update_status_for_known_issue(ki_id: int, phase: str) -> int:
+    """Rewrite status/<run_id>.json of every open GenieGuard run in a known issue, so GenieGuard tells the user
+    what changed: phase "testing" / "done" = a fix is ready, run again; "waiting" = back to "don't run again yet"."""
+    from genie_ai.connectors.storage import get_store
+
+    with session_scope() as s:
+        runs = [r for r, in s.execute(select(Incident.run_id).join(Run, Run.run_id == Incident.run_id).where(
+            Incident.known_issue_id == ki_id, Run.origin == "guard", Incident.status_written.is_(True),
+            Incident.state.notin_(["RESOLVED", "CLOSED"])))]
+    if not runs:
+        return 0
+    store = get_store(get_settings())
+    n = 0
+    for run_id in runs:
+        key = f"incidents/status/{run_id}.json"
+        try:
+            doc = json.loads(store.get(key))
+        except Exception:  # noqa: BLE001 – no status file (yet): nothing to update
+            continue
+        prev = doc.get("previous") or {k: doc.get(k) for k in ("state", "title", "message", "user_steps", "rerun")}
+        if phase in FIX_READY_TEXT:
+            title, message = FIX_READY_TEXT[phase]
+            doc.update(state="FIX_READY", title=title, message=message, previous=prev,
+                       user_steps=["Run the task again.", "If it works, there is nothing else to do.",
+                                   "If it fails again, Genie support is told automatically."],
+                       rerun={"allowed": True, "mode": "offer", "delay_s": 0, "safe": True,
+                              "reason": "fix ready" if phase == "done" else "fix ready for testing"},
+                       ticket={**(doc.get("ticket") or {}), "recommended": False, "auto_submit": False})
+            doc.setdefault("user_view", {})
+            doc["user_view"] = {"what": message, "who": "Genie support has done the fix.",
+                                "steps": doc["user_steps"], "next": "If it fails again, Genie support is told automatically."}
+        elif doc.get("state") == "FIX_READY":  # the fix was taken back: show the earlier answer again
+            doc.update({k: v for k, v in prev.items() if v is not None})
+            doc.pop("previous", None)
+            doc.pop("user_view", None)
+        else:
+            continue
+        doc["updated_at"] = datetime.now(UTC).isoformat()
+        store.put(key, json.dumps(doc, indent=1).encode())
+        n += 1
+    return n
+
+
 def _owner(category: str) -> str:
     return {"ENVIRONMENT": "You (your PC)", "ACCESS": "You / access team", "DATA": "You (input data)",
             "BOT_DEFECT": "Genie support team", "UNKNOWN": "Genie support team",

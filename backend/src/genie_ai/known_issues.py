@@ -671,6 +671,14 @@ def on_jira_done(key: str, resolution: str = "", description: str = "") -> list[
                 ki.status = "closed_not_fixed"
             audit(db, "system", "known_issue.jira_done", "known_issue", ki_id, jira_key=key, resolution=resolution,
                   fixed=fixed, fix_text=bool(fix_text))
+    if fixed:
+        from genie_ai.intake.processor import update_status_for_known_issue
+
+        for ki_id in ids:
+            try:
+                update_status_for_known_issue(ki_id, "done")
+            except Exception as e:  # noqa: BLE001 – best effort
+                log.warning("GenieGuard status not updated: %s", type(e).__name__)
     for ki_id in ids:
         if ki_id in quiet:
             continue

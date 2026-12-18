@@ -63,6 +63,10 @@ def cmd_rerun(args) -> None:
     guard(args).rerun_last(args.user, args.task, args.result, args.mode)
 
 
+def cmd_fixes(args) -> None:
+    guard(args).check_fixes([args.user] if args.user else None, args.result)
+
+
 def cmd_cleanup(args) -> None:
     out = guard(args).cleanup()
     print(f"Deleted {out['deleted']} simulator file(s) from S3.")
@@ -81,7 +85,8 @@ STORY = [
     (5, None, "The same bot defect hits 3 users in 2 tasks. Genie Pulse groups them into one known issue."),
     ("pause", None, "Known issues → confirm the issue → Raise Jira. In Jira, fill in L2 RCA / L2 Resolution and move "
                     "the ticket to In Testing. Wait until the next Jira check (or click Check Jira now). Press Enter."),
-    ("rerun-ki", None, "The users rerun after the fix: every rerun works – the team is told to move the ticket to Done."),
+    ("rerun-ki", None, "GenieGuard sees 'A fix is ready' for each affected user, who reruns: every rerun works – "
+                       "the team is told to move the ticket to Done."),
     ("pause", None, "Move the Jira ticket to Done (Genie Pulse never changes ticket statuses). Press Enter."),
     (6, None, "The same defect comes back after Done: a regression, the Genie team is alerted."),
     (7, None, "The bot hangs on a Fidessa screen. GenieGuard stops it after 30 seconds of silence."),
@@ -106,8 +111,7 @@ def cmd_demo(args) -> None:
             continue
         if step == "rerun-ki":
             print(f"\n■ {text}")
-            for u in sc.BY_KEY["bot-defect"].users:
-                g.rerun_last(u, None, "ok")
+            g.check_fixes(sc.BY_KEY["bot-defect"].users)
             continue
         s = sc.find(step)
         print(f"\n■ Step {s.id} – {s.title}\n  {text}")
@@ -150,6 +154,11 @@ def main(argv: list[str] | None = None) -> int:
     rr.add_argument("--mode", choices=["guard", "botlog"], default="guard")
     common(rr)
     rr.set_defaults(fn=cmd_rerun)
+    f = sub.add_parser("fixes", help="GenieGuard checks for fixes: rerun the runs whose ticket is In Testing or Done")
+    f.add_argument("--user", help="one employee number (default: every user the simulator played)")
+    f.add_argument("--result", choices=["ok", "fail"], default="ok")
+    common(f)
+    f.set_defaults(fn=cmd_fixes)
     d = sub.add_parser("demo", help="the whole POC story, step by step")
     d.add_argument("--no-pause", action="store_true", help="don't wait for Enter between steps")
     d.add_argument("--only", help="comma-separated steps to run, e.g. 2,5,rerun-ki")

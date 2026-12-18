@@ -33,6 +33,7 @@ from genie_ai.db import (
     utcnow,
 )
 from genie_ai.intake.processor import ANSWERED_BY, answered_by
+from genie_ai.triage.knowledge import get_knowledge
 
 router = APIRouter(tags=["pulse"])
 
@@ -515,8 +516,12 @@ def command_centre(period: str = Query("7d", pattern="^(24h|7d|30d)$"), user: Us
         def act(prio, tone, text, to, button):
             actions.append({"prio": prio, "tone": tone, "text": text, "to": to, "button": button})
 
+        try:
+            dep_names = {k: v.name for k, v in get_knowledge(get_settings()).dependencies.items()}
+        except Exception:  # noqa: BLE001 – names are cosmetic
+            dep_names = {}
         for d in s.scalars(select(DependencyIncident).where(DependencyIncident.state.in_(("OPEN", "SUSPECTED")))):
-            act(1, "bad", f"{d.dependency} looks down – {d.affected_runs} run(s) affected. Confirm the outage so users get one notice.",
+            act(1, "bad", f"{dep_names.get(d.dependency_id, d.dependency_id)} looks down – {d.affected_runs} run(s) affected. Confirm the outage so users get one notice.",
                 "/incidents/outages", "Review outage")
         for k in s.scalars(select(KnownIssue).where(KnownIssue.status.in_(("regression", "testing_failed", "closed_not_fixed")))):
             act(1, "bad", f"KI-{k.id} {k.title[:60]} came back or failed testing – decide: reopen or raise a new ticket.",
