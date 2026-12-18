@@ -170,14 +170,81 @@ def remove_user(user: str) -> None:
     _save_users([u for u in load_users() if u["user"] != user])
 
 
-def catalog() -> list[dict]:
-    """The bot tasks Genie Pulse knows (Bots & tasks), enabled ones only. Simulator folders are left out."""
-    from genie_ai.intake.log_scan import SIM_BOT
+def _log_tasks_path() -> Path:
+    return Path(get_settings().data_dir) / "genieguard_sim" / "log_tasks.json"
 
+
+def _skip_folder(name: str) -> bool:
+    n = name.strip()
+    return (not n or n.upper().endswith("_SIM") or n.startswith((".", "_")) or (len(n) == 4 and n.isdigit())
+            or n.lower() in _MONTH_NAMES)
+
+
+_MONTH_NAMES = {m.lower() for m in ("January", "February", "March", "April", "May", "June", "July", "August",
+                                    "September", "October", "November", "December")}
+
+
+def logs_root(s=None) -> str:
+    """The folder that holds one sub-folder per bot: BOT_LOG/ (also when the intake reads only BOT_LOG/IM/)."""
+    from genie_ai.intake.log_keys import default_bot
+
+    s = s or get_settings()
+    prefix = s.intake_log_prefix
+    if default_bot(prefix, s.log_key_pattern):
+        parts = [p for p in prefix.split("/") if p]
+        return "/".join(parts[:-1]) + "/"
+    return prefix
+
+
+def refresh_from_logs(max_bots: int = 200, max_tasks: int = 500) -> dict:
+    """List the bot and task folders in the log bucket (BOT_LOG/<bot>/<task>/) – names only, no file is read."""
+    from genie_ai.connectors.storage import get_log_store
+
+    s = get_settings()
+    store = get_log_store(s)
+    if not hasattr(store, "list_folders"):
+        raise WorkbenchError("this storage connector cannot list folders")
+    root = logs_root(s)
+    try:
+        bots = [b for b in store.list_folders(root) if not _skip_folder(b)][:max_bots]
+        found = []
+        for bot in bots:
+            for task in store.list_folders(f"{root}{bot}/"):
+                if not _skip_folder(task) and len(found) < max_tasks:
+                    found.append({"bot": bot, "task": task})
+    except Exception as e:  # noqa: BLE001 – shown in the window
+        raise WorkbenchError(f"could not list {root} in the log bucket: {type(e).__name__}") from e
+    p = _log_tasks_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"root": root, "at": datetime.now(UTC).isoformat(), "tasks": found}, indent=1),
+                 encoding="utf-8")
+    return {"root": root, "bots": len({t["bot"] for t in found}), "tasks": len(found)}
+
+
+def log_catalog_info() -> dict:
+    try:
+        d = json.loads(_log_tasks_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"root": logs_root(), "at": "", "tasks": 0}
+    return {"root": d.get("root", ""), "at": d.get("at", ""), "tasks": len(d.get("tasks", []))}
+
+
+def catalog() -> list[dict]:
+    """Every bot task: the ones Genie Pulse knows (Bots & tasks) plus the folders found in BOT_LOG/ (Refresh from S3).
+    Tasks switched off in Bots & tasks and the simulator's own folders are left out."""
     with session_scope() as s:
-        rows = s.scalars(select(BotTask).where(BotTask.enabled.is_(True)).order_by(BotTask.bot, BotTask.task)).all()
-        return [{"ref": f"{r.bot}/{r.task}", "bot": r.bot, "task": r.task} for r in rows
-                if r.task and not r.bot.upper().endswith("_SIM") and r.bot != f"{SIM_BOT}_SIM"]
+        rows = s.scalars(select(BotTask)).all()
+        off = {(r.bot, r.task) for r in rows if not r.enabled}
+        out = {(r.bot, r.task): "Genie Pulse" for r in rows if r.enabled and r.task and not _skip_folder(r.bot)}
+    try:
+        logs = json.loads(_log_tasks_path().read_text(encoding="utf-8")).get("tasks", [])
+    except (OSError, ValueError):
+        logs = []
+    for t in logs:
+        k = (str(t.get("bot", "")), str(t.get("task", "")))
+        if k[0] and k[1] and k not in off and not _skip_folder(k[0]):
+            out[k] = "Genie Pulse + BOT_LOG" if k in out else "BOT_LOG"
+    return [{"ref": f"{b}/{t}", "bot": b, "task": t, "source": src} for (b, t), src in sorted(out.items())]
 
 
 def database_label() -> str:
@@ -248,6 +315,75 @@ def _public(doc: dict | None) -> dict | None:
     return {k: doc.get(k) for k in keep if k in doc}
 
 
+_timeline: list[dict] = []
+_timeline_lock = threading.Lock()
+
+
+def timeline(limit: int = 200) -> list[dict]:
+    """What happened on every PC, newest last – for the main window."""
+    with _timeline_lock:
+        return list(_timeline[-limit:])
+
+
+def decided(doc: dict | None) -> str:
+    """One line: what Genie Pulse decided for this run."""
+    if not doc:
+        return ""
+    src = {"rule": "a known-error rule", "known_issue": "a known issue", "kb": "the knowledge base",
+           "verified": "an L2-approved answer", "history": "a past fix", "dependency": "a system outage",
+           "llm": "the AI", "ai": "the AI", "ai_kb": "the AI with the knowledge base"}.get(
+        str(doc.get("answered_by") or doc.get("source") or ""), "")
+    parts = []
+    if src:
+        parts.append(f"Answered by {src}")
+    ki = doc.get("known_issue") or {}
+    if ki.get("id"):
+        parts.append(f"known issue KI-{ki['id']}")
+    t = doc.get("ticket") or {}
+    if t.get("key"):
+        parts.append({"already_raised": f"ticket {t['key']} already open", "raised": f"ticket {t['key']} raised",
+                      "linked": f"added to ticket {t['key']}"}.get(t.get("state", ""), f"ticket {t['key']}"))
+    elif t.get("recommended"):
+        parts.append("ticket recommended")
+    dep = doc.get("dependency_incident") or {}
+    if dep.get("dependency"):
+        parts.append(f"{dep['dependency']} is down")
+    if doc.get("state") == "FIX_READY":
+        parts.append("fix ready – rerun")
+    return " · ".join(parts)
+
+
+def mailbox(user: str, limit: int = 30) -> list[dict]:
+    """The e-mails Genie Pulse made for this user (sent, or preview only in DEV / shadow mode)."""
+    from genie_ai.db import Notification
+
+    with session_scope() as s:
+        rows = s.scalars(select(Notification).order_by(Notification.id.desc()).limit(500)).all()
+        out = []
+        for n in rows:
+            if f"user:{user}" not in (n.targets or []):
+                continue
+            out.append({"id": n.id, "at": n.created_at.isoformat() if n.created_at else "", "subject": n.subject,
+                        "status": n.status, "kind": n.kind, "ref": n.ref, "body": _text(n.body_html)})
+            if len(out) >= limit:
+                break
+        return out
+
+
+def _text(html: str) -> str:
+    """The e-mail as plain text for the preview pane."""
+    t = re.sub(r"(?is)<(script|style|head)[^>]*>.*?</\1>", "", html or "")
+    t = re.sub(r"(?i)<br\s*/?>|</(p|div|tr|li|h\d|table)>", "\n", t)
+    t = re.sub(r"<[^>]+>", "", t)
+    t = (t.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+         .replace("&#39;", "'").replace("&quot;", '"').replace("&middot;", "·"))
+    return "\n".join(ln.strip() for ln in t.splitlines() if ln.strip())[:4000]
+
+
+def _state_path(user: str) -> Path:
+    return Path(get_settings().data_dir) / "genieguard_sim" / f"pc_{user}.json"
+
+
 class Pc:
     """The GenieGuard on one test user's PC. Actions run in a background thread; the window reads snapshot()."""
 
@@ -266,18 +402,55 @@ class Pc:
         self.notes: list[str] = []
         self.busy = False
         self.checked_at = 0.0
+        self.guard_on = True  # GenieGuard (and the bot) running on this PC
         self._thread: threading.Thread | None = None
+        self._restore()
+
+    # -- kept on disk so a closed GenieGuard (or a restarted app) still knows the user's open failed run
+    def _save(self) -> None:
+        f = {k: v for k, v in (self.failed or {}).items() if k != "lines"} if self.failed else None
+        try:
+            p = _state_path(self.user)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps({"guard_on": self.guard_on, "failed": f, "doc": self.doc}, indent=1),
+                         encoding="utf-8")
+        except OSError:
+            log.warning("could not save the workbench state of %s", self.user)
+
+    def _restore(self) -> None:
+        try:
+            d = json.loads(_state_path(self.user).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        f = d.get("failed")
+        if f and f.get("run_id"):
+            try:
+                o = f.get("opts") or {}
+                f["lines"] = lines_for(f["outcome"], f["bot"], f["task"], system=o.get("system"),
+                                       exc_type=o.get("exc_type", ""), message=o.get("message", ""))
+            except Exception:  # noqa: BLE001 – the task may be gone; keep the run without its log
+                f["lines"] = []
+            self.failed, self.doc = f, d.get("doc")
+        self.guard_on = bool(d.get("guard_on", True))
+        self.phase = ("off" if not self.guard_on else "answer" if self.failed else "idle")
+        if self.failed:
+            self._note(f"Open failed run kept from before: {self.failed['task']}")
 
     # -- state for the window
     def snapshot(self) -> dict:
         return {"user": self.user, "name": self.name, "phase": self.phase, "busy": self.busy,
                 "lines": self.lines[-200:], "doc": self.doc, "blocked": self.blocked, "countdown": self.countdown,
-                "error": self.error, "notes": self.notes[-12:],
-                "task": (self.failed or {}).get("ref", ""), "can_rerun": bool(self.failed)}
+                "error": self.error, "notes": self.notes[-12:], "guard_on": self.guard_on,
+                "task": (self.failed or {}).get("ref", ""), "can_rerun": bool(self.failed),
+                "decided": decided(self.doc), "ticket": (self.doc or {}).get("ticket") or {}}
 
     def _note(self, text: str) -> None:
-        self.notes.append(f"{datetime.now():%H:%M:%S}  {text}")
+        now = datetime.now()
+        self.notes.append(f"{now:%H:%M:%S}  {text}")
         del self.notes[:-50]
+        with _timeline_lock:
+            _timeline.append({"at": f"{now:%H:%M:%S}", "user": self.user, "name": self.name, "text": text})
+            del _timeline[:-500]
 
     def _spawn(self, fn, *args) -> None:
         if self.busy:
@@ -304,21 +477,51 @@ class Pc:
     # -- actions
     def run(self, ref: str, outcome: str, *, system: dict | None = None, hang_s: int = 30, exc_type: str = "",
             message: str = "", unattended: bool = False, check_systems: bool = True) -> None:
+        if not self.guard_on:
+            raise WorkbenchError("GenieGuard is closed on this PC – start it first")
         bot, task = split_ref(ref)
         lines = lines_for(outcome, bot, task, system=system, exc_type=exc_type, message=message)  # validate now
         job = {"ref": ref, "bot": bot, "task": task, "outcome": outcome, "lines": lines,
-               "hang_s": max(5, min(int(hang_s or 30), 300)), "unattended": unattended}
+               "hang_s": max(5, min(int(hang_s or 30), 300)), "unattended": unattended,
+               "opts": {"system": system, "exc_type": exc_type, "message": message}}
         self._spawn(self._play, job, check_systems)
 
     def run_anyway(self) -> None:
         if not self.pending:
             raise WorkbenchError("nothing is waiting")
-        self._spawn(self._play, self.pending, False)
+        if "rerun" in self.pending:
+            self._spawn(self._rerun, self.pending["rerun"], False)
+        else:
+            self._spawn(self._play, self.pending, False)
 
-    def rerun(self, works: bool = True) -> None:
+    def rerun(self, works: bool = True, check_systems: bool = True) -> None:
+        if not self.guard_on:
+            raise WorkbenchError("GenieGuard is closed on this PC – start it first")
         if not self.failed:
             raise WorkbenchError("no failed run to rerun")
-        self._spawn(self._rerun, works)
+        self._spawn(self._rerun, works, check_systems)
+
+    def stop_guard(self) -> None:
+        """The user closes the bot and GenieGuard (e.g. after raising a ticket). The open failed run is kept."""
+        if self.busy:
+            raise WorkbenchError("wait until the run has finished")
+        self.guard_on, self.phase, self.blocked, self.pending = False, "off", [], None
+        self._note("Bot and GenieGuard closed by the user")
+        self._save()
+
+    def start_guard(self) -> None:
+        """The user starts GenieGuard again: start-up check of the open failed run (FR-20) – fix ready, system back,
+        or still being worked on – then the task can be run (with the pre-flight check)."""
+        self.guard_on = True
+        self._note("GenieGuard started – checking the open failed run")
+        if not self.failed:
+            self.phase = "idle"
+            self._note("No open failed run – ready")
+        elif not self.check_fixes(force=True):
+            self.phase = "answer"
+            t = (self.doc or {}).get("ticket") or {}
+            self._note(f"Still being worked on – {t['key']}" if t.get("key") else "No fix yet – the earlier answer stands")
+        self._save()
 
     def ticket(self, comments: str = "", urgency: str = "normal") -> None:
         if not self.failed:
@@ -327,23 +530,37 @@ class Pc:
         g.submit_ticket({"run_id": self.failed["run_id"], "user": self.user},
                         " ".join(comments.split())[:500] or "Raised from the GenieGuard workbench",
                         "urgent" if urgency == "urgent" else "normal")
+        added = ((self.doc or {}).get("ticket") or {}).get("action") == "add_me"
         self.phase = "ticket"
-        self._note("Ticket requested")
+        self._note("Asked to be added to " + self.doc["ticket"]["key"] if added else "Ticket requested")
+        self._save()
 
     def close(self) -> None:
         if self.failed and self.phase in ("answer", "no_answer"):
             guard().outcome(self.failed["run_id"], "not_rerun")
             self._note("Window closed – not rerun")
         self.phase = "closed" if self.failed else "idle"
+        self._save()
 
-    def check_fixes(self) -> bool:
-        """FR-20: re-read the answer of the open failed run – 'A fix is ready' / 'system is back' show up by themselves."""
-        if self.busy or not self.failed or self.phase not in ("answer", "ticket", "closed", "no_answer"):
+    def check_fixes(self, force: bool = False) -> bool:
+        """FR-20/21: re-read the answer of the open failed run – 'A fix is ready', 'system is back' and ticket changes
+        ('Ticket raised – KEY', 'Ticket already raised – KEY') show up by themselves. Not while GenieGuard is closed."""
+        if self.busy or not self.failed or (not force and (not self.guard_on or self.phase not in (
+                "answer", "ticket", "closed", "no_answer"))):
             return False
         g = guard()
         doc = g.fetch_status(self.failed["run_id"])
         if not doc:
             return False
+        old_t = (self.doc or {}).get("ticket") or {}
+        new_t = doc.get("ticket") or {}
+        if doc.get("state") != "FIX_READY" and (new_t.get("key"), new_t.get("state")) != (old_t.get("key"), old_t.get("state")):
+            self.doc = _public(doc)
+            if new_t.get("key"):
+                self._note(new_t.get("message") or f"Ticket {new_t['key']}")
+            self._save()
+            if not force:
+                return True
         dep = doc.get("dependency_incident") or {}
         if (doc.get("rerun") or {}).get("mode") == "on_recovery" and dep:
             name = dep.get("dependency", "The system")
@@ -353,10 +570,12 @@ class Pc:
                             "rerun": {"allowed": True, "mode": "offer"}}
                 self.phase = "fix_ready"
                 self._note(f"{name} is back – rerun offered")
+                self._save()
                 return True
         if doc.get("state") == "FIX_READY":
             self.doc, self.phase = _public(doc), "fix_ready"
             self._note(doc.get("title", "A fix is ready"))
+            self._save()
             return True
         return False
 
@@ -402,7 +621,8 @@ class Pc:
             return
         g.upload(run, None, f"workbench:{o.key}")
         self.failed = {"run_id": run["run_id"], "bot": job["bot"], "task": job["task"], "ref": job["ref"],
-                       "outcome": o.key, "lines": job["lines"], "end": o.end, "hang_s": job["hang_s"]}
+                       "outcome": o.key, "lines": job["lines"], "end": o.end, "hang_s": job["hang_s"],
+                       "opts": job.get("opts") or {}}
         self._note(("Bot stopped (no log activity) – " if run["failure_type"] == "HANG" else "")
                    + "failure uploaded to Genie Pulse")
         self._answer(run, mode)
@@ -422,6 +642,7 @@ class Pc:
             return
         self.doc = _public(doc)
         secs = round(time.time() - t0, 1)
+        self._save()
         if mode == "unattended":
             self.phase = "unattended"
             t = doc.get("ticket") or {}
@@ -433,14 +654,23 @@ class Pc:
             self.phase = "answer"
             self._note(f"Answer in {secs} s: {doc.get('title', '')}")
 
-    def _rerun(self, works: bool) -> None:
+    def _rerun(self, works: bool, check_systems: bool = True) -> None:
         g, f = guard(), self.failed
+        self.pending, self.blocked = None, []
+        if check_systems:  # FR-14: the pre-flight check runs before a rerun too
+            down = g.down_systems(f["task"], f["bot"])
+            if down:
+                self.pending, self.blocked, self.phase = {"rerun": works}, [
+                    {"name": d.get("name", ""), "message": d.get("message", ""), "eta": d.get("eta")} for d in down], "blocked"
+                self._note(f"Pre-flight: {down[0].get('name', 'a system')} is down – rerun not started")
+                return
         self._note("Rerun " + ("– works" if works else "– fails again"))
         if works:
             run = self._run_bot(f, _clean_lines(f["bot"], f["task"]), "clean", "attended")
             g.outcome(f["run_id"], "success", run["run_id"], 0)
-            self.failed, self.phase = None, "done"
+            self.failed, self.phase, self.doc = None, "done", None
             self._note("Rerun worked – reported to Genie Pulse")
+            self._save()
             return
         run = self._run_bot(f, f["lines"], f["end"], "attended")
         g.upload(run, f["run_id"], f"workbench:{f['outcome']}")

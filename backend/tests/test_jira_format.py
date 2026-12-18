@@ -22,7 +22,7 @@ def test_summary_and_labels():
 def test_users_are_counts_and_logs_are_links():
     m = _members(4, 2)
     u, logs = jf.users_section(m), jf.logs_section(m)
-    assert "|*2*|*4*|" in u and "90000000" not in u and "90000000" not in logs
+    assert "|*2*| |*4*|" in u and "90000000, 90000001" in u and "90000000" not in logs  # IDs in users, never logs
     assert logs.count("|INC-") == 4
     many = jf.logs_section(_members(60, 3))
     assert many.count("|INC-") == jf.MAX_LOG_LINES and "… and 10 more" in many
@@ -37,7 +37,7 @@ def test_merge_keeps_l2_sections_and_everything_l2_typed():
                   .replace("h3. Problem statement:\nP", "h3. Problem statement:\nP\nL2 note: seen on Citrix only"))
     merged = jf.merge(edited, {"problem": "NEW", "users": jf.users_section(_members(5, 3)),
                                "logs": jf.logs_section(_members(5, 3))})
-    assert "|3|5|" in merged and merged.count("|INC-") == 5
+    assert "|3|90000000, 90000001, 90000002|5|" in merged and merged.count("|INC-") == 5
     assert "L2 note: seen on Citrix only" in merged and "NEW" not in merged  # filled section untouched
     assert "Race condition in split" in merged and "Bot 2.4.1 deployed" in merged
     assert merged.rstrip().endswith("created by Genie Pulse (AI L1 Production Support)")
@@ -61,11 +61,18 @@ def test_users_affected_split_by_bot_and_task():
          jf.Member(3, t, "90000001", "DMDS Bond Set-up", "IM"), jf.Member(4, t, "90000001", "MF Task", "IM")]
     u = jf.users_section(m)
     lines = u.splitlines()
-    assert lines[0] == "||Bot||Task||Users||Failed runs||First seen||Last seen||"
-    assert lines[1].startswith("|IM|DMDS Bond Set-up|2|3|") and lines[2].startswith("|IM|MF Task|1|1|")  # busiest first
-    assert lines[3].startswith("|*Total*|*2 tasks*|*2*|*4*|")
+    assert lines[0] == "||Bot||Task||Users||Employee numbers||Failed runs||First seen||Last seen||"
+    assert lines[1].startswith("|IM|DMDS Bond Set-up|2|90000001, 90000002|3|")  # busiest first
+    assert lines[2].startswith("|IM|MF Task|1|90000001|1|")
+    assert lines[3].startswith("|*Total*|*2 tasks*|*2*| |*4*|")
     assert "counted in each task row but once in the total" in u  # 90000001 is in both tasks
-    assert "9000000" not in u  # counts only
+
+
+def test_users_affected_shows_employee_numbers_only():
+    t = datetime(2026, 12, 14, 9, 0, tzinfo=UTC)
+    ids = [f"452{n:04d}" for n in range(45)] + ["john.roe@example.com"]
+    u = jf.users_section([jf.Member(i + 1, t, x, "T", "IM") for i, x in enumerate(ids)])
+    assert "4520000" in u and "+6 more" in u and "@" not in u
 
 
 def test_open_tickets_get_the_task_table_once():

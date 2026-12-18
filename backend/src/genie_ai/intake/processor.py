@@ -16,7 +16,7 @@ from genie_ai import bot_tasks, known_issues, pilot, plain_language
 from genie_ai.config import Settings, get_settings
 from genie_ai.connectors.storage import get_store
 from genie_ai.contracts import ObjectStore
-from genie_ai.db import DependencyIncident, Incident, Run, audit, session_scope
+from genie_ai.db import DependencyIncident, Incident, Run, TicketRequest, audit, session_scope
 from genie_ai.intake.log_text import decode_log
 from genie_ai.masking.masker import get_masker
 from genie_ai.parsing.log_parser import parse_log
@@ -188,6 +188,19 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
         except Exception as e:  # noqa: BLE001 – never break triage
             log.warning("closed-ticket check failed: %s", type(e).__name__)
     status_doc = known_issues.apply_to_status(build_status(run_id, decision), ki_info)
+    if not ki_info and origin != "replay":  # a ticket for the same error is already open: say so (FR-21)
+        try:
+            from genie_ai.integrations.jira import _open_duplicate
+
+            open_key = _open_duplicate(inp.bot, inp.signature, inp.task or "")
+        except Exception:  # noqa: BLE001 – never break triage
+            open_key = None
+        if open_key:
+            t = dict(status_doc.get("ticket") or {})
+            t.update(key=open_key, state="already_raised", recommended=False, auto_submit=False, action="add_me",
+                     message=f"Ticket already raised – {open_key}. Genie support is working on it. You can ask to be "
+                             "added to it.")
+            status_doc["ticket"] = t
     if outcome.partial:  # the bot finished: only some items failed
         n = sum(g.occurrences for g in groups) or len(outcome.errors)
         status_doc["partial"] = {"completed": True, "failed_items": n, "error_kinds": len(groups)}
@@ -387,6 +400,55 @@ def update_status_for_known_issue(ki_id: int, phase: str) -> int:
             continue
         doc["updated_at"] = datetime.now(UTC).isoformat()
         store.put(key, json.dumps(doc, indent=1).encode())
+        n += 1
+    return n
+
+
+def update_status_for_ticket(incident_id: int, key: str, linked: bool) -> int:
+    """A ticket request was handled (FR-21): tell the requester's GenieGuard which ticket it is, and tell every other
+    open run with the same problem that a ticket is already raised (they can ask to be added to it)."""
+    from genie_ai.connectors.storage import get_store
+
+    if not key:
+        return 0
+    with session_scope() as s:
+        inc = s.get(Incident, incident_id)
+        if inc is None:
+            return 0
+        same = Incident.known_issue_id == inc.known_issue_id if inc.known_issue_id else (
+            (Incident.bot == inc.bot) & (Incident.signature == inc.signature))
+        rows = s.execute(select(Incident.id, Incident.run_id).join(Run, Run.run_id == Incident.run_id).where(
+            same, Run.origin == "guard", Incident.status_written.is_(True),
+            Incident.state.notin_(["RESOLVED", "CLOSED"]))).all()
+        requested = {i for i, in s.execute(select(TicketRequest.incident_id).where(
+            TicketRequest.jira_key == key, TicketRequest.status.in_(["raised", "linked", "handled"])))}
+    store = get_store(get_settings())
+    n = 0
+    for inc_id, run_id in rows:
+        skey = f"incidents/status/{run_id}.json"
+        try:
+            doc = json.loads(store.get(skey))
+        except Exception:  # noqa: BLE001 – no status file: nothing to update
+            continue
+        if doc.get("state") == "FIX_READY":
+            continue
+        t = dict(doc.get("ticket") or {})
+        mine = inc_id == incident_id or inc_id in requested
+        if mine:
+            t.update(key=key, state="linked" if linked and inc_id == incident_id else
+                     ("raised" if inc_id == incident_id else "linked"), recommended=False, auto_submit=False,
+                     action="none", message=(f"Ticket already raised – {key}. You have been added to it. You will "
+                                             "get an email when it is fixed.") if (linked or inc_id != incident_id)
+                     else f"Ticket raised – {key}. You will get an email when it is fixed.")
+        elif t.get("key") == key and t.get("state"):
+            continue
+        else:
+            t.update(key=key, state="already_raised", recommended=False, auto_submit=False, action="add_me",
+                     message=f"Ticket already raised – {key}. Genie support is working on it. You can ask to be "
+                             "added to it.")
+        doc["ticket"] = t
+        doc["updated_at"] = datetime.now(UTC).isoformat()
+        store.put(skey, json.dumps(doc, indent=1).encode())
         n += 1
     return n
 

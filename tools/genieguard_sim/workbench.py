@@ -1,6 +1,7 @@
 """GenieGuard workbench – a Windows app to play any test user's PC against Genie Pulse.
 
-Pick a test user (employee number 452xxxx), one of their tasks from Bots & tasks and what should happen; the run goes
+Pick a test user (employee number 452xxxx), one of their tasks (Bots & tasks + the BOT_LOG folders) and what should
+happen; the run goes
 the real way: log + meta.json to the S3 mailbox, Genie Pulse's answer back, the user's choice back again. Open several
 users' PCs side by side. DEV or UAT only; every run is marked simulated.
 
@@ -109,6 +110,15 @@ class App:
         ttk.Button(row, text="Add user…", command=lambda: self.edit_user(None)).pack(side="left", padx=6)
         ttk.Button(row, text="Edit…", command=lambda: self.edit_user(self.selected())).pack(side="left")
         ttk.Button(row, text="Remove", command=self.remove).pack(side="left", padx=6)
+        ttk.Button(row, text="Refresh tasks from S3", command=self.refresh_tasks).pack(side="right")
+        self.tasks_info = tk.Label(body, text="", bg="white", fg=MUTED, anchor="w", justify="left", wraplength=580)
+        self.tasks_info.pack(fill="x", pady=(4, 0))
+
+        tk.Label(body, text="Timeline – every PC", bg="white", fg=INK, font="{Segoe UI} 11 bold",
+                 anchor="w").pack(fill="x", pady=(10, 0))
+        self.timeline = tk.Listbox(body, height=8, relief="flat", bg=PANEL)
+        self.timeline.pack(fill="both", expand=True, pady=(4, 0))
+        self._tl_n = -1
 
         foot = tk.Frame(r, bg=PANEL, padx=12, pady=8)
         foot.pack(fill="x", side="bottom")
@@ -122,7 +132,44 @@ class App:
         tk.Label(foot, text=f"{how}\nDatabase: {db}", bg=PANEL, fg=MUTED, anchor="w", justify="left",
                  wraplength=460).pack(side="left", fill="x", expand=True)
         self.refresh()
+        self.show_tasks_info()
         _fit(r)
+        self.tick()
+
+    def tick(self) -> None:
+        try:
+            events = self.e.timeline()
+        except Exception:  # noqa: BLE001
+            events = []
+        if len(events) != self._tl_n:
+            self._tl_n = len(events)
+            self.timeline.delete(0, "end")
+            for ev in reversed(events):
+                self.timeline.insert("end", f"{ev['at']}  {ev['name']} ({ev['user']}) – {ev['text']}")
+        self.root.after(1000, self.tick)
+
+    def show_tasks_info(self) -> None:
+        try:
+            i = self.e.log_catalog_info()
+            n = len(self.e.catalog())
+        except Exception as ex:  # noqa: BLE001
+            self.tasks_info.configure(text=f"Tasks: {type(ex).__name__}")
+            return
+        when = i["at"][:16].replace("T", " ") if i["at"] else "never – click Refresh tasks from S3"
+        self.tasks_info.configure(text=f"{n} bot tasks to choose from (Bots & tasks + {i['tasks']} folders in "
+                                       f"{i['root']}, last read {when})")
+
+    def refresh_tasks(self) -> None:
+        from tkinter import messagebox
+
+        try:
+            got = self.e.refresh_from_logs()
+        except self.e.WorkbenchError as ex:
+            return self.error(ex)
+        self.show_tasks_info()
+        messagebox.showinfo("Refresh tasks from S3", f"Found {got['tasks']} task folders of {got['bots']} bots in "
+                                                     f"{got['root']}.", parent=self.root)
+        return None
 
     def refresh(self) -> None:
         self.tree.delete(*self.tree.get_children())
@@ -205,9 +252,12 @@ class UserDialog:
         tk.Label(d, text="Tasks this user runs – click to select, Ctrl+click for several", bg="white",
                  anchor="w").pack(fill="x")
         try:
-            self.refs, problem = [t["ref"] for t in app.e.catalog()], ""
+            cat = app.e.catalog()
+            self.refs, problem = [t["ref"] for t in cat], ""
+            self.sources = {t["ref"]: t.get("source", "") for t in cat}
         except Exception as ex:  # noqa: BLE001 – say it in the dialog instead of an empty list
             self.refs, problem = [], f"Could not read Bots & tasks: {type(ex).__name__}: {ex}"
+            self.sources = {}
         if not self.refs:
             if not problem:
                 try:
@@ -215,9 +265,9 @@ class UserDialog:
                 except Exception:  # noqa: BLE001
                     c = {"all": 0, "disabled": 0}
                 problem = (f"All {c['all']} bot tasks are switched off in Bots & tasks." if c["all"] and c["all"] == c["disabled"]
-                           else "No bot tasks in this database yet. Genie Pulse adds a task when it processes one of "
-                                "its logs (Log intake → Fetch logs → Process). Check that the database below is the "
-                                "one Genie Pulse uses.")
+                           else "No bot tasks yet. Close this and click Refresh tasks from S3 to list the task "
+                                "folders in BOT_LOG, or let Genie Pulse process a log (Log intake → Fetch logs). "
+                                "Check that the database below is the one Genie Pulse uses.")
             tk.Label(d, text=f"{problem}\nDatabase: {app.e.database_label()}", bg=RED_BG, fg=INK, anchor="w",
                      justify="left", wraplength=420, padx=8, pady=6).pack(fill="x", pady=(2, 4))
         box = tk.Frame(d, bg="white")
@@ -228,7 +278,8 @@ class UserDialog:
         self.tasks.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
         for ref in self.refs:
-            self.tasks.insert("end", ref.replace("/", " · "))
+            src = self.sources.get(ref, "")
+            self.tasks.insert("end", ref.replace("/", " · ") + ("   (BOT_LOG folder only)" if src == "BOT_LOG" else ""))
         if u:
             self.user.insert(0, u["user"])
             self.user.configure(state="disabled")
@@ -268,6 +319,8 @@ class PcWindow:
         tk.Label(top, text="GenieGuard", fg="white", bg=BLUE, font="{Segoe UI} 12 bold", padx=14, pady=8).pack(side="left")
         tk.Label(top, text=f"{pc.name} · {pc.user}", fg="#dfe6ff", bg=BLUE).pack(side="left")
         tk.Label(top, text="SIMULATOR", fg=BLUE, bg="#ffd54d", font="{Segoe UI} 8 bold", padx=6).pack(side="right", padx=10)
+        self.power = ttk.Button(top, text="Close bot & GenieGuard", command=self.toggle_guard)
+        self.power.pack(side="right", padx=4, pady=6)
 
         # the wrapper's task menu + what should happen
         form = tk.Frame(w, bg=PANEL, padx=12, pady=10)
@@ -323,10 +376,24 @@ class PcWindow:
         ttk.Button(rrow, text="Refresh", command=self.load_runs).pack(side="left")
         ttk.Button(rrow, text="Check for fixes now", command=self.check_fixes).pack(side="left", padx=6)
         tabs.add(runs, text="My runs in Genie Pulse")
+        mail = tk.Frame(tabs, bg="white")
+        self.mail = ttk.Treeview(mail, columns=("at", "status", "subject"), show="headings", height=5)
+        for c, label, wd in (("at", "When", 130), ("status", "Status", 90), ("subject", "Subject", 480)):
+            self.mail.heading(c, text=label)
+            self.mail.column(c, width=wd, anchor="w")
+        self.mail.pack(fill="both", expand=True)
+        self.mail.bind("<<TreeviewSelect>>", lambda _e: self.show_mail())
+        self.mail_body = tk.Text(mail, height=6, wrap="word", relief="flat", bg=PANEL, padx=8, pady=6)
+        self.mail_body.pack(fill="both", expand=True, pady=(4, 0))
+        self.mail_body.configure(state="disabled")
+        ttk.Button(mail, text="Refresh", command=self.load_mail).pack(anchor="w", pady=(4, 0))
+        tabs.add(mail, text="Mailbox")
+        self._mails: dict[str, dict] = {}
 
         self._shown_lines, self._shown_key, self._notes_n, self._ticks = 0, None, 0, 0
         self.outcome_changed()
         self.load_runs()
+        self.load_mail()
         _fit(w)
         self.tick()
 
@@ -400,14 +467,53 @@ class PcWindow:
         self._do(self.pc.run, self.ref(), key, unattended=self.unattended.get(), **kw)
         return None
 
+    def _ticket_box(self, text, t: dict) -> None:
+        colour = AMBER_BG if t.get("action") == "add_me" else GREEN_BG
+        text(t["message"], INK, bold=True, bg=colour)
+
     def ticket(self) -> None:
         from tkinter import simpledialog
 
-        comments = simpledialog.askstring("Raise ticket", "Anything to add for Genie support? (optional)",
-                                          parent=self.win)
+        t = ((self.pc.snapshot().get("doc") or {}).get("ticket") or {})
+        title = f"Add me to {t['key']}" if t.get("action") == "add_me" else "Raise ticket"
+        comments = simpledialog.askstring(title, "Anything to add for Genie support? (optional)", parent=self.win)
         if comments is None:
             return
         self._do(self.pc.ticket, comments, "normal")
+
+    def toggle_guard(self) -> None:
+        if self.pc.guard_on:
+            self._do(self.pc.stop_guard)
+        else:  # the start-up check reads Genie Pulse's answer – off the window's thread
+            threading.Thread(target=lambda: self._quiet(self.pc.start_guard), daemon=True).start()
+
+    def _quiet(self, fn) -> None:
+        try:
+            fn()
+        except Exception as ex:  # noqa: BLE001
+            self.pc.error, self.pc.phase = f"{type(ex).__name__}: {ex}", "error"
+
+    def load_mail(self) -> None:
+        try:
+            rows = self.e.mailbox(self.pc.user)
+        except Exception:  # noqa: BLE001
+            rows = []
+        self.mail.delete(*self.mail.get_children())
+        self._mails = {}
+        for m in rows:
+            iid = str(m["id"])
+            self._mails[iid] = m
+            status = {"preview": "Preview only", "skipped": "Preview only"}.get(m["status"], m["status"].capitalize())
+            self.mail.insert("", "end", iid=iid, values=(m["at"][:19].replace("T", " "), status, m["subject"]))
+
+    def show_mail(self) -> None:
+        sel = self.mail.selection()
+        m = self._mails.get(sel[0]) if sel else None
+        self.mail_body.configure(state="normal")
+        self.mail_body.delete("1.0", "end")
+        if m:
+            self.mail_body.insert("end", f"{m['subject']}\n\n{m['body']}")
+        self.mail_body.configure(state="disabled")
 
     def check_fixes(self) -> None:
         threading.Thread(target=self._safe_check, daemon=True).start()
@@ -452,7 +558,11 @@ class PcWindow:
             self.render(snap)
             if not snap["busy"]:
                 self.load_runs()
-        self.run_btn.configure(state="disabled" if snap["busy"] else "normal")
+                self.load_mail()
+        off = not snap.get("guard_on", True)
+        self.run_btn.configure(state="disabled" if snap["busy"] or off else "normal")
+        self.power.configure(text="Start GenieGuard" if off else "Close bot & GenieGuard",
+                             state="disabled" if snap["busy"] else "normal")
         self._ticks += 1
         if self._ticks % int(self.FIX_CHECK_S / 0.4) == 0 and not snap["busy"]:
             self.check_fixes()
@@ -476,6 +586,16 @@ class PcWindow:
             return row
 
         p, doc = snap["phase"], snap.get("doc") or {}
+        t = doc.get("ticket") or {}
+        if p == "off":
+            self.answer.configure(bg=PANEL)
+            text("The bot and GenieGuard are closed on this PC", bold=True)
+            text("Nothing is checked while GenieGuard is closed. Wait for the e-mail (Mailbox tab), then click "
+                 "Start GenieGuard: it checks the open failed run first, then you can run the task.", MUTED)
+            if snap.get("task"):
+                text(f"Open failed run: {snap['task'].replace('/', ' · ')}" + (f" · ticket {t['key']}" if t.get("key") else ""),
+                     MUTED)
+            return
         if p == "idle":
             text("Pick a task and what should happen, then click Run.", MUTED)
         elif p == "running":
@@ -517,13 +637,20 @@ class PcWindow:
                 r = doc.get("rerun") or {}
                 if p == "answer" and r.get("mode") == "on_recovery":
                     text("Rerun is offered when the system is back.", MUTED)
+                if t.get("key") and t.get("message"):
+                    self._ticket_box(text, t)
+            if snap.get("decided"):
+                text(f"Genie Pulse decided: {snap['decided']}", MUTED)
             row = buttons()
             if snap["can_rerun"] and _rerun_allowed(snap):
                 ttk.Button(row, text="Rerun – it works", command=lambda: self._do(self.pc.rerun, True)).pack(side="left")
                 ttk.Button(row, text="Rerun – fails again",
                            command=lambda: self._do(self.pc.rerun, False)).pack(side="left", padx=6)
             if p != "fix_ready" and snap["can_rerun"]:
-                ttk.Button(row, text="Raise ticket…", command=self.ticket).pack(side="left", padx=(0, 6))
+                if t.get("action") == "add_me":
+                    ttk.Button(row, text=f"Add me to {t['key']}", command=self.ticket).pack(side="left", padx=(0, 6))
+                elif not t.get("key"):
+                    ttk.Button(row, text="Raise ticket…", command=self.ticket).pack(side="left", padx=(0, 6))
             ttk.Button(row, text="Close", command=lambda: self._do(self.pc.close)).pack(side="right")
         elif p == "unattended":
             text("Overnight run – no window was shown", bold=True)
@@ -537,8 +664,17 @@ class PcWindow:
             self.answer.configure(bg=GREEN_BG)
             text("Run finished without errors", bold=True)
         elif p == "ticket":
-            text("Ticket requested – Genie support has it", bold=True)
-            text("You'll get an email when it's fixed. This window will say when a fix is ready.", MUTED)
+            if t.get("key") and t.get("action") != "add_me":
+                self.answer.configure(bg=GREEN_BG)
+                text(t.get("message") or f"Ticket {t['key']}", bold=True)
+            else:
+                text("Ticket requested – waiting for the ticket number…", bold=True)
+            text("You can close the bot and GenieGuard now. You'll get an email when it's fixed; when you start "
+                 "GenieGuard again it checks first.", MUTED)
+            if snap.get("decided"):
+                text(f"Genie Pulse decided: {snap['decided']}", MUTED)
+            row = buttons()
+            ttk.Button(row, text="Close bot & GenieGuard", command=self.toggle_guard).pack(side="left")
         elif p == "closed":
             text("Window closed", bold=True)
             text("GenieGuard keeps checking: when a fix is ready it shows up here.", MUTED)

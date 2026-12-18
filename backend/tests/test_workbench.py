@@ -145,3 +145,75 @@ def test_the_app_says_which_database_it_reads_and_why_a_list_is_empty(wb):
     assert label and "@" not in label and "password" not in label.lower()
     c = wb.catalog_counts()
     assert c["all"] >= 2 and c["disabled"] >= 0
+
+
+def test_tasks_come_from_the_bot_log_folders_too(wb, tmp_path, monkeypatch):
+    store = wb.guard().store
+    for key in ("BOT_LOG/FX/Rate Upload/2026/December/4520001_Log.txt", "BOT_LOG/FX/Rate Check/2026/May/x.txt",
+                "BOT_LOG/IM_SIM/DMDS Bond Set-up/2026/December/x.txt", "BOT_LOG/OPS/Cash Recon/2026/May/y.txt"):
+        store.put(key, b"x")
+    assert wb.logs_root() == "BOT_LOG/"
+    got = wb.refresh_from_logs()
+    assert got["bots"] == 2 and got["tasks"] == 3  # FX ×2, OPS ×1 – the simulator's folder is left out
+    cat = {t["ref"]: t["source"] for t in wb.catalog()}
+    assert cat["FX/Rate Upload"] == "BOT_LOG" and cat["OPS/Cash Recon"] == "Genie Pulse + BOT_LOG"
+    assert cat["IM/DMDS Bond Set-up"] == "Genie Pulse" and not any("_SIM" in r for r in cat)
+    with session_scope() as s:  # switched off in Bots & tasks → not offered, even if the folder exists
+        s.query(BotTask).filter_by(bot="OPS", task="Cash Recon").one().enabled = False
+    assert "OPS/Cash Recon" not in {t["ref"] for t in wb.catalog()}
+    assert wb.save_user("4520009", "Fx tester", ["FX/Rate Upload"])["tasks"] == ["FX/Rate Upload"]
+    monkeypatch.setenv("GENIE_INTAKE_LOG_PREFIX", "BOT_LOG/IM/")
+    monkeypatch.setenv("GENIE_LOG_KEY_PATTERN", "{task}/{year}/{month}/{user_id}_Log.txt")
+    get_settings.cache_clear()
+    assert wb.logs_root() == "BOT_LOG/"  # all bots, also when the intake reads only one
+
+
+def test_close_guard_keep_the_failed_run_then_start_again_checks_first(wb):
+    wb.save_user("4520006", "Closer", ["OPS/Cash Recon"])
+    w = wb.Workbench()
+    pc = w.pc("4520006")
+    pc.run("OPS/Cash Recon", "bot-defect")
+    pc.join()
+    rid = pc.failed["run_id"]
+    pc.stop_guard()
+    assert pc.snapshot()["phase"] == "off" and not pc.check_fixes()  # closed: nothing is checked
+    with pytest.raises(wb.WorkbenchError):
+        pc.run("OPS/Cash Recon", "clean")
+    again = wb.Workbench().pc("4520006")  # the app was restarted: the open failed run is still known
+    assert again.failed["run_id"] == rid and again.snapshot()["phase"] == "off"
+    store = wb.guard().store  # meanwhile L2's fix is ready (what Genie Pulse writes for In Testing / Done)
+    doc = json.loads(store.get(f"incidents/status/{rid}.json"))
+    doc.update(state="FIX_READY", title="A fix is ready – please run the task again")
+    store.put(f"incidents/status/{rid}.json", json.dumps(doc).encode())
+    again.start_guard()
+    snap = again.snapshot()
+    assert snap["guard_on"] and snap["phase"] == "fix_ready" and "fix ready" in snap["decided"]
+    again.rerun(works=True)
+    again.join()
+    assert again.snapshot()["phase"] == "done" and again.failed is None
+    assert any(e["user"] == "4520006" and "GenieGuard started" in e["text"] for e in wb.timeline())
+
+
+def test_ticket_changes_reach_the_open_window_and_the_mailbox_lists_the_users_mail(wb):
+    wb.save_user("4520007", "Mail", ["OPS/Cash Recon"])
+    pc = wb.Workbench().pc("4520007")
+    pc.run("OPS/Cash Recon", "bot-defect")
+    pc.join()
+    rid = pc.failed["run_id"]
+    store = wb.guard().store
+    doc = json.loads(store.get(f"incidents/status/{rid}.json"))
+    doc["ticket"] = {"key": "GIAT-9", "state": "already_raised", "action": "add_me",
+                     "message": "Ticket already raised – GIAT-9. Genie support is working on it."}
+    store.put(f"incidents/status/{rid}.json", json.dumps(doc).encode())
+    assert pc.check_fixes()
+    snap = pc.snapshot()
+    assert snap["ticket"]["action"] == "add_me" and "GIAT-9 already open" in snap["decided"]
+    from genie_ai.db import Notification
+
+    with session_scope() as s:
+        s.add(Notification(kind="ticket_raised", dedupe_key=f"t-{rid}", targets=["user:4520007"], subject="Ticket GIAT-9",
+                           body_html="<p>Hello&nbsp;Mail</p><br><b>GIAT-9</b>", status="preview"))
+        s.add(Notification(kind="x", dedupe_key=f"o-{rid}", targets=["user:4520008"], subject="Other", body_html="",
+                           status="preview"))
+    box = wb.mailbox("4520007")
+    assert [m["subject"] for m in box] == ["Ticket GIAT-9"] and box[0]["body"] == "Hello Mail\nGIAT-9"

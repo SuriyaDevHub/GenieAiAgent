@@ -314,6 +314,17 @@ def process_request(tr_id: int, actor: str = "system") -> dict:
 
         known_issues.on_ticket_created(inc.id, key, actor)
     events.ticket_raised(tr_id, linked=status == "linked")
+    if status == "linked":  # a user asked to be added: their employee number goes into Users Affected now, not in 15 min
+        try:
+            refresh_descriptions(force_key=key)
+        except Exception as e:  # noqa: BLE001 – the regular refresh retries
+            log.warning("Users Affected refresh for %s failed: %s", key, e)
+    try:  # FR-21: the requester's GenieGuard shows the ticket; others with the same problem see "already raised"
+        from genie_ai.intake.processor import update_status_for_ticket
+
+        update_status_for_ticket(inc.id, key, linked=status == "linked")
+    except Exception as e:  # noqa: BLE001 – the ticket stands; GenieGuard just isn't told
+        log.warning("status update after ticket failed: %s", type(e).__name__)
     return {"status": status, "jira_key": key}
 
 

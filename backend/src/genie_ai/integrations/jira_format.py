@@ -12,8 +12,8 @@ updating – that old section is left exactly as it is). The service owns the fi
 creation. When more incidents join a ticket, merge() rewrites only Users Affected and Log File Path(s) (and the first
 two while they are still empty) and keeps every other character of the description as it is in Jira.
 
-Users are shown as counts only (user IDs stay in the console); log paths are console links because the S3 file names
-start with the employee number.
+Users Affected lists the employee numbers per task (no names or e-mail addresses); log paths are console links, so
+no S3 file name is written into Jira.
 """
 
 from __future__ import annotations
@@ -128,11 +128,12 @@ class Member:
 
 
 def by_task(members: list[Member]) -> list[dict]:
-    """Users and failed runs per bot and task, busiest first (counts only – no user IDs)."""
+    """Users and failed runs per bot and task, busiest first, with the employee numbers."""
     groups: dict[tuple[str, str], list[Member]] = {}
     for m in members:
         groups.setdefault((m.bot or "", m.task or ""), []).append(m)
     rows = [{"bot": b, "task": t, "users": len({m.user_id for m in ms if m.user_id}), "runs": len(ms),
+             "ids": sorted({m.user_id for m in ms if m.user_id}),
              "first": min(m.created_at for m in ms), "last": max(m.created_at for m in ms)}
             for (b, t), ms in groups.items()]
     return sorted(rows, key=lambda r: (-r["runs"], -r["users"], r["bot"], r["task"]))
@@ -145,17 +146,27 @@ def users_section(members: list[Member]) -> str:
     first, last = min(m.created_at for m in members), max(m.created_at for m in members)
     rows = by_task(members)
     link = get_settings().console_base_url.rstrip("/")
-    lines = ["||Bot||Task||Users||Failed runs||First seen||Last seen||"]
-    lines += [f"|{r['bot'] or '–'}|{r['task'] or '–'}|{r['users']}|{r['runs']}|{r['first']:%d %b %Y %H:%M}|"
-              f"{r['last']:%d %b %Y %H:%M}|" for r in rows]
+    lines = ["||Bot||Task||Users||Employee numbers||Failed runs||First seen||Last seen||"]
+    lines += [f"|{r['bot'] or '–'}|{r['task'] or '–'}|{r['users']}|{_ids(r['ids'])}|{r['runs']}|"
+              f"{r['first']:%d %b %Y %H:%M}|{r['last']:%d %b %Y %H:%M}|" for r in rows]
     n_tasks = len({(r["bot"], r["task"]) for r in rows})
-    lines.append(f"|*Total*|*{n_tasks} task{'s' if n_tasks != 1 else ''}*|*{len(users)}*|*{len(members)}*|"
+    lines.append(f"|*Total*|*{n_tasks} task{'s' if n_tasks != 1 else ''}*|*{len(users)}*| |*{len(members)}*|"
                  f"{first:%d %b %Y %H:%M}|{last:%d %b %Y %H:%M}|")
     if sum(r["users"] for r in rows) > len(users):
         lines.append("_A user who failed in more than one task is counted in each task row but once in the total._")
-    lines.append("_For privacy, user IDs are not shown in Jira. L2 can see them in the Genie Pulse console"
+    lines.append("_Employee numbers only – names and e-mail addresses stay in the Genie Pulse console"
                  + (f": {link}/incidents" if link else "") + "._")
     return "\n".join(lines)
+
+
+MAX_IDS = 40
+
+
+def _ids(ids: list[str]) -> str:
+    """Employee numbers of one row (digits and letters only – never names or e-mail addresses)."""
+    clean = [i for i in (re.sub(r"[^A-Za-z0-9]", "", x)[:20] for x in ids) if i]
+    shown = ", ".join(clean[:MAX_IDS])
+    return (shown + (f" … +{len(clean) - MAX_IDS} more" if len(clean) > MAX_IDS else "")) or "–"
 
 
 def logs_section(members: list[Member]) -> str:

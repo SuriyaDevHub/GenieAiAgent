@@ -156,7 +156,7 @@ def test_ticket_created_linked_synced_and_users_told(services, monkeypatch):
     for h in ("Problem statement", "L1 Resolution Provided", "Users Affected", "Log File Path(s)",
               "L2 RCA", "L2 Resolution"):
         assert f"h3. {h}:" in f["description"]
-    assert "|1|1|" in f["description"] and "u1" not in f["description"]  # users as a count only
+    assert "|1|u1|1|" in f["description"]  # Users Affected: the count and the employee number
     # D-16: the failed item's ISIN is real in Jira (log + comments); other personal data stays masked
     assert f["description"].count("US0378331005") >= 1 and "Log excerpt" not in f["description"]  # error line only
     assert "jane.doe@example.com" not in f["description"] and "john.roe@example.com" not in f["description"]
@@ -188,7 +188,7 @@ def test_ticket_created_linked_synced_and_users_told(services, monkeypatch):
     assert any(m == "PUT" and p == "/rest/api/2/issue/GEN-1" for m, p, _ in services.calls)  # done by the worker
     jira_mod.refresh_descriptions(force_key="GEN-1")  # again, after L2 edited: nothing of L2's is lost
     d1 = services.issues["GEN-1"]["description"]
-    assert "|2|2|" in d1 and "Locked file on share" in d1 and "u2" not in d1
+    assert "|2|u1, u2|2|" in d1 and "Locked file on share" in d1  # both employee numbers listed
     from genie_ai import known_issues
 
     kis = [k for k in known_issues.listing() if k["jira_key"] == "GEN-1"]
@@ -441,3 +441,39 @@ def test_known_issue_ticket_mails_the_team_in_dev(services):
     assert any(f"New Genie ticket {key}" in m["subject"] and
                [r["emailAddress"]["address"] for r in m["toRecipients"]] == ["support@allowed.test"]
                for m in services.mail)
+
+
+def _status(run_id: str) -> dict:
+    return json.loads(get_store(get_settings()).get(f"incidents/status/{run_id}.json"))
+
+
+def test_ticket_already_raised_is_shown_and_add_me_puts_the_user_into_users_affected(services, monkeypatch):
+    """FR-21: A raises a ticket → B's open window says 'Ticket already raised – KEY'; B clicks 'Add me' → B's
+    employee number is in Users Affected straight away; C's later run is told about the open ticket at once."""
+    as_uat(monkeypatch)
+    services.next_key = 21000  # its own ticket numbers: earlier tests leave GEN-1… (some Done) in the shared database
+    bot = "BOT_FR21"
+    a, b, c = rid(), rid(), rid()
+    process_run(a, {"bot": bot, "user_id": "4520101", "task": "Cash Recon"}, defect_log("fr21"))
+    process_run(b, {"bot": bot, "user_id": "4520102", "task": "Cash Recon"}, defect_log("fr21"))
+    assert not (_status(b).get("ticket") or {}).get("key")
+    create_ticket_request(a, source="user", user_id="4520101")
+    worker.run_once()
+    key = ticket(a).jira_key
+    assert key
+    sa, sb = _status(a)["ticket"], _status(b)["ticket"]
+    assert sa["key"] == key and sa["state"] == "raised" and sa["action"] == "none" and "Ticket raised" in sa["message"]
+    assert sb["key"] == key and sb["state"] == "already_raised" and sb["action"] == "add_me"
+    assert sb["message"].startswith(f"Ticket already raised – {key}")
+
+    process_run(c, {"bot": bot, "user_id": "4520103", "task": "Cash Recon"}, defect_log("fr21"))
+    sc_ = _status(c)["ticket"]
+    assert sc_["key"] == key and sc_["action"] == "add_me"
+
+    create_ticket_request(b, source="user", user_id="4520102")  # B: "Add me to KEY"
+    worker.run_once()
+    assert ticket(b).status == "linked" and ticket(b).jira_key == key
+    sb = _status(b)["ticket"]
+    assert sb["state"] == "linked" and sb["action"] == "none" and "You have been added" in sb["message"]
+    desc = services.issues[key]["description"]
+    assert "4520101" in desc and "4520102" in desc and "4520103" not in desc  # C has not asked to be added

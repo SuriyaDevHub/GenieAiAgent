@@ -31,7 +31,10 @@ cd backend
 ```
 
 1. **Test users.** Click **Add user…** and enter an employee number **452xxxx** (7 digits; other numbers are refused)
-   and a name. Tick the tasks this user runs: the list is **Bots & tasks** in Genie Pulse (tasks Genie Pulse has seen).
+   and a name. Tick the tasks this user runs: the list is **Bots & tasks** in Genie Pulse plus every task folder in
+   the log bucket – click **Refresh tasks from S3** in the main window to list `BOT_LOG/<bot>/<task>/` for all bots
+   (folder names only, no log is read; the simulator's `_SIM` folders and tasks switched off in Bots & tasks are left
+   out).
    The users are saved next to the simulator's state (`<data dir>/genieguard_sim/users.json`), not in the repository.
 2. **Open PC.** One window per user – open several side by side. Like the wrapper, the user picks one of their tasks.
 3. **What happens:** runs cleanly · input file left open in Excel · bad input data (partly completed) · a system is
@@ -42,7 +45,18 @@ cd backend
    - A system that is down holds the next run back (**Wait** / **Run anyway**).
    - Every 30 seconds the window re-reads the answer of the open failed run: **"A fix is ready"** (known issue In
      Testing or Done) and **"<system> is back"** show up by themselves. **Check for fixes now** does it at once.
-   - **My runs in Genie Pulse** lists the user's incidents with their state.
+   - **My runs in Genie Pulse** lists the user's incidents with their state; **Mailbox** lists the e-mails Genie Pulse
+     made for this user (in DEV they are previews only) – click one to read it.
+   - Each answer ends with **Genie Pulse decided: …** (rule, known issue, knowledge base or AI; ticket; outage).
+5. **Ticket already raised.** When one user raises a ticket, every other user with the same problem sees
+   **"Ticket already raised – GIAT-xx"** in their open window by itself, with **Add me to GIAT-xx** instead of Raise
+   ticket. Clicking it adds that user's employee number to the ticket's **Users Affected** straight away. A user who
+   runs into the problem later is told at once.
+6. **Close bot & GenieGuard / Start GenieGuard.** After raising a ticket the user closes everything: nothing is checked
+   while it is closed, and the open failed run is kept (also when you restart the app). When the "fixed" e-mail
+   arrives (Mailbox tab), click **Start GenieGuard**: it checks the open failed run first (**A fix is ready**, **<system>
+   is back**, or still being worked on), then the rerun goes through the pre-flight check like any run.
+7. **Timeline – every PC** in the main window shows what happened on all PCs in order – handy on a projector.
 
 Logs are always written by the simulator from the chosen outcome – there is no way to paste a log.
 The **system is down** list only offers systems whose error text Genie Pulse recognises, so the run really points at

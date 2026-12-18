@@ -277,13 +277,13 @@ screenshots, input or steps.
 
 For a known issue ticket, **Users Affected** is a table with one row per bot and task (busiest first) and a **Total** row:
 
-| Bot | Task | Users | Failed runs | First seen | Last seen |
-|---|---|---|---|---|---|
-| IM | MF Task | 3 | 3 | … | … |
-| IM | DMDS Bond Set-up | 2 | 2 | … | … |
-| **Total** | **2 tasks** | **4** | **5** | … | … |
+| Bot | Task | Users | Employee numbers | Failed runs | First seen | Last seen |
+|---|---|---|---|---|---|---|
+| IM | MF Task | 3 | 90000001, 90000002, 90000003 | 3 | … | … |
+| IM | DMDS Bond Set-up | 2 | 90000001, 90000004 | 2 | … | … |
+| **Total** | **2 tasks** | **4** | | **5** | … | … |
 
-- Counts only – user IDs stay in the console (known issue page → *Why these runs are grouped → By bot and task*).
+- Each row lists the employee numbers of that task's users (up to 40, then "+N more"); names and e-mail addresses stay in the console. A user who clicks **Add me to GIAT-xx** in GenieGuard is added straight away.
 - A user who failed in two tasks is counted in each task row but once in the total; a note under the table says so.
 - The table is refreshed with the rest of the description (at most every 15 minutes per ticket).
 - Open tickets created before this change were refreshed once (`jira_users_by_task_v1`); closed tickets are not touched.

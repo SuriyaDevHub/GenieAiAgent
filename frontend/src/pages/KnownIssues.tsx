@@ -581,7 +581,7 @@ function WhyGrouped({ k }: { k: KnownIssueDetail }) {
         {g.extra_conditions > 0 && <tr><th>Extra conditions</th><td>{g.extra_conditions} condition(s) added by L2 (below)</td></tr>}
       </tbody></table>
       {(k.by_task?.length ?? 0) > 0 && <>
-        <h4 style={{ marginBottom: 4 }}>By bot and task <Hint text="The same breakdown is in the Jira ticket's Users Affected section – as counts only, without user IDs." /></h4>
+        <h4 style={{ marginBottom: 4 }}>By bot and task <Hint text="The same breakdown is in the Jira ticket's Users Affected section, with the employee numbers (no names or e-mail addresses)." /></h4>
         <div className="table-scroll"><table className="t"><thead><tr><th>Bot</th><th>Task</th><th>Users</th><th>Failed runs</th><th>First seen</th><th>Last seen</th></tr></thead><tbody>
           {k.by_task!.map((r) => <tr key={`${r.bot}/${r.task}`}>
             <td>{r.bot || "–"}</td><td>{r.task || "–"}</td>

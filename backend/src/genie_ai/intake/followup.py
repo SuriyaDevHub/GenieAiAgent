@@ -120,6 +120,7 @@ def create_ticket_request(run_id: str, *, source: str, user_id: str = "", commen
             ki = s.get(KnownIssue, inc.known_issue_id) if inc.known_issue_id else None
             tr = s.get(TicketRequest, tr_id)
             linked = bool(ki and ki.status == "confirmed" and ki.jira_key)
+            key = ki.jira_key if linked else ""
             if linked and tr.status == "pending":
                 tr.status, tr.jira_key, tr.handled_by = "linked", ki.jira_key, "known-issue"
                 inc.state = "TICKET_RAISED"
@@ -127,9 +128,31 @@ def create_ticket_request(run_id: str, *, source: str, user_id: str = "", commen
             from genie_ai.notify import events
 
             events.ticket_raised(tr_id, linked=True)
+            _after_link(inc_id, key)
     except Exception:  # noqa: BLE001 – the request itself is stored; L2 handles it from the Review queue
         pass
     return tr_id
+
+
+def _after_link(inc_id: int, key: str) -> None:
+    """The user was added to an open ticket: their GenieGuard says so (FR-21) and Users Affected is updated now."""
+    from genie_ai.db import JiraTicket
+    from genie_ai.intake.processor import update_status_for_ticket
+    from genie_ai.integrations.jira import refresh_descriptions
+
+    try:
+        update_status_for_ticket(inc_id, key, linked=True)
+    except Exception:  # noqa: BLE001
+        log.warning("GenieGuard status not updated for %s", key)
+    with session_scope() as s:
+        jt = s.get(JiraTicket, key)
+        if jt is not None:
+            jt.desc_dirty = True
+    if get_settings().jira_enabled:
+        try:
+            refresh_descriptions(force_key=key)
+        except Exception:  # noqa: BLE001 – the regular refresh retries
+            log.warning("Users Affected refresh for %s failed", key)
 
 
 def poll_outcomes(store: ObjectStore, seen, mark) -> dict:
