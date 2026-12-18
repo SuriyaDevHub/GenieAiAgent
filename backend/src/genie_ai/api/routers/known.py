@@ -95,6 +95,38 @@ def put_testing_settings(body: TestingSettingsIn, user: User = Depends(current_u
         raise HTTPException(400, str(e)) from e
 
 
+class GroupingSettingsIn(BaseModel):
+    similar: float | None = None
+    suggest: float | None = None
+    auto_ticket: bool | None = None
+    auto_ticket_users: int | None = None
+    auto_ticket_runs: int | None = None
+    cross_bot: bool | None = None
+    shared_code: list[str] | None = None
+
+
+@router.get("/known-issues/grouping-settings")
+def grouping_settings() -> dict:
+    return ki.grouping_settings()
+
+
+@router.put("/known-issues/grouping-settings")  # managers (not in the admin policy list)
+def put_grouping_settings(body: GroupingSettingsIn, user: User = Depends(current_user)) -> dict:
+    try:
+        return ki.save_grouping_settings(body.model_dump(exclude_none=True), user.id)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.post("/known-issues/{ki_id}/grouping-ok")
+def grouping_ok(ki_id: int, user: User = Depends(current_user)) -> dict:
+    """L2 checked a grouping made from similar wording: it is right."""
+    try:
+        return ki.grouping_checked(ki_id, user.id)
+    except ki.KnownIssueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
 @router.post("/known-issues/{ki_id}/testing-reminder")
 def testing_reminder(ki_id: int, user: User = Depends(current_user)) -> dict:
     from genie_ai import ki_testing

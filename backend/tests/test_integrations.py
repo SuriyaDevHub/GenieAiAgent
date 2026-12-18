@@ -156,7 +156,7 @@ def test_ticket_created_linked_synced_and_users_told(services, monkeypatch):
     for h in ("Problem statement", "L1 Resolution Provided", "Users Affected", "Log File Path(s)",
               "L2 RCA", "L2 Resolution"):
         assert f"h3. {h}:" in f["description"]
-    assert "|1|u1|1|" in f["description"]  # Users Affected: the count and the employee number
+    assert "|1|u1 (asked to be updated)|1|" in f["description"]  # Users Affected: count, employee number, asked
     # D-16: the failed item's ISIN is real in Jira (log + comments); other personal data stays masked
     assert f["description"].count("US0378331005") >= 1 and "Log excerpt" not in f["description"]  # error line only
     assert "jane.doe@example.com" not in f["description"] and "john.roe@example.com" not in f["description"]
@@ -188,7 +188,7 @@ def test_ticket_created_linked_synced_and_users_told(services, monkeypatch):
     assert any(m == "PUT" and p == "/rest/api/2/issue/GEN-1" for m, p, _ in services.calls)  # done by the worker
     jira_mod.refresh_descriptions(force_key="GEN-1")  # again, after L2 edited: nothing of L2's is lost
     d1 = services.issues["GEN-1"]["description"]
-    assert "|2|u1, u2|2|" in d1 and "Locked file on share" in d1  # both employee numbers listed
+    assert "|2|u1 (asked to be updated), u2 (asked to be updated)|2|" in d1 and "Locked file on share" in d1  # both employee numbers listed
     from genie_ai import known_issues
 
     kis = [k for k in known_issues.listing() if k["jira_key"] == "GEN-1"]
@@ -476,4 +476,113 @@ def test_ticket_already_raised_is_shown_and_add_me_puts_the_user_into_users_affe
     sb = _status(b)["ticket"]
     assert sb["state"] == "linked" and sb["action"] == "none" and "You have been added" in sb["message"]
     desc = services.issues[key]["description"]
-    assert "4520101" in desc and "4520102" in desc and "4520103" not in desc  # C has not asked to be added
+    assert "4520101 (asked to be updated)" in desc and "4520102 (asked to be updated)" in desc
+    assert "4520103" in desc and "4520103 (asked" not in desc  # C hit it too but has not asked to be added
+
+
+def _ki_of(run_id: str):
+    from genie_ai.db import KnownIssue
+
+    with session_scope() as s:
+        inc = s.scalar(select(Incident).where(Incident.run_id == run_id))
+        ki = s.get(KnownIssue, inc.known_issue_id) if inc.known_issue_id else None
+        if ki is not None:
+            s.expunge(ki)
+        return ki
+
+
+def test_known_problem_is_grouped_automatically_and_has_one_ticket_for_everyone(services, monkeypatch):
+    """No L2 confirmation: two users with the same defect (different tasks) are one known problem straight away;
+    A raises the ticket → B's window says it is being raised, then 'already raised – KEY' with Add me; C who
+    hits it later is told at once; Users Affected lists everyone, with (asked to be updated) for A and B."""
+    as_uat(monkeypatch)
+    services.next_key = 22000
+    bot = "BOT_AUTO1"
+    a, b, c = rid(), rid(), rid()
+    process_run(a, {"bot": bot, "user_id": "4520201", "task": "Task One"}, defect_log("auto1"))
+    process_run(b, {"bot": bot, "user_id": "4520202", "task": "Task Two"}, defect_log("auto1"))
+    ki = _ki_of(b)
+    assert ki is not None and ki.status == "confirmed" and ki.confirmed_by == "auto" and ki.confidence == "high"
+    assert _ki_of(a).id == ki.id and not ki.jira_key
+    assert _status(a)["known_issue"]["id"] == ki.id  # A's window was told after the fact
+    assert "Other users have hit this problem too" in _status(b)["message"]
+
+    create_ticket_request(a, source="user", user_id="4520201")
+    sb = _status(b)["ticket"]
+    assert sb["state"] == "requested" and "being raised" in sb["message"] and sb["action"] == "none"
+    assert _status(a)["ticket"]["state"] == "requested"
+
+    worker.run_once()
+    key = _ki_of(a).jira_key
+    assert key and ticket(a).jira_key == key and ticket(a).status == "raised"
+    assert len([1 for m, p, d in services.calls if p == "/rest/api/2/issue" and m == "POST"]) == 1
+    sa, sb = _status(a)["ticket"], _status(b)["ticket"]
+    assert sa["state"] == "raised" and sa["key"] == key
+    assert sb["state"] == "already_raised" and sb["action"] == "add_me" and sb["message"].startswith(
+        f"Ticket already raised – {key}")
+
+    process_run(c, {"bot": bot, "user_id": "4520203", "task": "Task Three"}, defect_log("auto1"))
+    sc_ = _status(c)["ticket"]
+    assert sc_["key"] == key and sc_["action"] == "add_me" and sc_["message"].startswith("Ticket already raised")
+
+    create_ticket_request(b, source="user", user_id="4520202")  # B: Add me
+    assert ticket(b).status == "linked" and ticket(b).jira_key == key
+    assert _status(b)["ticket"]["state"] == "linked"
+    worker.run_once()
+    desc = services.issues[key]["description"]
+    assert "4520201 (asked to be updated)" in desc and "4520202 (asked to be updated)" in desc
+    assert "4520203" in desc and "4520203 (asked" not in desc  # everyone who hit it is listed
+    assert "Task Three" in desc  # one row per task
+
+
+def test_high_confidence_defect_raises_its_own_ticket_at_three_users(services, monkeypatch):
+    as_uat(monkeypatch)
+    services.next_key = 23000
+    bot = "BOT_AUTO2"
+    runs = [rid() for _ in range(3)]
+    for n, r in enumerate(runs[:2]):
+        process_run(r, {"bot": bot, "user_id": f"452030{n}", "task": "T"}, defect_log("auto2"))
+    with session_scope() as s:
+        assert not s.scalar(select(TicketRequest).join(Incident, Incident.id == TicketRequest.incident_id)
+                            .where(Incident.bot == bot))  # 2 users: not yet
+    process_run(runs[2], {"bot": bot, "user_id": "4520302", "task": "T"}, defect_log("auto2"))
+    with session_scope() as s:
+        tr = s.scalar(select(TicketRequest).join(Incident, Incident.id == TicketRequest.incident_id)
+                      .where(Incident.bot == bot))
+        assert tr is not None and tr.source == "auto"
+    assert _status(runs[0])["ticket"]["state"] == "requested"
+    worker.run_once()
+    key = _ki_of(runs[0]).jira_key
+    assert key and _status(runs[1])["ticket"]["action"] == "add_me"
+    desc = services.issues[key]["description"]
+    assert all(u in desc for u in ("4520300", "4520301", "4520302")) and "(asked to be updated)" not in desc
+
+
+def shared_log(frame: str) -> bytes:
+    return log("[INFO] : Logging in to ICON;",
+               "[ERROR] : System.InvalidOperationException: ICON session token expired before login completed\n"
+               f"   at {frame}() in C:\\src\\Login.cs:line 40\n"
+               "   at Bot.Main.Run() in C:\\src\\Main.cs:line 9;")
+
+
+def test_same_error_in_shared_code_groups_across_bots_otherwise_only_suggested(services, monkeypatch):
+    as_uat(monkeypatch)
+    from genie_ai import known_issues
+
+    x1, x2, y1, z1 = rid(), rid(), rid(), rid()
+    process_run(x1, {"bot": "BOT_X", "user_id": "4520401", "task": "T"}, shared_log("Genie.Common.IconLogin.Login"))
+    process_run(x2, {"bot": "BOT_X", "user_id": "4520402", "task": "T"}, shared_log("Genie.Common.IconLogin.Login"))
+    ki = _ki_of(x2)
+    assert ki is not None and ki.shared_frame == "Genie.Common.IconLogin.Login"
+    process_run(y1, {"bot": "BOT_Y", "user_id": "4520403", "task": "T"}, shared_log("Genie.Common.IconLogin.Login"))
+    ky = _ki_of(y1)
+    assert ky is not None and ky.id == ki.id and ky.other_bots == ["BOT_Y"]
+    with session_scope() as s:
+        assert "shared code" in s.scalar(select(Incident).where(Incident.run_id == y1)).ki_match
+    d = known_issues.get(ki.id, show_users=True)
+    assert "BOT_Y" in d["grouping"]["reason"] and {r["bot"] for r in d["by_task"]} == {"BOT_X", "BOT_Y"}
+    # another bot with the same message but its own code: not grouped, only suggested to L2
+    process_run(z1, {"bot": "BOT_Z", "user_id": "4520404", "task": "T"}, shared_log("Bot.Z.Login.SignIn"))
+    with session_scope() as s:
+        inc = s.scalar(select(Incident).where(Incident.run_id == z1))
+        assert inc.known_issue_id is None and inc.ki_suggest["ki_id"] == ki.id and "not in the same" in inc.ki_suggest["why"]

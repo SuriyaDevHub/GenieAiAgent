@@ -48,7 +48,11 @@ cd backend
    - **My runs in Genie Pulse** lists the user's incidents with their state; **Mailbox** lists the e-mails Genie Pulse
      made for this user (in DEV they are previews only) – click one to read it.
    - Each answer ends with **Genie Pulse decided: …** (rule, known issue, knowledge base or AI; ticket; outage).
-5. **Ticket already raised.** When one user raises a ticket, every other user with the same problem sees
+5. **Ticket already raised.** Runs of different users with the same problem are grouped into one known issue at
+   once (also across tasks, and across bots when the error is in shared Genie code). While a ticket is being
+   created the other windows say **"A ticket is being raised for this problem"**, and the window re-checks every
+   5 seconds; if no number comes, it says why (Jira off, shadow mode, manual create mode, Jira error).
+   Then every other user with the same problem sees
    **"Ticket already raised – GIAT-xx"** in their open window by itself, with **Add me to GIAT-xx** instead of Raise
    ticket. Clicking it adds that user's employee number to the ticket's **Users Affected** straight away. A user who
    runs into the problem later is told at once.

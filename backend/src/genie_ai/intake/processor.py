@@ -176,7 +176,7 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
                 bot=inp.bot, rule_id=decision.rule_id, exception_type=inp.exception_type, error_message=inp.message[:4000],
                 source=decision.source, dependency_incident_id=decision.dependency_incident_id,
                 known_issue_id=decision.known_issue_id, task=inp.task, error_text=inp.error_text,
-                failure_type=inp.failure_type,
+                failure_type=inp.failure_type, frames=[str(f) for f in inp.frames[:6]],
                 decision={"title": decision.title}))
         except Exception as e:  # noqa: BLE001 – never break triage
             log.warning("known-issue match failed: %s", type(e).__name__)
@@ -223,6 +223,7 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
                     "data_warnings": len(outcome.data_warnings)},
         "breadcrumbs": inp.breadcrumbs,
         "error_text": inp.error_text[:4000],
+        "frames": [str(f)[:300] for f in inp.frames[:6]],  # known issues: same error in the same shared code (cross-bot)
         "log_excerpt": _excerpt(run),
         "records": parsed.records,
         "runs_in_log": len(runs),
@@ -272,10 +273,17 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
     if origin != "replay":
         from genie_ai.intake.followup import create_ticket_request, mark_parent_failed
 
+        ki_now = None
         try:
-            known_issues.after_incident(inc_id, matched_id=ki_match.id if ki_match else None)
+            ki_now = known_issues.after_incident(inc_id, matched_id=ki_match.id if ki_match else None)
         except Exception as e:  # noqa: BLE001 – grouping is best effort; triage result stands
             log.warning("known-issue grouping failed: %s", type(e).__name__)
+        if ki_now and not status_doc.get("known_issue"):  # this run just started (or joined) a known problem
+            try:
+                status_doc = _with_known_issue(inc_id, ki_now, status_doc)
+                update_status_for_group(ki_now, skip=inc_id)
+            except Exception as e:  # noqa: BLE001
+                log.warning("known-issue status update failed: %s", type(e).__name__)
         if inp.parent_run_id:
             mark_parent_failed(inp.parent_run_id)
         if status_doc["ticket"].get("auto_submit"):  # unattended: nobody can review it – raise it for L2 directly
@@ -400,6 +408,88 @@ def update_status_for_known_issue(ki_id: int, phase: str) -> int:
             continue
         doc["updated_at"] = datetime.now(UTC).isoformat()
         store.put(key, json.dumps(doc, indent=1).encode())
+        n += 1
+    return n
+
+
+def _with_known_issue(inc_id: int, ki_id: int, doc: dict) -> dict:
+    from genie_ai.db import KnownIssue
+
+    with session_scope() as s:
+        ki = s.get(KnownIssue, ki_id)
+        if ki is None:
+            return doc
+        s.expunge(ki)
+    info = known_issues.status_info(ki)
+    if not info:
+        return doc
+    doc = known_issues.apply_to_status(doc, info)
+    with session_scope() as s:
+        inc = s.get(Incident, inc_id)
+        if inc is not None:
+            inc.decision = doc
+    return doc
+
+
+def update_status_for_group(ki_id: int, skip: int | None = None) -> int:
+    """A known problem was found (or got a ticket): open GenieGuard windows of the earlier runs say so too."""
+    from genie_ai.connectors.storage import get_store
+
+    with session_scope() as s:
+        rows = s.execute(select(Incident.id, Incident.run_id).join(Run, Run.run_id == Incident.run_id).where(
+            Incident.known_issue_id == ki_id, Run.origin == "guard", Incident.status_written.is_(True),
+            Incident.state.notin_(["RESOLVED", "CLOSED"]))).all()
+    store = get_store(get_settings())
+    n = 0
+    for inc_id, run_id in rows:
+        if inc_id == skip:
+            continue
+        skey = f"incidents/status/{run_id}.json"
+        try:
+            doc = json.loads(store.get(skey))
+        except Exception:  # noqa: BLE001
+            continue
+        if doc.get("state") == "FIX_READY" or doc.get("known_issue"):
+            continue
+        doc = _with_known_issue(inc_id, ki_id, doc)
+        if not doc.get("known_issue"):
+            continue
+        doc["updated_at"] = datetime.now(UTC).isoformat()
+        store.put(skey, json.dumps(doc, indent=1).encode())
+        n += 1
+    return n
+
+
+def update_status_for_request(incident_id: int) -> int:
+    """A ticket was asked for on a known issue that has no ticket yet: every open GenieGuard of that issue says
+    "a ticket is being raised – you will be added" at once, so nobody asks for a second one (FR-21)."""
+    from genie_ai.connectors.storage import get_store
+
+    with session_scope() as s:
+        inc = s.get(Incident, incident_id)
+        if inc is None or not inc.known_issue_id:
+            return 0
+        rows = s.execute(select(Incident.id, Incident.run_id).join(Run, Run.run_id == Incident.run_id).where(
+            Incident.known_issue_id == inc.known_issue_id, Run.origin == "guard", Incident.status_written.is_(True),
+            Incident.state.notin_(["RESOLVED", "CLOSED"]))).all()
+    store = get_store(get_settings())
+    n = 0
+    for inc_id, run_id in rows:
+        skey = f"incidents/status/{run_id}.json"
+        try:
+            doc = json.loads(store.get(skey))
+        except Exception:  # noqa: BLE001 – no status file: nothing to update
+            continue
+        t = dict(doc.get("ticket") or {})
+        if doc.get("state") == "FIX_READY" or t.get("key"):
+            continue
+        mine = inc_id == incident_id
+        t.update(state="requested", action="none", recommended=False, auto_submit=False, known_issue=True,
+                 message="Ticket requested – you will see the ticket number here shortly." if mine else
+                 "A ticket is being raised for this problem – you will be added to it.")
+        doc["ticket"] = t
+        doc["updated_at"] = datetime.now(UTC).isoformat()
+        store.put(skey, json.dumps(doc, indent=1).encode())
         n += 1
     return n
 

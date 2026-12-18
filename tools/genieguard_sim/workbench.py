@@ -22,6 +22,7 @@ HERE = Path(__file__).resolve().parent
 BACKEND = HERE.parent.parent / "backend"
 
 BLUE, INK, MUTED, AMBER_BG, RED_BG, GREEN_BG, PANEL = "#1f3a93", "#1b1f2a", "#5b6273", "#fff4d6", "#fde8e8", "#e6f4ea", "#f3f5fa"
+AMBER = "#8a5a00"
 FONT = "{Segoe UI} 10"
 
 
@@ -304,6 +305,7 @@ class UserDialog:
 # ── one user's PC ─────────────────────────────────────────────────────────────────────────────
 class PcWindow:
     FIX_CHECK_S = 30  # FR-20: GenieGuard re-reads the answers of open failed runs every 30 minutes; faster here
+    TICKET_CHECK_S = 5  # after Raise ticket / Add me: until the ticket number appears
 
     def __init__(self, app: App, pc, u: dict):
         tk, ttk = app.tk, app.ttk
@@ -564,7 +566,10 @@ class PcWindow:
         self.power.configure(text="Start GenieGuard" if off else "Close bot & GenieGuard",
                              state="disabled" if snap["busy"] else "normal")
         self._ticks += 1
-        if self._ticks % int(self.FIX_CHECK_S / 0.4) == 0 and not snap["busy"]:
+        waiting = not (snap.get("ticket") or {}).get("key") and (
+            snap["phase"] == "ticket" or (snap.get("ticket") or {}).get("state") == "requested")
+        every = self.TICKET_CHECK_S if waiting else self.FIX_CHECK_S  # waiting for a ticket number: every 5 s
+        if self._ticks % int(every / 0.4) == 0 and not snap["busy"]:
             self.check_fixes()
         self.win.after(400, self.tick)
 
@@ -637,8 +642,10 @@ class PcWindow:
                 r = doc.get("rerun") or {}
                 if p == "answer" and r.get("mode") == "on_recovery":
                     text("Rerun is offered when the system is back.", MUTED)
-                if t.get("key") and t.get("message"):
+                if t.get("message") and (t.get("key") or t.get("state") == "requested"):
                     self._ticket_box(text, t)
+                if snap.get("why_no_ticket"):
+                    text(snap["why_no_ticket"], AMBER)
             if snap.get("decided"):
                 text(f"Genie Pulse decided: {snap['decided']}", MUTED)
             row = buttons()
@@ -649,7 +656,7 @@ class PcWindow:
             if p != "fix_ready" and snap["can_rerun"]:
                 if t.get("action") == "add_me":
                     ttk.Button(row, text=f"Add me to {t['key']}", command=self.ticket).pack(side="left", padx=(0, 6))
-                elif not t.get("key"):
+                elif not t.get("key") and t.get("state") != "requested":
                     ttk.Button(row, text="Raise ticket…", command=self.ticket).pack(side="left", padx=(0, 6))
             ttk.Button(row, text="Close", command=lambda: self._do(self.pc.close)).pack(side="right")
         elif p == "unattended":
@@ -668,7 +675,10 @@ class PcWindow:
                 self.answer.configure(bg=GREEN_BG)
                 text(t.get("message") or f"Ticket {t['key']}", bold=True)
             else:
-                text("Ticket requested – waiting for the ticket number…", bold=True)
+                text(t.get("message") if t.get("state") == "requested" and t.get("message")
+                     else "Ticket requested – waiting for the ticket number…", bold=True)
+                if snap.get("why_no_ticket"):
+                    text(snap["why_no_ticket"], AMBER)
             text("You can close the bot and GenieGuard now. You'll get an email when it's fixed; when you start "
                  "GenieGuard again it checks first.", MUTED)
             if snap.get("decided"):

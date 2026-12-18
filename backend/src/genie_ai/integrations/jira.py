@@ -100,7 +100,10 @@ def members_for(incident_ids: list[int] | None = None, ki_id: int | None = None,
             return []
         rows = db.execute(select(Incident.id, Incident.created_at, Run.user_id, Incident.task, Incident.bot)
                           .join(Run, Run.run_id == Incident.run_id).where(or_(*conds))).all()
-    return [jf.Member(i, c, u or "", t or "", b or "") for i, c, u, t, b in rows]
+        asked = set(db.scalars(select(TicketRequest.incident_id).where(
+            TicketRequest.incident_id.in_([r[0] for r in rows]), TicketRequest.source == "user",
+            TicketRequest.status.in_(("pending", "raised", "linked", "handled"))))) if rows else set()
+    return [jf.Member(i, c, u or "", t or "", b or "", i in asked) for i, c, u, t, b in rows]
 
 
 CATEGORY_NAMES = {"EXTERNAL_DEPENDENCY": "System / API down", "ENVIRONMENT": "User's PC", "ACCESS": "Access",
@@ -313,8 +316,12 @@ def process_request(tr_id: int, actor: str = "system") -> dict:
         from genie_ai import known_issues
 
         known_issues.on_ticket_created(inc.id, key, actor)
+        try:  # the ticket was built from one run: list every user of the known problem in Users Affected at once
+            refresh_descriptions(force_key=key)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Users Affected for %s not filled: %s", key, type(e).__name__)
     events.ticket_raised(tr_id, linked=status == "linked")
-    if status == "linked":  # a user asked to be added: their employee number goes into Users Affected now, not in 15 min
+    if status == "linked":  # a user asked to be added: their employee number goes into Users Affected now, at once
         try:
             refresh_descriptions(force_key=key)
         except Exception as e:  # noqa: BLE001 – the regular refresh retries
@@ -571,11 +578,11 @@ def mark_layout(db, key: str, **kw) -> None:
     jt.layout = jf.LAYOUT
 
 
-REFRESH_EVERY_MIN = 15
+REFRESH_EVERY_MIN = 1  # Users Affected follows new runs within about a minute
 
 
 def refresh_descriptions(force_key: str = "") -> dict:
-    """Rewrite Users Affected / Log File Path(s) of our v2 tickets that got new incidents (at most every 15 min).
+    """Rewrite Users Affected / Log File Path(s) of our v2 tickets that got new incidents (at most once a minute).
     L2's sections and anything else L2 typed are kept. Tickets created before the standard layout are never touched."""
     s = get_settings()
     if not s.jira_enabled:
@@ -594,6 +601,9 @@ def refresh_descriptions(force_key: str = "") -> dict:
     for key, sig in due:
         try:
             ki_id = int(sig[3:]) if sig.startswith("ki-") and sig[3:].isdigit() else None
+            if not ki_id:  # a ticket raised from one incident that a known problem later took over
+                with session_scope() as db:
+                    ki_id = db.scalar(select(KnownIssue.id).where(KnownIssue.jira_key == key))
             if ki_id:
                 sections = known_issue_sections(ki_id)[0]
             else:

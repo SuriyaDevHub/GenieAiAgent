@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Dropdown, Field, Input, MessageBar, MessageBarBody, Option, Switch, Textarea } from "@fluentui/react-components";
 import { useCan } from "../api/auth";
-import { api, Category, KiTestingSettings, KnownIssue, KnownIssueDetail, KnownIssueList, KnownIssueStatus } from "../api/client";
+import { api, Category, KiGroupingSettings, KiTestingSettings, KnownIssue, KnownIssueDetail, KnownIssueList, KnownIssueStatus } from "../api/client";
 import { CATEGORY, SOURCE } from "./catalog";
 import { StageBadge } from "./StageBadge";
 import { ownerText, PlainCheck, RewriteButton, UserPreview } from "./PlainText";
@@ -60,14 +60,15 @@ function KnownIssueListPage() {
         )}
       </div>
       <p className="muted">
-        Incidents with the same root cause are grouped into one known issue, across users and across the tasks of one bot.
-        Each known issue gets <b>one</b> Jira ticket. Once L2 confirms it, every user who hits it is told the ticket key and
-        that L2 is working on it, instead of raising a new ticket. Jira gets one summary comment every{" "}
-        {r?.digest_hours ?? 24} h with counts only.
+        Genie Pulse groups failed runs with the same root cause into one known issue by itself – across users, across the
+        tasks of a bot, and across bots when the error comes from the same shared code. Each known issue gets <b>one</b> Jira
+        ticket: the first user who clicks Raise ticket creates it, everyone else is added to it (or Genie Pulse creates it
+        itself once enough users are hit). Groups made by similar wording only are flagged “check grouping”; L2 can move
+        a run out, merge or split at any time. Jira gets one summary comment every {r?.digest_hours ?? 24} h.
       </p>
       {r && (
         <p className="muted">
-          Proposed automatically when a bot defect or unknown error repeats ({r.defect_min_runs}+ runs), or a user-side
+          Grouped when a bot defect or unknown error repeats ({r.defect_min_runs}+ runs), or a user-side
           problem (machine, access, input data) reaches {r.user_side_min_users}+ users or {r.user_side_min_runs}+ runs
           in {r.window_days} days.
         </p>
@@ -103,10 +104,10 @@ function KnownIssueListPage() {
             <tr key={k.id}>
               <td><Link to={`/incidents/known/${k.id}`}>KI-{k.id}</Link></td>
               <td>
-                <Badge color={KI_STATUS[k.status].color}>{KI_STATUS[k.status].label}</Badge>
+                <StatusBadge k={k} />
                 {k.regression && <div><Badge color="danger" appearance="outline">regression</Badge></div>}
               </td>
-              <td>{k.bot}<div className="muted">{k.tasks.join(", ") || "–"}</div></td>
+              <td>{k.bot}{(k.other_bots?.length ?? 0) > 0 && <> + {k.other_bots!.join(", ")}</>}<div className="muted">{k.tasks.join(", ") || "–"}</div></td>
               <td><Link to={`/incidents/known/${k.id}`}>{k.title}</Link><div className="muted mono">{k.exception_type}</div></td>
               <td><Badge color={CATEGORY[k.category]?.color}>{CATEGORY[k.category]?.label ?? k.category}</Badge></td>
               <td>{k.l1_check ? <Badge appearance="outline" color={VERDICT[k.l1_check.verdict].color}>{{ correct: "✓ correct", partial: "partly right", wrong: "✗ wrong" }[k.l1_check.verdict]}</Badge>
@@ -123,6 +124,7 @@ function KnownIssueListPage() {
           Runs with the same root cause are grouped here automatically.{canAct && " To group incidents recorded earlier, click “Group existing incidents”."}
         </Empty>
       )}
+      {canAct && <GroupingSettingsCard />}
       {canAct && <TestingSettingsCard />}
     </div>
   );
@@ -144,11 +146,22 @@ function KnownIssuePage({ id }: { id: number }) {
       <div className="card">
         <div className="row">
           <h2 style={{ margin: 0 }}>KI-{k.id} · {k.bot}</h2>
-          <Badge color={KI_STATUS[k.status].color}>{KI_STATUS[k.status].label}</Badge>
+          <StatusBadge k={k} />
           <Badge color={CATEGORY[k.category]?.color}>{CATEGORY[k.category]?.label ?? k.category}</Badge>
           <Badge appearance="outline">{MATCH[k.match_kind] ?? k.match_kind}</Badge>
           {k.regression && k.status !== "regression" && <Badge color="danger">regression – came back after the fix</Badge>}
+          {k.auto && <Badge appearance="outline" color={k.confidence === "high" ? "success" : "warning"}
+                            title="Grouped by Genie Pulse without L2 – L2 can still move runs out, merge or split.">
+            grouped automatically · {k.confidence === "high" ? "high confidence" : "check grouping"}</Badge>}
+          {(k.other_bots?.length ?? 0) > 0 && <Badge appearance="outline" color="brand">also in {k.other_bots!.join(", ")}</Badge>}
         </div>
+        {k.needs_check && (
+          <MessageBar intent="warning"><MessageBarBody>
+            These runs were grouped by <b>similar wording</b>, not by the same error or rule. Users already see one known problem;
+            check the incidents below – move a run out if it does not belong, or confirm the grouping.
+            {canAct && <> <GroupingOk id={k.id} onDone={done} /></>}
+          </MessageBarBody></MessageBar>
+        )}
         <h3>{k.title}</h3>
         <p className="mono"><Masked text={`${k.exception_type}${k.error_message ? `: ${k.error_message}` : ""}`} /></p>
         <div className="row">
@@ -164,6 +177,12 @@ function KnownIssuePage({ id }: { id: number }) {
           {k.confirmed_by && ` · confirmed by ${k.confirmed_by}`}{k.resolved_at && ["fix_released", "resolved", "closed_not_fixed", "regression"].includes(k.status) && (k.jira_key ? ` · Jira closed ${ago(k.resolved_at)}` : ` · closed ${ago(k.resolved_at)} (resolved by L1 resolution, no ticket)`)}
           {k.tasks.length > 0 && ` · tasks: ${k.tasks.join(", ")}`}
         </p>
+        {k.status === "confirmed" && !k.jira_key && (
+          <MessageBar intent="info"><MessageBarBody>
+            No Jira ticket yet. Users who hit this problem see “Other users have hit this problem too”. The first user who clicks
+            Raise ticket creates one ticket for everyone – the others are added to it.
+          </MessageBarBody></MessageBar>
+        )}
         {k.status === "confirmed" && k.jira_key && (
           <MessageBar intent="info"><MessageBarBody>
             Users who hit this issue are told: “This is a known issue (<JiraLink k={k.jira_key} />). Genie L2 support is already working on it –
@@ -196,12 +215,13 @@ function KnownIssuePage({ id }: { id: number }) {
           </div>
         )}
         <table className="t">
-          <thead><tr><th>#</th><th>When</th><th>Task</th><th>User</th><th>State</th><th>Title</th>{k.user_ids_shown && <th>Log</th>}{canAct && <th />}</tr></thead>
+          <thead><tr><th>#</th><th>When</th>{(k.other_bots?.length ?? 0) > 0 && <th>Bot</th>}<th>Task</th><th>How grouped</th><th>User</th><th>State</th><th>Title</th>{k.user_ids_shown && <th>Log</th>}{canAct && <th />}</tr></thead>
           <tbody>
             {k.incidents.map((i) => (
               <tr key={i.id}>
                 <td><Link to={`/incidents/${i.id}`}>{i.id}</Link></td>
-                <td>{ago(i.created_at)}</td><td>{i.task || "–"}</td>
+                <td>{ago(i.created_at)}</td>{(k.other_bots?.length ?? 0) > 0 && <td>{i.bot || "–"}</td>}<td>{i.task || "–"}</td>
+                <td className="muted">{i.how || "–"}</td>
                 <td className="mono">{k.user_ids_shown && i.user !== "unknown"
                   ? <Link to={`/incidents?q=${encodeURIComponent(i.user)}`}>{i.user}</Link> : i.user}</td>
                 <td><StageBadge state={i.state} /></td><td>{i.title}</td>
@@ -313,7 +333,8 @@ export function MoveOut({ incidentId, onDone, bot, fromId }: { incidentId: numbe
   const [reason, setReason] = useState("");
   const [target, setTarget] = useState<string>("own");
   const others = useQuery({ enabled: open, queryKey: ["known-issues", "open"], queryFn: () => api.get<KnownIssueList>("/known-issues?status=open") });
-  const choices = (others.data?.items ?? []).filter((k) => k.id !== fromId && (!bot || k.bot === bot));
+  const choices = (others.data?.items ?? []).filter((k) => k.id !== fromId)
+    .sort((a, b) => Number(b.bot === bot) - Number(a.bot === bot)); // same bot first; other bots allowed
   const m = useMutation({
     mutationFn: () => api.post(`/incidents/${incidentId}/known-issue`, { known_issue_id: target === "own" ? null : Number(target), reason }),
     onSuccess: () => { setOpen(false); setReason(""); onDone(); },
@@ -525,6 +546,67 @@ function TestingPanel({ k, canAct, onDone }: { k: KnownIssueDetail; canAct: bool
 }
 
 /** Manager setting: which Jira status means "In Testing", and when users / the team are reminded. */
+/** An issue grouped automatically that has no ticket yet is not "L2 working" – say what it is. */
+function StatusBadge({ k }: { k: KnownIssue }) {
+  if (k.status === "confirmed" && !k.jira_key)
+    return <Badge color={k.needs_check ? "warning" : "informative"}>{k.needs_check ? "Grouped – check grouping" : "Grouped – no ticket yet"}</Badge>;
+  return <Badge color={KI_STATUS[k.status].color}>{KI_STATUS[k.status].label}</Badge>;
+}
+
+function GroupingOk({ id, onDone }: { id: number; onDone: () => void }) {
+  const m = useMutation({ mutationFn: () => api.post(`/known-issues/${id}/grouping-ok`, {}), onSuccess: onDone });
+  return <Button size="small" appearance="primary" disabled={m.isPending} onClick={() => m.mutate()}>Grouping is right</Button>;
+}
+
+export function GroupingSettingsCard() {
+  const canEdit = useCan("manager");
+  const q = useQuery({ queryKey: ["ki-grouping-settings"], queryFn: () => api.get<KiGroupingSettings>("/known-issues/grouping-settings") });
+  const [draft, setDraft] = useState<KiGroupingSettings | null>(null);
+  const save = useMutation({
+    mutationFn: (v: KiGroupingSettings) => api.put<KiGroupingSettings>("/known-issues/grouping-settings", v),
+    onSuccess: () => { setDraft(null); q.refetch(); },
+  });
+  const v = draft ?? q.data;
+  if (!v) return <ErrorBar error={q.error} />;
+  const num = (key: keyof KiGroupingSettings) => (_: unknown, d: { value: string }) => setDraft({ ...v, [key]: Number(d.value) });
+  return (
+    <div className="card">
+      <h3 style={{ marginTop: 0 }}>Grouping settings</h3>
+      <p className="muted">
+        Runs with the <b>same rule or the same error</b> are grouped at once (high confidence). Runs whose wording is at least as
+        similar as the first number are grouped too but flagged “check grouping”. Between the two numbers Genie Pulse only
+        suggests the group to L2. A bot defect seen by enough users gets one Jira ticket by itself.
+      </p>
+      <ErrorBar error={save.error} />
+      <div className="row" style={{ flexWrap: "wrap" }}>
+        <Field label="Group if wording similarity ≥"><Input type="number" step={0.01} value={String(v.similar)} disabled={!canEdit} onChange={num("similar")} /></Field>
+        <Field label="Suggest to L2 if ≥"><Input type="number" step={0.01} value={String(v.suggest)} disabled={!canEdit} onChange={num("suggest")} /></Field>
+        <Field label="Automatic ticket">
+          <Switch checked={v.auto_ticket} disabled={!canEdit} label={v.auto_ticket ? "on" : "off"}
+                  onChange={(_, d) => setDraft({ ...v, auto_ticket: d.checked })} />
+        </Field>
+        <Field label="… at users"><Input type="number" value={String(v.auto_ticket_users)} disabled={!canEdit || !v.auto_ticket} onChange={num("auto_ticket_users")} /></Field>
+        <Field label="… or runs"><Input type="number" value={String(v.auto_ticket_runs)} disabled={!canEdit || !v.auto_ticket} onChange={num("auto_ticket_runs")} /></Field>
+        <Field label="Across bots">
+          <Switch checked={v.cross_bot} disabled={!canEdit} label={v.cross_bot ? "group when in shared code" : "suggest only"}
+                  onChange={(_, d) => setDraft({ ...v, cross_bot: d.checked })} />
+        </Field>
+        <Field label="Shared code namespaces (comma separated)" style={{ minWidth: 320 }}>
+          <Input value={v.shared_code.join(", ")} disabled={!canEdit}
+                 onChange={(_, d) => setDraft({ ...v, shared_code: d.value.split(",").map((x) => x.trim()) })} />
+        </Field>
+      </div>
+      {canEdit && draft && (
+        <div className="row" style={{ marginTop: 8 }}>
+          <Button appearance="primary" disabled={save.isPending}
+                  onClick={() => save.mutate({ ...draft, shared_code: draft.shared_code.filter(Boolean) })}>Save</Button>
+          <Button onClick={() => setDraft(null)}>Cancel</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function TestingSettingsCard() {
   const canEdit = useCan("manager");
   const q = useQuery({ queryKey: ["ki-testing-settings"], queryFn: () => api.get<KiTestingSettings>("/known-issues/testing-settings") });

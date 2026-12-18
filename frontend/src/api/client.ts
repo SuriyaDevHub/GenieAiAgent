@@ -171,6 +171,8 @@ export interface IncidentSummary {
   answered_by?: string;
   trace?: string[];
   known_issue_id?: number | null; known_issue?: { id: number; jira_key: string } | null;
+  ki_match?: string; // how it joined its known issue ("same error", "similar wording 0.94", "same error in shared code …")
+  ki_suggest?: { ki_id: number; score: number; why: string } | null; // possibly the same problem – L2 decides
 }
 
 export interface TicketRequest {
@@ -250,6 +252,11 @@ export interface KnownIssue {
   jira_status?: string; jira_done?: boolean;
   l1_check?: L1Check | null;
   rerun_check?: { from: string; at: string; users: number; runs: number; tasks: number } | null;
+  confidence?: "high" | "medium" | ""; needs_check?: boolean; auto?: boolean; other_bots?: string[]; shared_frame?: string;
+}
+export interface KiGroupingSettings {
+  similar: number; suggest: number; auto_ticket: boolean; auto_ticket_users: number; auto_ticket_runs: number;
+  cross_bot: boolean; shared_code: string[];
 }
 export interface L1Check {
   verdict: "correct" | "wrong" | "partial"; corrected_category: string; steps: string[]; note: string; by: string; at: string;
@@ -261,7 +268,7 @@ export interface L1Answer {
 }
 export interface KnownIssueDetail extends KnownIssue {
   conditions?: import("../pages/MatchEditor").Match[];
-  incidents: { id: number; created_at: string; task: string; state: string; source: string; title: string; user: string; log_available?: boolean }[];
+  incidents: { id: number; created_at: string; task: string; state: string; source: string; title: string; user: string; log_available?: boolean; bot?: string; how?: string }[];
   affected_users: { user: string; runs: number; last_seen: string; tasks: string[] }[];
   by_task?: { bot: string; task: string; runs: number; user_count: number; users: string[]; first: string; last: string }[];
   user_ids_shown: boolean;

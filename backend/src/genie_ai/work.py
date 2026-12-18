@@ -118,8 +118,15 @@ def items() -> list[dict]:
             if k.status == "confirmed":
                 if k.jira_key:
                     continue  # with L2 in Jira: the SLA cards cover it
-                pr, title, why, action = (37, "Raise the Jira ticket", "Confirmed by L2 but no Jira ticket yet.",
-                                          "Raise Jira ticket")
+                if k.needs_check:  # grouped by similar wording (medium confidence)
+                    pr, title, why, action = (33, "Check the grouping", "{runs} run(s) of {users} user(s) were "
+                                              "grouped because the errors read alike.", "Keep or split")
+                elif k.confirmed_by == "auto":  # high confidence: users are told already; a ticket follows by itself
+                    pr, title, why, action = (45, "New known problem", "{runs} run(s) of {users} user(s) were grouped "
+                                              "automatically – no Jira ticket yet.", "Review or raise Jira ticket")
+                else:
+                    pr, title, why, action = (37, "Raise the Jira ticket", "Confirmed by L2 but no Jira ticket yet.",
+                                              "Raise Jira ticket")
             else:
                 pr, title, why, action = KI_WORK[k.status]
             fmt = {"jira": k.jira_key or "the ticket", "runs": runs, "users": users}

@@ -7,24 +7,40 @@ it – you do not need to raise a ticket."
 
 Console: **Incidents → Known issues** (everyone can view; L2 / admin role acts).
 
-## 1. How runs are grouped
+## 1. How runs are grouped – automatically, by confidence (Dec 2026)
 
-| Match | When two runs count as the same issue |
+L2 no longer confirms groups. Genie Pulse groups a new run as soon as it is sure enough; L2 can still move a run out,
+merge or split at any time (incident page → *Remove from group*, known issue page → *Merge*).
+
+| Confidence | When | What happens |
+|---|---|---|
+| **High** | same known-error rule · or same exception type and same cleaned-up message for the same bot (any task) · or the same error **in the same shared code** in another bot (first stack frame in `Genie.Common.` / `Genie.Shared.` / `Genie.Core.`) | grouped, active at once |
+| **Medium** | AI-diagnosed errors whose masked wording is ≥ 0.92 similar | grouped, active at once, flagged **check grouping** (My Work + banner with *Grouping is right*) |
+| **Suggestion** | wording ≥ 0.85 similar, or the same error in another bot but **not** in shared code | not grouped – the incident page shows “Possibly the same problem as KI-n” with **Move into KI-n** |
+
+Each incident records how it joined (column *How grouped*: “same error”, “same rule FILE_LOCKED”, “similar wording
+0.94”, “same error in shared code Genie.Common.IconLogin.Login”). A known issue that spans bots shows **IM + OPS** and
+a Bot column. All numbers live in **Known issues → Grouping settings** (managers; stored in the database).
+
+## 2. When a group forms, and its Jira ticket
+
+| Category | Grouped when … |
 |---|---|
-| **Rule** | Both matched the same known-error rule (e.g. `FILE_LOCKED`) for the same bot |
-| **Error** | Same bot, same exception type and same cleaned-up message. The task is **not** part of the key, so the same defect in *DMDS Bond Set-up* and *MF Task* is one issue |
-| **Similar** | AI-diagnosed errors whose masked error text is ≥ 0.92 similar (`GENIE_KNOWN_ISSUE_SIMILARITY`) |
+| Bot defect, unknown, dependency | the same issue is seen in **2 runs**, or a user clicks *Raise ticket* |
+| User's PC, access, input data | **3 users** or **5 runs** within **7 days** – one user's own PC problem is not a bot issue |
 
-Different bots are never grouped together.
+**One ticket per known issue.**
 
-## 2. When a known issue is proposed
+1. The first user who clicks **Raise ticket** creates it. Straight away every other affected window shows
+   “A ticket is being raised for this problem – you will be added to it.” (no second *Raise ticket* button).
+2. When Jira returns the key: “Ticket already raised – GIAT-xx” with **Add me to GIAT-xx** in every window, and users who
+   hit the problem later see it at once.
+3. **Automatic ticket:** a high-confidence bot defect reaching **3 users or 5 runs** gets its ticket without anyone
+   clicking (only in Live mode with *Create Jira tickets automatically* on).
+4. **Users Affected** lists **everyone** who hit the problem, per bot and task, with “(asked to be updated)” after the
+   users who clicked Raise ticket or Add me. It is refreshed within about a minute.
 
-| Category | Proposed to L2 when … |
-|---|---|
-| Bot defect, unknown, dependency | the same issue is seen in **2 runs** (`GENIE_KNOWN_ISSUE_DEFECT_MIN_RUNS`), or a user clicks *Raise ticket* |
-| User's PC, access, input data | **3 users** or **5 runs** within **7 days** (`…USER_SIDE_MIN_USERS / _MIN_RUNS / WINDOW_DAYS`) – one user's own PC problem is not a bot issue, but many users with the same "user-side" error means the bot should handle it |
-
-A proposed issue changes nothing for users yet. During the POC **L2 confirms** every known issue.
+Existing issues still waiting for L2 confirmation became active once, at the first start after this release.
 
 ## 3. What L2 does (Known issues → KI-n)
 

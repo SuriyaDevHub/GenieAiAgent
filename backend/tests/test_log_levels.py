@@ -112,14 +112,15 @@ def test_all_reruns_ok_proposed_issue_l2_closes_or_raises_jira(client, monkeypat
         b = process_run(rid(), {"bot": bot, "task": "T2", "user_id": "p2"}, ERR, origin="log_fallback")
         with session_scope() as s:
             ki_id = s.get(Incident, b.id).known_issue_id
-            assert ki_id and s.get(KnownIssue, ki_id).status == "proposed"
+            assert ki_id and s.get(KnownIssue, ki_id).status == "confirmed"  # grouped automatically, no ticket
+            assert not s.get(KnownIssue, ki_id).jira_key
         return ki_id, a, b
 
     # 1) proposed: everyone reruns OK → L2 asked to close; Close = resolved, no ticket
     ki_id, a, b = proposed("RROK1")
     client.post(f"/api/v1/incidents/{a.id}/rerun-log", files={"file": ("ok.log", CLEAN, "text/plain")})
     with session_scope() as s:
-        assert s.get(KnownIssue, ki_id).status == "proposed"  # one of two pairs still waiting
+        assert s.get(KnownIssue, ki_id).status == "confirmed"  # one of two pairs still waiting
     client.post(f"/api/v1/incidents/{b.id}/rerun-log", files={"file": ("ok.log", CLEAN, "text/plain")})
     with session_scope() as s:
         k = s.get(KnownIssue, ki_id)

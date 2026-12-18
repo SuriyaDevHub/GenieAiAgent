@@ -45,7 +45,7 @@ class IntegrationWorker:
             from genie_ai import known_issues as _ki
 
             result["known_issue_fix_check"] = _ki.finalize()  # fix released + everyone reran → resolved
-            if s.jira_enabled:  # Users Affected / Log File Path(s) of our tickets, at most every 15 min each
+            if s.jira_enabled:  # Users Affected / Log File Path(s) of our tickets, at most once a minute each
                 try:
                     result["jira_descriptions"] = jira.refresh_descriptions()
                 except Exception as e:  # noqa: BLE001 – never stop the worker for this

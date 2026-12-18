@@ -121,6 +121,7 @@ def create_ticket_request(run_id: str, *, source: str, user_id: str = "", commen
             tr = s.get(TicketRequest, tr_id)
             linked = bool(ki and ki.status == "confirmed" and ki.jira_key)
             key = ki.jira_key if linked else ""
+            no_ticket_yet = bool(ki is not None and not ki.jira_key)
             if linked and tr.status == "pending":
                 tr.status, tr.jira_key, tr.handled_by = "linked", ki.jira_key, "known-issue"
                 inc.state = "TICKET_RAISED"
@@ -129,6 +130,10 @@ def create_ticket_request(run_id: str, *, source: str, user_id: str = "", commen
 
             events.ticket_raised(tr_id, linked=True)
             _after_link(inc_id, key)
+        elif no_ticket_yet:  # the issue's first ticket is being raised: tell the others now
+            from genie_ai.intake.processor import update_status_for_request
+
+            update_status_for_request(inc_id)
     except Exception:  # noqa: BLE001 – the request itself is stored; L2 handles it from the Review queue
         pass
     return tr_id

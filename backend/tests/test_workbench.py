@@ -217,3 +217,29 @@ def test_ticket_changes_reach_the_open_window_and_the_mailbox_lists_the_users_ma
                            status="preview"))
     box = wb.mailbox("4520007")
     assert [m["subject"] for m in box] == ["Ticket GIAT-9"] and box[0]["body"] == "Hello Mail\nGIAT-9"
+
+
+def test_two_users_one_known_problem_ticket_requested_shows_in_both_windows(wb, monkeypatch):
+    """Two test users hit the same bot defect in different tasks: grouped at once; A raises the ticket → B's
+    window says it is being raised (no second Raise ticket) and tells why there is no number yet."""
+    monkeypatch.setenv("GENIE_JIRA_ENABLED", "false")
+    from genie_ai.config import get_settings
+
+    get_settings.cache_clear()
+    wb.save_user("4520011", "Ann", ["OPS/Cash Recon", "OPS/Fee Recon"])
+    wb.save_user("4520012", "Bo", ["OPS/Cash Recon", "OPS/Fee Recon"])
+    w = wb.Workbench()
+    a, b = w.pc("4520011"), w.pc("4520012")
+    a.run("OPS/Cash Recon", "bot-defect")
+    a.join()
+    b.run("OPS/Fee Recon", "bot-defect")
+    b.join()
+    a.check_fixes(force=True)
+    assert a.snapshot()["doc"].get("known_issue") and b.snapshot()["doc"].get("known_issue")
+    a.ticket("please fix")
+    assert "Jira is off" in a.snapshot()["why_no_ticket"]
+    b.check_fixes(force=True)
+    tb = b.snapshot()["ticket"]
+    assert tb["state"] == "requested" and "being raised" in tb["message"]
+    assert "Jira is off" in b.snapshot()["why_no_ticket"]
+    get_settings.cache_clear()

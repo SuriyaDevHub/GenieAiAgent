@@ -57,6 +57,7 @@ def _summary(i: Incident, r: Run | None, show_user: bool = True) -> dict:
         "rerun": i.decision.get("rerun", {}), "ticket": i.decision.get("ticket", {}),
         "tokens": i.tokens_in + i.tokens_out, "cost_usd": i.cost_usd, "duration_ms": i.duration_ms,
         "known_issue_id": i.known_issue_id, "known_issue": i.decision.get("known_issue"),
+        "ki_match": i.ki_match or "", "ki_suggest": i.ki_suggest or None,
         "review_verdict": i.review_verdict or "",
         "answered_by": i.decision.get("answered_by") or answered_by(i.source, i.decision.get("kb_key", "")),
         "trace": i.decision.get("trace", []),

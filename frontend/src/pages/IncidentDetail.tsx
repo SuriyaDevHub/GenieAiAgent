@@ -123,7 +123,8 @@ export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { 
 
           {tab === "impact" && <div className="card">
             <h3 className="h">Who and what is affected</h3>
-            {i.known_issue_id ? <KnownIssueBox kiId={i.known_issue_id} incidentId={i.id} canAct={canAct} />
+            {i.known_issue_id ? <KnownIssueBox kiId={i.known_issue_id} incidentId={i.id} canAct={canAct} how={i.ki_match} />
+              : i.ki_suggest ? <KiSuggestion incidentId={i.id} s={i.ki_suggest} canAct={canAct} />
               : <p className="muted">Only this run so far – it is not part of a known issue.</p>}
             <table className="t" style={{ marginTop: 8 }}><tbody>
               <tr><th>Bot / task</th><td>{i.bot}{i.task ? ` – ${i.task}` : ""}</td></tr>
@@ -404,7 +405,26 @@ function ReadOnlyNote() {
   return <div className="card muted">View only – reviewing, tickets and follow-up are done by the L2 / bot team (admin role).</div>;
 }
 
-function KnownIssueBox({ kiId, incidentId, canAct }: { kiId: number; incidentId: number; canAct: boolean }) {
+/** Genie Pulse was not sure enough to group this run: L2 can move it into the suggested known issue. */
+function KiSuggestion({ incidentId, s, canAct }: { incidentId: number; s: { ki_id: number; score: number; why: string }; canAct: boolean }) {
+  const qc = useQueryClient();
+  const m = useMutation({
+    mutationFn: () => api.post(`/incidents/${incidentId}/known-issue`, { known_issue_id: s.ki_id, reason: `accepted suggestion: ${s.why}` }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["incident"] }); qc.invalidateQueries({ queryKey: ["known-issue", s.ki_id] }); },
+  });
+  return (
+    <MessageBar intent="info" style={{ marginTop: 8 }}>
+      <MessageBarBody>
+        Possibly the same problem as <Link to={`/incidents/known/${s.ki_id}`}>KI-{s.ki_id}</Link> ({s.why}
+        {s.score < 1 ? `, similarity ${s.score.toFixed(2)}` : ""}) – not grouped automatically because Genie Pulse is not sure enough.
+        {canAct && <> <Button size="small" disabled={m.isPending} onClick={() => m.mutate()}>Move into KI-{s.ki_id}</Button></>}
+        <ErrorBar error={m.error} />
+      </MessageBarBody>
+    </MessageBar>
+  );
+}
+
+function KnownIssueBox({ kiId, incidentId, canAct, how }: { kiId: number; incidentId: number; canAct: boolean; how?: string }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["known-issue", kiId], queryFn: () => api.get<KnownIssue>(`/known-issues/${kiId}`) });
   const k = q.data;
@@ -413,7 +433,7 @@ function KnownIssueBox({ kiId, incidentId, canAct }: { kiId: number; incidentId:
     <MessageBar intent={k.status === "confirmed" ? "warning" : "info"} style={{ marginTop: 8 }}>
       <MessageBarBody>
         Part of <Link to={`/incidents/known/${k.id}`}>known issue KI-{k.id}</Link> ({KI_STATUS[k.status].label}
-        {k.jira_key ? <> · <JiraLink k={k.jira_key} /></> : ""}) – {k.runs} runs, {k.users} users. <Link to={`/incidents?known_issue=${k.id}`}>See all</Link>
+        {k.jira_key ? <> · <JiraLink k={k.jira_key} /></> : ""}) – {k.runs} runs, {k.users} users{how ? ` · grouped by ${how}` : ""}. <Link to={`/incidents?known_issue=${k.id}`}>See all</Link>
         {canAct && <> · <MoveOut incidentId={incidentId} fromId={kiId} onDone={() => { qc.invalidateQueries({ queryKey: ["incident"] }); qc.invalidateQueries({ queryKey: ["known-issue", kiId] }); }} /></>}
       </MessageBarBody>
     </MessageBar>

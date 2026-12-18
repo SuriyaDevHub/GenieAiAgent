@@ -124,9 +124,12 @@ Genie Pulse looks for an outage – a demo can't make a real user's failure look
   `.venv\Scripts\python ..\tools\genieguard_sim\sim.py run file-locked` (see `tools/genieguard_sim/README.md`).
 - **Free testing as any user:** the **GenieGuard workbench** (Windows app) runs any test user (452xxxx) on any task
   from Bots & tasks with the outcome you choose – `.venv\Scripts\python ..\tools\genieguard_sim\workbench.py`
-- **Two users, one ticket (workbench):** open two PCs and run the same task with **Bot defect** on both. User A clicks
-  **Raise ticket…** → A's window shows "Ticket raised – GIAT-xx"; B's window changes by itself to "Ticket already
-  raised – GIAT-xx" with **Add me to GIAT-xx**. B clicks it → open the ticket in gojira: Users Affected now lists both
+- **Two users, one ticket (workbench):** set **Admin → Pilot control → Live** with *Create Jira tickets automatically*
+  on. Open two PCs and run **Bot defect** on both – different tasks of the same bot are fine. Both windows now say
+  "Other users have hit this problem too" (known issue KI-n, grouped automatically). User A clicks **Raise ticket…** →
+  B's window says "A ticket is being raised for this problem"; within ~15 s A sees "Ticket raised – GIAT-xx" and B's
+  window changes by itself to "Ticket already raised – GIAT-xx" with **Add me to GIAT-xx**. If no number appears, the
+  window says why (Jira off, shadow mode, manual create mode, Jira error). B clicks it → open the ticket in gojira: Users Affected now lists both
   employee numbers. A and B click **Close bot & GenieGuard**; L2 moves the ticket to In Testing; the Mailbox tab shows
   the "fixed" e-mail; **Start GenieGuard** → "A fix is ready" → **Rerun – it works**. The main window's timeline tells
   the whole story.

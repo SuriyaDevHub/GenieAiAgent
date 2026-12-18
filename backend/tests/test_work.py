@@ -13,11 +13,11 @@ def _group(bot):
     return runs, ki_id
 
 
-def test_my_work_lists_known_issue_to_confirm_and_claims():
+def test_my_work_lists_new_known_problem_and_claims():
     _, ki_id = _group("WORK_A")
     res = work.listing("l2.one")
     card = next(i for i in res["items"] if i["key"] == f"ki:{ki_id}")
-    assert card["group"] == "known" and card["action"] == "Confirm or split" and card["to"] == f"/incidents/known/{ki_id}"
+    assert card["group"] == "known" and card["action"] == "Review or raise Jira ticket" and card["to"] == f"/incidents/known/{ki_id}"
     assert "3 run(s) of 3 user(s)" in card["why"] and not card["urgent"]
     # no user IDs on cards
     assert not any("w0" in (i["title"] + i["why"]) for i in res["items"])

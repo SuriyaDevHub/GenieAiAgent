@@ -325,6 +325,39 @@ def timeline(limit: int = 200) -> list[dict]:
         return list(_timeline[-limit:])
 
 
+def ticket_blockers(run_id: str) -> str:
+    """'' when Genie Pulse will create the ticket by itself within ~15 s, otherwise the reason it will not."""
+    from genie_ai import pilot
+    from genie_ai.db import KnownIssue, TicketRequest
+
+    s = get_settings()
+    if not s.jira_enabled:
+        return "Jira is off on this server (GENIE_JIRA_ENABLED) – the request waits in L2 Review → Ticket requests."
+    if s.jira_create_mode != "auto":
+        return "Tickets are created by L2 on this server (Jira create mode: manual) – see L2 Review → Ticket requests."
+    if pilot.is_shadow():
+        return "Shadow mode is on – no ticket is created. Switch Admin → Pilot control to Live."
+    if not pilot.get("jira_auto_create"):
+        return "'Create Jira tickets automatically' is off in Admin → Pilot control."
+    with session_scope() as db:
+        inc = db.scalar(select(Incident).where(Incident.run_id == run_id))
+        if inc is None:
+            return ""
+        ids = [inc.id]
+        if inc.known_issue_id:  # the ticket may have been asked for by another user of the same known problem
+            ki = db.get(KnownIssue, inc.known_issue_id)
+            if ki is not None and ki.jira_key:
+                return ""
+            ids = list(db.scalars(select(Incident.id).where(Incident.known_issue_id == inc.known_issue_id)))
+        tr = db.scalar(select(TicketRequest).where(TicketRequest.incident_id.in_(ids))
+                       .order_by(TicketRequest.id.desc()).limit(1))
+        if tr is not None and tr.status == "failed":
+            return f"Jira refused the ticket: {tr.jira_error[:200]} – L2 can retry in L2 Review → Ticket requests."
+        if tr is not None and tr.jira_error:
+            return f"Jira did not answer yet ({tr.jira_error[:120]}) – Genie Pulse tries again."
+    return ""
+
+
 def decided(doc: dict | None) -> str:
     """One line: what Genie Pulse decided for this run."""
     if not doc:
@@ -437,12 +470,20 @@ class Pc:
             self._note(f"Open failed run kept from before: {self.failed['task']}")
 
     # -- state for the window
+    def why_no_ticket(self) -> str:
+        """Why a requested ticket has no number yet – shown under 'Ticket requested' (FR-21)."""
+        t = (self.doc or {}).get("ticket") or {}
+        if not self.failed or t.get("key") or (self.phase != "ticket" and t.get("state") != "requested"):
+            return ""
+        return ticket_blockers(self.failed["run_id"])
+
     def snapshot(self) -> dict:
         return {"user": self.user, "name": self.name, "phase": self.phase, "busy": self.busy,
                 "lines": self.lines[-200:], "doc": self.doc, "blocked": self.blocked, "countdown": self.countdown,
                 "error": self.error, "notes": self.notes[-12:], "guard_on": self.guard_on,
                 "task": (self.failed or {}).get("ref", ""), "can_rerun": bool(self.failed),
-                "decided": decided(self.doc), "ticket": (self.doc or {}).get("ticket") or {}}
+                "decided": decided(self.doc), "ticket": (self.doc or {}).get("ticket") or {},
+                "why_no_ticket": self.why_no_ticket()}
 
     def _note(self, text: str) -> None:
         now = datetime.now()

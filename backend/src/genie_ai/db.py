@@ -213,6 +213,10 @@ class Incident(Base):
     known_issue_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     # L2 removed this run from a known issue (different cause): it is never grouped back into that issue
     ki_removed_from: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # how this run was grouped ("same rule", "same error", "similar 0.94", "same error in shared code …")
+    ki_match: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # a possible known issue that was not similar enough to group automatically: {"ki_id", "score", "why"}
+    ki_suggest: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     tokens_in: Mapped[int] = mapped_column(Integer, default=0)
     tokens_out: Mapped[int] = mapped_column(Integer, default=0)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
@@ -336,6 +340,12 @@ class KnownIssue(Base):
     l1_check: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # every affected user's rerun passed: {"from": status before, "at", "users", "runs", "tasks"}
     rerun_check: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # automatic grouping: "high" (same rule / same cleaned error) or "medium" (similar error) – medium is flagged for L2
+    confidence: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    needs_check: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    # the same problem in other bots (cross-bot issue: same error in the same shared code) – the main bot is `bot`
+    other_bots: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    shared_frame: Mapped[str | None] = mapped_column(String(300), nullable=True)  # e.g. Genie.Common.IconLogin.Login
 
 
 class TicketRequest(Base):

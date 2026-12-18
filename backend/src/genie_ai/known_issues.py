@@ -6,11 +6,18 @@ Matching a new incident (rules first, no AI):
   3. similar   – AI-diagnosed errors whose wording differs a little: the masked error texts are ≥ 0.92 similar
                  (one small embedding, ~50 tokens)
 
-When an issue is proposed to L2 (who confirms it during the POC):
+Grouping is automatic, by confidence (Known issues → Grouping settings; no L2 confirmation needed):
+  • high   – same rule, same cleaned error, or the same error in the same shared code in another bot → grouped and
+             active straight away
+  • medium – similar wording (≥ 0.92) → grouped and active, flagged "check grouping" for L2
+  • low    – somewhat similar (≥ 0.85) → not grouped; shown on the incident as a suggestion
+An issue starts:
   • bot defect / unknown / other: at the 2nd run with the same root cause, or as soon as a user asks for a ticket
   • user's PC / access / data: only as a pattern – 3 users or 5 runs within 7 days (e.g. the bot leaves Excel open)
+A high-confidence bot defect raises its own Jira ticket at 3 users or 5 runs, even when nobody clicks Raise ticket.
+L2 can split, move, merge or undo a grouping at any time.
 
-Once confirmed with a Jira ticket, every matching run tells its user "known issue <KEY>, L2 is working on it" (on top of
+Once it has a Jira ticket, every matching run tells its user "known issue <KEY>, L2 is working on it" (on top of
 the L1 resolution and any L2 workaround), "Raise ticket" adds the user to the issue instead of raising another ticket, new
 runs reach Jira as one summary comment per day, and everyone affected is emailed when the ticket is resolved.
 A resolved issue that comes back is flagged as a regression on the same record.
@@ -20,6 +27,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from datetime import datetime, timedelta
 
 import numpy as np
@@ -27,6 +35,7 @@ from sqlalchemy import func, select
 
 from genie_ai.config import get_settings
 from genie_ai.db import (
+    ControlSetting,
     Incident,
     JiraTicket,
     KnownIssue,
@@ -93,6 +102,81 @@ def _cos(a: list[float] | None, b: list[float] | None) -> float:
     return float(np.dot(np.asarray(a), np.asarray(b)))
 
 
+GROUPING_KEY = "ki_grouping"
+SHARED_CODE_DEFAULT = ["Genie.Common.", "Genie.Shared.", "Genie.Core."]
+_NS_RE = re.compile(r"^[A-Za-z_][\w.]{0,99}$")
+
+
+def grouping_settings() -> dict:
+    """Confidence levels and automatic tickets – kept in the database (Known issues → Grouping settings)."""
+    s = get_settings()
+    d = {"similar": float(s.known_issue_similarity), "suggest": 0.85, "auto_ticket": True, "auto_ticket_users": 3,
+         "auto_ticket_runs": 5, "cross_bot": True, "shared_code": list(SHARED_CODE_DEFAULT)}
+    with session_scope() as db:
+        row = db.get(ControlSetting, GROUPING_KEY)
+        if row is not None and isinstance(row.value, dict):
+            d.update({k: v for k, v in row.value.items() if k in d})
+    return d
+
+
+def save_grouping_settings(values: dict, actor: str) -> dict:
+    cur = grouping_settings()
+    new = dict(cur)
+    try:
+        if "similar" in values:
+            new["similar"] = round(float(values["similar"]), 3)
+        if "suggest" in values:
+            new["suggest"] = round(float(values["suggest"]), 3)
+        for k in ("auto_ticket_users", "auto_ticket_runs"):
+            if k in values:
+                new[k] = int(values[k])
+    except (TypeError, ValueError) as e:
+        raise ValueError("numbers only") from e
+    for k in ("auto_ticket", "cross_bot"):
+        if k in values:
+            new[k] = bool(values[k])
+    if "shared_code" in values:
+        items = [str(x).strip() for x in (values["shared_code"] or []) if str(x).strip()][:10]
+        if any(not _NS_RE.match(x) for x in items):
+            raise ValueError("shared code: namespaces such as Genie.Common. (letters, digits, dots)")
+        new["shared_code"] = items
+    if not 0.80 <= new["similar"] <= 0.99:
+        raise ValueError("'Group automatically' similarity must be between 0.80 and 0.99")
+    if not 0.70 <= new["suggest"] < new["similar"]:
+        raise ValueError("'Suggest to L2' similarity must be at least 0.70 and below the automatic level")
+    if not (1 <= new["auto_ticket_users"] <= 50 and 1 <= new["auto_ticket_runs"] <= 100):
+        raise ValueError("automatic ticket: 1–50 users, 1–100 runs")
+    with session_scope() as db:
+        row = db.get(ControlSetting, GROUPING_KEY)
+        if row is None:
+            db.add(ControlSetting(key=GROUPING_KEY, value=new, updated_by=actor))
+        else:
+            row.value, row.updated_by = new, actor
+        audit(db, actor, "known_issue.grouping_settings", "setting", GROUPING_KEY,
+              **{k: new[k] for k in new if new[k] != cur.get(k)})
+    return new
+
+
+def shared_frame(frames: list[str] | None, prefixes: list[str]) -> str:
+    """The first stack frame in shared Genie code (e.g. Genie.Common.IconLogin.Login) – '' when none."""
+    for f in frames or []:
+        t = str(f).strip()
+        t = t[3:] if t.startswith("at ") else t
+        method = t.split("(")[0].split(" in ")[0].strip()
+        if method and any(method.startswith(p) for p in prefixes if p):
+            return method[:300]
+    return ""
+
+
+def _frames(inc) -> list[str]:
+    return list(getattr(inc, "frames", None) or (getattr(inc, "evidence", None) or {}).get("frames") or [])
+
+
+def _same_error(a_type: str, a_msg: str, b_type: str, b_msg: str) -> bool:
+    return bool(a_type or a_msg) and (a_type or "") == (b_type or "") and \
+        " ".join((a_msg or "").split()).lower() == " ".join((b_msg or "").split()).lower()
+
+
 def _eligible(inc: Incident) -> bool:
     return not inc.dependency_incident_id  # outages already get one alert for everyone (Systems & outages)
 
@@ -153,44 +237,95 @@ def match_conditions(*, bot: str, task: str = "", exception_type: str = "", mess
     return None
 
 
-def find_for(inc: Incident) -> KnownIssue | None:
-    """The open (or recently resolved) known issue this incident belongs to, if any. Read-only."""
+class Match:
+    """What a new run matched: the issue, how ('same rule', 'similar 0.94' …), the confidence, or only a suggestion."""
+
+    def __init__(self, ki: KnownIssue | None = None, how: str = "", confidence: str = "", suggest: dict | None = None):
+        self.ki, self.how, self.confidence, self.suggest = ki, how, confidence, suggest
+
+
+def _open_statuses(k: KnownIssue, since_resolved) -> bool:
+    return k.status in OPEN + AFTER_FIX + TESTING + RERUNS_OK or (
+        k.status == "resolved" and k.resolved_at and _aware(k.resolved_at) >= since_resolved)
+
+
+def match(inc) -> Match:
+    """The open (or recently resolved) known issue this incident belongs to, with the confidence. Read-only."""
     s = get_settings()
     if not s.known_issues_enabled:
-        return None
+        return Match()
     if getattr(inc, "known_issue_id", None):  # the engine already matched L2's conditions
         with session_scope() as db:
             ki = db.get(KnownIssue, inc.known_issue_id)
             if ki is not None:
                 db.expunge(ki)
-                return ki
+                return Match(ki, "L2's match condition", "high")
     if getattr(inc, "dependency_incident_id", None) is None:
         hit = match_conditions(bot=inc.bot, task=getattr(inc, "task", "") or "",
                                exception_type=inc.exception_type or "", message=inc.error_message or "",
                                text=getattr(inc, "error_text", "") or inc.error_message or "",
                                failure_type=getattr(inc, "failure_type", "") or "")
         if hit is not None:
-            return hit
+            return Match(hit, "L2's match condition", "high")
     if not _eligible(inc):
-        return None
+        return Match()
+    g = grouping_settings()
     kind, key = _key(inc)
     since_resolved = utcnow() - timedelta(days=s.known_issue_regression_days)
     with session_scope() as db:
-        cands = list(db.scalars(select(KnownIssue).where(KnownIssue.bot == inc.bot, KnownIssue.status != "dismissed")
-                                .order_by(KnownIssue.id.desc())))
-        cands = [k for k in cands if k.status in OPEN + AFTER_FIX + TESTING + RERUNS_OK or (k.status == "resolved" and k.resolved_at
-                                                                      and _aware(k.resolved_at) >= since_resolved)]
-        hit = next((k for k in cands if key and k.match_kind == kind and k.match_key == key), None)
-        if hit is None and kind == "error":  # an issue first found via a rule may also hold the same error
-            hit = next((k for k in cands if k.match_kind == "error" and k.match_key == key), None)
-        if hit is None and inc.source in SIMILAR_SOURCES and not inc.rule_id:
-            vec = _vector(_probe(inc))
-            best = max(((_cos(vec, k.vector), k) for k in cands if k.vector), default=(0.0, None), key=lambda t: t[0])
-            if best[1] is not None and best[0] >= s.known_issue_similarity:
-                hit = best[1]
-        if hit is not None:
-            db.expunge(hit)
-        return hit
+        every = [k for k in db.scalars(select(KnownIssue).where(KnownIssue.status != "dismissed")
+                                       .order_by(KnownIssue.id.desc())) if _open_statuses(k, since_resolved)]
+        for k in every:
+            db.expunge(k)
+    mine = [k for k in every if k.bot == inc.bot or inc.bot in (k.other_bots or [])]
+    hit = next((k for k in mine if key and k.match_kind == kind and k.match_key == key), None)
+    if hit is None and kind == "error":  # an issue first found via a rule may also hold the same error
+        hit = next((k for k in mine if k.match_kind == "error" and k.match_key == key), None)
+    if hit is None and kind == "error":  # the same error that joined from another bot
+        hit = next((k for k in mine if k.bot != inc.bot and _same_error(
+            k.exception_type, k.error_message, inc.exception_type, inc.error_message)), None)
+    if hit is not None:
+        return Match(hit, "same rule" if kind == "rule" else "same error", "high")
+    suggest = None
+    if kind == "error" and not inc.rule_id:  # the same error in another bot
+        others = [k for k in every if k.bot != inc.bot and inc.bot not in (k.other_bots or []) and _same_error(
+            k.exception_type, k.error_message, inc.exception_type, inc.error_message)]
+        sf = shared_frame(_frames(inc), g["shared_code"])
+        same_code = next((k for k in others if sf and k.shared_frame == sf), None)
+        if same_code is not None and g["cross_bot"]:
+            return Match(same_code, f"same error in shared code {sf}", "high")
+        if same_code is not None or others:
+            k = same_code or others[0]
+            suggest = {"ki_id": k.id, "score": 1.0,
+                       "why": f"the same error was grouped in bot {k.bot}" + (
+                           "" if same_code is not None else " – but not in the same shared code")}
+    if inc.source in SIMILAR_SOURCES and not inc.rule_id:
+        vec = _vector(_probe(inc))
+        best = max(((_cos(vec, k.vector), k) for k in mine if k.vector), default=(0.0, None), key=lambda t: t[0])
+        if best[1] is not None and best[0] >= g["similar"]:
+            return Match(best[1], f"similar wording {best[0]:.2f}", "medium")
+        if best[1] is not None and best[0] >= g["suggest"] and suggest is None:
+            suggest = {"ki_id": best[1].id, "score": round(best[0], 3), "why": "similar wording"}
+    return Match(suggest=suggest)
+
+
+def find_for(inc) -> KnownIssue | None:
+    """The open (or recently resolved) known issue this incident belongs to, if any. Read-only."""
+    return match(inc).ki
+
+
+def _how(inc: Incident, ki: KnownIssue) -> tuple[str, str]:
+    """How an already matched run belongs to the issue – without another embedding."""
+    kind, key = _key(inc)
+    if ki.match_kind == kind and ki.match_key == key:
+        return ("same rule" if kind == "rule" else "same error"), "high"
+    if ki.conditions:
+        return "L2's match condition", "high"
+    if inc.bot != ki.bot:
+        return f"same error in shared code {ki.shared_frame or ''}".strip(), "high"
+    if _same_error(ki.exception_type, ki.error_message, inc.exception_type, inc.error_message):
+        return "same error", "high"
+    return "similar wording", "medium"
 
 
 def _aware(dt):
@@ -221,6 +356,16 @@ def status_info(ki: KnownIssue | None) -> dict | None:
         from genie_ai import ki_testing
 
         return ki_testing.status_info(ki)
+    if ki is not None and ki.status == "confirmed" and not ki.jira_key:  # grouped automatically, no ticket yet
+        with session_scope() as db:
+            requested = bool(db.scalar(select(func.count(TicketRequest.id)).join(
+                Incident, Incident.id == TicketRequest.incident_id).where(
+                Incident.known_issue_id == ki.id, TicketRequest.status.in_(("pending", "failed")))))
+        return {"id": ki.id, "jira_key": "", "status": "Known problem – ticket being raised" if requested else
+                "Known problem", "workaround": ki.workaround, "requested": requested,
+                "message": "Other users have hit this problem too. " + (
+                    "A ticket is being raised for it – you will be added to it." if requested else
+                    "Genie support can see all of them together.")}
     if ki is None or ki.status not in ("confirmed", "reruns_ok") or not ki.jira_key:
         return None
     return {"id": ki.id, "jira_key": ki.jira_key, "status": "L2 is working on it", "workaround": ki.workaround,
@@ -234,17 +379,30 @@ def apply_to_status(doc: dict, info: dict | None) -> dict:
     doc["known_issue"] = info
     doc["answered_by"] = (f"Regression of {info['jira_key']} – L2 alerted" if info.get("regression") else
                           f"Fix in testing {info['jira_key']} – L2 alerted" if info.get("testing") else
-                          f"Known issue (L2) – {info['jira_key']}" if info.get("jira_key") else "Known issue (L2)")
+                          f"Known issue (L2) – {info['jira_key']}" if info.get("jira_key") else
+                          (f"{doc['answered_by']} · known problem KI-{info.get('id', '')}" if doc.get("answered_by")
+                           else f"Known problem KI-{info.get('id', '')} (grouped automatically)"))
     doc["trace"] = [*doc.get("trace", []), f"matched known issue KI-{info.get('id', '')}".rstrip("-")]
     doc["message"] = (doc.get("message", "") + "\n\n" + info["message"]).strip()
     if info.get("workaround"):
         doc["user_steps"] = [info["workaround"], *doc.get("user_steps", [])][:5]
     t = dict(doc.get("ticket") or {})
+    if not info.get("jira_key"):  # grouped, no ticket yet: Raise ticket raises the issue's one ticket
+        t["known_issue"] = True
+        if info.get("requested"):
+            t.update(state="requested", action="none", recommended=False, auto_submit=False,
+                     message="A ticket is being raised for this problem – you will be added to it.",
+                     reason="another user already asked for a ticket")
+        doc["ticket"] = t
+        return doc
     t.update(key=info["jira_key"], known_issue=True, recommended=False, auto_submit=False,
              action="none" if info.get("regression") or info.get("testing") else "add_me",
              reason="came back after the ticket was closed – L2 alerted" if info.get("regression")
              else "failed while the fix is in testing – L2 alerted" if info.get("testing")
              else "known issue – L2 already has a ticket")
+    if not (info.get("regression") or info.get("testing")):
+        t.update(state="already_raised", message=f"Ticket already raised – {info['jira_key']}. Genie support is "
+                                                 "working on it. You can ask to be added to it.")
     doc["ticket"] = t
     return doc
 
@@ -257,7 +415,7 @@ def _stats(db, ki_id: int) -> dict:
             "tasks": sorted({t for t, _, _ in rows if t})}
 
 
-def attach(inc_id: int, ki_id: int, actor: str = "system") -> None:
+def attach(inc_id: int, ki_id: int, actor: str = "system", how: str = "", confidence: str = "") -> None:
     from genie_ai import ki_testing
     from genie_ai.notify import events
 
@@ -272,6 +430,14 @@ def attach(inc_id: int, ki_id: int, actor: str = "system") -> None:
             fail_user = db.scalar(select(Run.user_id).where(Run.run_id == inc.run_id)) or ""
             testing_fail = ki_testing.record_failure(db, ki, inc, fail_user)
         inc.known_issue_id = ki.id
+        if not how:
+            how, confidence = _how(inc, ki)
+        inc.ki_match, inc.ki_suggest = how[:120], None
+        if confidence == "medium" and not ki.needs_check:
+            ki.needs_check = True  # joined by similar wording: L2 checks the grouping (the run is grouped already)
+        if inc.bot and inc.bot != ki.bot and inc.bot not in (ki.other_bots or []):
+            ki.other_bots = sorted({*(ki.other_bots or []), inc.bot})
+            audit(db, actor, "known_issue.cross_bot", "known_issue", ki.id, bot=inc.bot, how=how)
         _apply_l1_verdict(inc, ki.l1_check)
         if ki.status in RERUNS_OK:  # the error is back before L2 closed it: back to where it was
             reverted = ki.status
@@ -316,14 +482,75 @@ def after_incident(inc_id: int, matched_id: int | None = None, force: bool = Fal
         if inc.known_issue_id:
             return inc.known_issue_id
         db.expunge(inc)
-    ki = find_for(inc) if matched_id is None else None
+    m = match(inc) if matched_id is None else Match()
+    ki = m.ki
     removed = getattr(inc, "ki_removed_from", None)
     if removed and (matched_id or (ki.id if ki else None)) == removed:
         return None  # L2 took this run out of that issue: it is handled on its own
     if matched_id or ki:
-        attach(inc_id, matched_id or ki.id, actor)
+        attach(inc_id, matched_id or ki.id, actor, m.how, m.confidence)
+        maybe_auto_ticket(matched_id or ki.id)
         return matched_id or ki.id
-    return from_done_ticket(inc, actor) or _maybe_propose(inc, force, actor)
+    if m.suggest and m.suggest.get("ki_id") != removed:
+        with session_scope() as db:
+            db.get(Incident, inc_id).ki_suggest = m.suggest
+    new = from_done_ticket(inc, actor) or _maybe_propose(inc, force, actor)
+    if new:
+        maybe_auto_ticket(new)
+    return new
+
+
+def grouping_checked(ki_id: int, actor: str) -> dict:
+    with session_scope() as db:
+        ki = _get(db, ki_id)
+        ki.needs_check = False
+        audit(db, actor, "known_issue.grouping_checked", "known_issue", ki_id)
+    maybe_auto_ticket(ki_id)
+    return get(ki_id)
+
+
+def activate_proposed() -> int:
+    """Once, after the upgrade: issues still waiting for L2's confirmation become active (grouped automatically);
+    those grouped by similar wording are flagged for a check."""
+    with session_scope() as db:
+        if db.get(ControlSetting, "ki_auto_activated_v1") is not None:
+            return 0
+        n = 0
+        for ki in db.scalars(select(KnownIssue).where(KnownIssue.status == "proposed")):
+            similar = ki.match_kind == "similar"
+            ki.status, ki.confirmed_by, ki.confirmed_at = "confirmed", "auto", utcnow()
+            ki.confidence, ki.needs_check = ("medium" if similar else "high"), similar
+            n += 1
+        db.add(ControlSetting(key="ki_auto_activated_v1", value={"issues": n}, updated_by="system"))
+        audit(db, "system", "known_issue.auto_activated", "known_issue", "all", issues=n)
+    return n
+
+
+def maybe_auto_ticket(ki_id: int) -> int | None:
+    """A high-confidence bot defect raises its one Jira ticket at N users or M runs, even when nobody clicks Raise
+    ticket (Known issues → Grouping settings). The request goes through the normal ticket flow."""
+    g = grouping_settings()
+    if not g["auto_ticket"]:
+        return None
+    with session_scope() as db:
+        ki = db.get(KnownIssue, ki_id)
+        if (ki is None or ki.status != "confirmed" or ki.jira_key or ki.needs_check or ki.confidence != "high"
+                or ki.category in USER_SIDE):
+            return None
+        busy = db.scalar(select(func.count(TicketRequest.id)).join(Incident, Incident.id == TicketRequest.incident_id)
+                         .where(Incident.known_issue_id == ki_id,
+                                TicketRequest.status.in_(("pending", "failed", "raised", "linked"))))
+        if busy:
+            return None
+        st = _stats(db, ki_id)
+        if st["users"] < g["auto_ticket_users"] and st["runs"] < g["auto_ticket_runs"]:
+            return None
+        run_id = db.scalar(select(Incident.run_id).where(Incident.known_issue_id == ki_id)
+                           .order_by(Incident.id.desc()))
+        audit(db, "system", "known_issue.auto_ticket", "known_issue", ki_id, users=st["users"], runs=st["runs"])
+    from genie_ai.intake.followup import create_ticket_request
+
+    return create_ticket_request(run_id, source="auto", actor="known-issue") if run_id else None
 
 
 def recent_done_ticket(bot: str, signature: str, before=None) -> JiraTicket | None:
@@ -414,13 +641,21 @@ def _siblings(inc: Incident) -> list[tuple[Incident, str]]:
     s = get_settings()
     since = utcnow() - timedelta(days=s.known_issue_window_days)
     kind, key = _key(inc)
+    g = grouping_settings()
+    sf = shared_frame(_frames(inc), g["shared_code"]) if g["cross_bot"] and kind == "error" else ""
     with session_scope() as db:
-        rows = db.execute(select(Incident, Run.user_id).join(Run, Run.run_id == Incident.run_id).where(
-            Incident.bot == inc.bot, Incident.known_issue_id.is_(None), Incident.created_at >= since,
-            Incident.dependency_incident_id.is_(None), Run.origin != "replay", Incident.id != inc.id)).all()
+        q = select(Incident, Run.user_id).join(Run, Run.run_id == Incident.run_id).where(
+            Incident.known_issue_id.is_(None), Incident.created_at >= since,
+            Incident.dependency_incident_id.is_(None), Run.origin != "replay", Incident.id != inc.id)
+        rows = db.execute(q if sf else q.where(Incident.bot == inc.bot)).all()
         for i, _ in rows:
             db.expunge(i)
-    out = [(i, u) for i, u in rows if key and _key(i) == (kind, key)]
+    out = [(i, u) for i, u in rows if i.bot == inc.bot and key and _key(i) == (kind, key)]
+    if sf:  # the same error in the same shared code in another bot (high confidence)
+        out += [(i, u) for i, u in rows if i.bot != inc.bot and i.ki_removed_from is None and _same_error(
+            i.exception_type, i.error_message, inc.exception_type, inc.error_message)
+            and shared_frame(_frames(i), g["shared_code"]) == sf]
+    rows = [(i, u) for i, u in rows if i.bot == inc.bot]
     if not out and inc.source in SIMILAR_SOURCES and not inc.rule_id:
         vec = _vector(_probe(inc))
         if vec:
@@ -447,21 +682,32 @@ def _maybe_propose(inc: Incident, force: bool, actor: str) -> int | None:
         due = runs >= s.known_issue_defect_min_runs or force
     if not due:
         return None
-    similar = not any(_key(i) == (kind, key) for i, _ in sib) and bool(sib)
-    with session_scope() as db:
+    similar = not any(_key(i) == (kind, key) or i.bot != inc.bot for i, _ in sib) and bool(sib)
+    g = grouping_settings()
+    sf = shared_frame(_frames(inc), g["shared_code"])
+    others = sorted({i.bot for i, _ in sib if i.bot and i.bot != inc.bot})
+    with session_scope() as db:  # active straight away – L2 no longer has to confirm; medium is flagged for a check
         ki = KnownIssue(bot=inc.bot, match_kind="similar" if similar else (kind or "error"), match_key=key,
                         title=((inc.decision or {}).get("title") or inc.exception_type or "Bot failure")[:255],
                         category=inc.category, exception_type=inc.exception_type[:255],
                         error_message=inc.error_message[:2000], vector=_vector(_probe(inc)), created_by=actor,
                         first_seen=min([_aware(inc.created_at)] + [_aware(i.created_at) for i, _ in sib]),
-                        last_seen=_aware(inc.created_at))
+                        last_seen=_aware(inc.created_at), status="confirmed", confirmed_by="auto",
+                        confirmed_at=utcnow(), confidence="medium" if similar else "high", needs_check=similar,
+                        other_bots=others or None, shared_frame=sf or None)
         db.add(ki)
         db.flush()
         for i, _ in sib:
-            db.get(Incident, i.id).known_issue_id = ki.id
-        db.get(Incident, inc.id).known_issue_id = ki.id
-        audit(db, actor, "known_issue.proposed", "known_issue", ki.id, bot=inc.bot, runs=runs, users=users,
-              kind=ki.match_kind)
+            row = db.get(Incident, i.id)
+            row.known_issue_id, row.ki_suggest = ki.id, None
+            row.ki_match = ("similar wording" if similar else
+                            f"same error in shared code {sf}" if i.bot != inc.bot else
+                            "same rule" if kind == "rule" else "same error")[:120]
+        me_row = db.get(Incident, inc.id)
+        me_row.known_issue_id, me_row.ki_suggest = ki.id, None
+        me_row.ki_match = "first run of the issue"
+        audit(db, actor, "known_issue.auto_grouped", "known_issue", ki.id, bot=inc.bot, runs=runs, users=users,
+              kind=ki.match_kind, confidence=ki.confidence, other_bots=others)
         return ki.id
 
 
@@ -924,7 +1170,10 @@ def _row(db, k: KnownIssue) -> dict:
             "jira_resolution": k.jira_resolution or "", "previous_keys": k.previous_keys or [],
             "fix_closed_at": k.fix_closed_at, "jira_status": jira_status,
             "jira_done": bool(jt is not None and jt.status_category == "done"),
-            "l1_check": k.l1_check or None, "rerun_check": k.rerun_check or None, **st}
+            "l1_check": k.l1_check or None, "rerun_check": k.rerun_check or None,
+            "confidence": k.confidence or ("" if k.confirmed_by == "auto" else "l2"), "needs_check": bool(k.needs_check),
+            "auto": k.confirmed_by == "auto", "other_bots": k.other_bots or [], "shared_frame": k.shared_frame or "",
+            **st}
 
 
 def get(ki_id: int, show_users: bool = False) -> dict:
@@ -943,6 +1192,7 @@ def get(ki_id: int, show_users: bool = False) -> dict:
 
         out["incidents"] = [{"id": i.id, "created_at": i.created_at, "task": i.task or "", "state": i.state,
                              "source": i.source, "title": (i.decision or {}).get("title", ""), "user": who(u),
+                             "bot": i.bot, "how": i.ki_match or "",
                              # original log can be downloaded by L2 / managers (replays keep only the file name)
                              "log_available": bool(show_users and src and origin != "replay")}
                             for i, u, origin, src in rows]
@@ -986,14 +1236,16 @@ def get(ki_id: int, show_users: bool = False) -> dict:
 
 def grouping(k: KnownIssue, incs: list[Incident]) -> dict:
     """Why these incidents are one known issue: the shared root cause, and the error texts grouped under it."""
-    s = get_settings()
     head = f"{k.exception_type}: {k.error_message}".strip(": ")[:300]
     reason = {
         "rule": f"Same known-error rule “{k.match_key}” in bot {k.bot} – whatever the task or user.",
         "error": f"Same error in bot {k.bot} – the same exception type and message, whatever the task or user.",
         "similar": f"Similar error wording in bot {k.bot} (masked error texts at least "
-                   f"{s.known_issue_similarity:.0%} alike), whatever the task or user.",
+                   f"{grouping_settings()['similar']:.0%} alike), whatever the task or user.",
     }.get(k.match_kind, "Grouped by L2.")
+    if k.other_bots:
+        reason += (f" Also in bot(s) {', '.join(k.other_bots)}: the same error in the same shared code "
+                   f"{k.shared_frame}." if k.shared_frame else f" Also in bot(s) {', '.join(k.other_bots)}.")
     variants: dict[tuple[str, str], int] = {}
     cats: dict[str, int] = {}
     for i in incs:
@@ -1219,13 +1471,13 @@ def check_reruns(ki_id: int) -> bool:
 
     with session_scope() as db:
         ki = db.get(KnownIssue, ki_id)
-        if ki is None or ki.status not in ("proposed", "confirmed") or (ki.status == "confirmed" and not ki.jira_key):
+        if ki is None or ki.status not in ("proposed", "confirmed"):
             return False
         r = rerun_summary(db, ki_id)
         if not r["all_ok"]:
             return False
         before = ki.status
-        ki.status = "l1_resolved" if before == "proposed" else "reruns_ok"
+        ki.status = "reruns_ok" if ki.jira_key else "l1_resolved"
         from genie_ai.db import TicketRequest
 
         for tr in db.scalars(select(TicketRequest).join(Incident, Incident.id == TicketRequest.incident_id)

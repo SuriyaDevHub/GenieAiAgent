@@ -125,6 +125,7 @@ class Member:
     user_id: str
     task: str
     bot: str = ""
+    asked: bool = False  # the user clicked Raise ticket / Add me in GenieGuard: they get the e-mails
 
 
 def by_task(members: list[Member]) -> list[dict]:
@@ -134,6 +135,7 @@ def by_task(members: list[Member]) -> list[dict]:
         groups.setdefault((m.bot or "", m.task or ""), []).append(m)
     rows = [{"bot": b, "task": t, "users": len({m.user_id for m in ms if m.user_id}), "runs": len(ms),
              "ids": sorted({m.user_id for m in ms if m.user_id}),
+             "asked": sorted({m.user_id for m in ms if m.user_id and m.asked}),
              "first": min(m.created_at for m in ms), "last": max(m.created_at for m in ms)}
             for (b, t), ms in groups.items()]
     return sorted(rows, key=lambda r: (-r["runs"], -r["users"], r["bot"], r["task"]))
@@ -147,11 +149,14 @@ def users_section(members: list[Member]) -> str:
     rows = by_task(members)
     link = get_settings().console_base_url.rstrip("/")
     lines = ["||Bot||Task||Users||Employee numbers||Failed runs||First seen||Last seen||"]
-    lines += [f"|{r['bot'] or '–'}|{r['task'] or '–'}|{r['users']}|{_ids(r['ids'])}|{r['runs']}|"
+    lines += [f"|{r['bot'] or '–'}|{r['task'] or '–'}|{r['users']}|{_ids(r['ids'], r.get('asked'))}|{r['runs']}|"
               f"{r['first']:%d %b %Y %H:%M}|{r['last']:%d %b %Y %H:%M}|" for r in rows]
     n_tasks = len({(r["bot"], r["task"]) for r in rows})
     lines.append(f"|*Total*|*{n_tasks} task{'s' if n_tasks != 1 else ''}*|*{len(users)}*| |*{len(members)}*|"
                  f"{first:%d %b %Y %H:%M}|{last:%d %b %Y %H:%M}|")
+    if any(r.get("asked") for r in rows):
+        lines.append("_(asked to be updated) = the user clicked Raise ticket or Add me in GenieGuard. Everyone who hit "
+                     "the problem is listed._")
     if sum(r["users"] for r in rows) > len(users):
         lines.append("_A user who failed in more than one task is counted in each task row but once in the total._")
     lines.append("_Employee numbers only – names and e-mail addresses stay in the Genie Pulse console"
@@ -162,9 +167,11 @@ def users_section(members: list[Member]) -> str:
 MAX_IDS = 40
 
 
-def _ids(ids: list[str]) -> str:
+def _ids(ids: list[str], asked: list[str] | None = None) -> str:
     """Employee numbers of one row (digits and letters only – never names or e-mail addresses)."""
-    clean = [i for i in (re.sub(r"[^A-Za-z0-9]", "", x)[:20] for x in ids) if i]
+    marked = set(asked or [])
+    clean = [i + (" (asked to be updated)" if x in marked else "")
+             for x, i in ((x, re.sub(r"[^A-Za-z0-9]", "", x)[:20]) for x in ids) if i]
     shown = ", ".join(clean[:MAX_IDS])
     return (shown + (f" … +{len(clean) - MAX_IDS} more" if len(clean) > MAX_IDS else "")) or "–"
 

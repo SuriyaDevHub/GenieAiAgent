@@ -55,9 +55,10 @@ async def lifespan(_: FastAPI):
     except Exception:  # noqa: BLE001 – a repair must never stop the service
         pass
     try:  # failures that came back after their ticket was closed but were treated as new ones
-        from genie_ai.known_issues import repair_missed_regressions
+        from genie_ai.known_issues import activate_proposed, repair_missed_regressions
 
         repair_missed_regressions()
+        activate_proposed()  # issues no longer wait for L2's confirmation
     except Exception:  # noqa: BLE001 – a repair must never stop the service
         pass
     try:  # AI diffs copied into L2 notes before Dec 2026 – keep the words only

@@ -288,3 +288,9 @@ For a known issue ticket, **Users Affected** is a table with one row per bot and
 - The table is refreshed with the rest of the description (at most every 15 minutes per ticket).
 - Open tickets created before this change were refreshed once (`jira_users_by_task_v1`); closed tickets are not touched.
 - The "new ticket" email to the team lists the tasks with their user and run counts.
+
+## Known issues group themselves (Dec 2026)
+
+No L2 confirmation any more: runs with the same rule or error are one known issue at once (also across tasks, and across
+bots when the error is in shared Genie code). The first *Raise ticket* creates the one Jira ticket; other users see
+“being raised”, then “Ticket already raised – KEY” with *Add me*. Details and confidence levels: `KNOWN_ISSUES.md`.

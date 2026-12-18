@@ -33,9 +33,12 @@ def test_user_side_errors_become_a_known_issue_only_as_a_pattern():
         ids = {s.get(Incident, i.id).known_issue_id for i in (a, b, c)}
     assert len(ids) == 1 and None not in ids
     ki = known_issues.get(ids.pop())
-    assert ki["status"] == "proposed" and ki["runs"] == 3 and ki["users"] == 3 and ki["match_kind"] == "rule"
+    assert ki["status"] == "confirmed" and ki["runs"] == 3 and ki["users"] == 3 and ki["match_kind"] == "rule"
+    assert ki["confidence"] == "high" and not ki["needs_check"]  # grouped automatically – no L2 confirmation
     assert ki["tasks"] == ["Fidessa GBM", "Treats Korea"]
-    assert "known_issue" not in (process_run(rid(), {"bot": bot, "user_id": "e4"}, LOCKED).decision)  # not confirmed yet
+    doc = process_run(rid(), {"bot": bot, "user_id": "e4"}, LOCKED).decision  # active straight away, no ticket yet
+    assert doc["known_issue"]["jira_key"] == "" and "Other users have hit this problem too" in doc["message"]
+    assert doc["ticket"].get("action") != "add_me"
 
 
 def test_defect_across_tasks_one_ticket_and_new_users_are_told(monkeypatch):
@@ -53,7 +56,7 @@ def test_defect_across_tasks_one_ticket_and_new_users_are_told(monkeypatch):
 
     with TestClient(create_app()) as c:
         lst = c.get("/api/v1/known-issues?status=open").json()
-        assert any(k["id"] == ki_id and k["status"] == "proposed" for k in lst["items"])
+        assert any(k["id"] == ki_id and k["status"] == "confirmed" for k in lst["items"])  # grouped automatically
         # L2 confirms by linking a ticket they already have, and writes a workaround for users
         bad = c.post(f"/api/v1/known-issues/{ki_id}/confirm", json={})
         assert bad.status_code == 400
@@ -359,3 +362,39 @@ def test_l2_checks_the_l1_answer_once_for_the_whole_group(client):
             va = s.get(VerifiedAnswer, sig)
             if va is not None:
                 s.delete(va)
+
+
+def test_grouping_settings_and_grouping_check(client):
+    h = {"X-Requested-With": "genie"}
+    st = client.get("/api/v1/known-issues/grouping-settings", headers=h).json()
+    assert st["similar"] > st["suggest"] and st["auto_ticket"] is True and st["auto_ticket_users"] == 3
+    bad = client.put("/api/v1/known-issues/grouping-settings", headers=h, json={**st, "similar": 0.5, "suggest": 0.9})
+    assert bad.status_code == 400
+    ok = client.put("/api/v1/known-issues/grouping-settings", headers=h, json={**st, "auto_ticket_users": 4})
+    assert ok.status_code == 200 and known_issues.grouping_settings()["auto_ticket_users"] == 4
+    client.put("/api/v1/known-issues/grouping-settings", headers=h, json=st)
+
+    a = _run("KI_CHECK", "T1", "g1", DEFECT)
+    _run("KI_CHECK", "T2", "g2", DEFECT)
+    with session_scope() as s:
+        ki = s.get(KnownIssue, s.get(Incident, a.id).known_issue_id)
+        ki.needs_check, ki_id = True, ki.id
+    r = client.post(f"/api/v1/known-issues/{ki_id}/grouping-ok", headers=h)
+    assert r.status_code == 200 and r.json()["needs_check"] is False
+    d = client.get(f"/api/v1/known-issues/{ki_id}", headers=h).json()
+    assert d["confidence"] == "high" and d["auto"] is True and {i["how"] for i in d["incidents"]} != {""}
+
+
+def test_issues_waiting_for_l2_become_active_once():
+    from genie_ai.db import ControlSetting
+
+    with session_scope() as s:
+        s.add(KnownIssue(bot="KI_OLD", title="old", match_kind="error", match_key="x", status="proposed"))
+        row = s.get(ControlSetting, "ki_auto_activated_v1")
+        if row is not None:
+            s.delete(row)
+    assert known_issues.activate_proposed() >= 1
+    with session_scope() as s:
+        ki = s.scalar(select(KnownIssue).where(KnownIssue.bot == "KI_OLD"))
+        assert ki.status == "confirmed" and ki.confirmed_by == "auto"
+    assert known_issues.activate_proposed() == 0  # only once
