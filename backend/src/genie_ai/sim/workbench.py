@@ -180,6 +180,26 @@ def catalog() -> list[dict]:
                 if r.task and not r.bot.upper().endswith("_SIM") and r.bot != f"{SIM_BOT}_SIM"]
 
 
+def database_label() -> str:
+    """Which database this app reads (no user name or password) – it must be the one Genie Pulse uses."""
+    from sqlalchemy.engine import make_url
+
+    try:
+        u = make_url(get_settings().database_url)
+    except Exception:  # noqa: BLE001
+        return "unknown"
+    if u.drivername.startswith("sqlite"):
+        return str(Path(u.database or "").resolve())
+    return f"{u.get_backend_name()} · {u.host or ''}{':' + str(u.port) if u.port else ''} · {u.database or ''}"
+
+
+def catalog_counts() -> dict:
+    """For the 'no tasks' hint: how many bot tasks there are, and how many are switched off."""
+    with session_scope() as s:
+        rows = s.scalars(select(BotTask)).all()
+        return {"all": len(rows), "disabled": sum(1 for r in rows if not r.enabled)}
+
+
 def split_ref(ref: str) -> tuple[str, str]:
     bot, _, task = ref.partition("/")
     if not bot or not task:

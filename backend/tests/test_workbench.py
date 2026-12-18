@@ -138,3 +138,10 @@ def test_the_windows_app_imports_without_tkinter_and_offers_rerun_correctly():
     assert mod._rerun_allowed({"phase": "answer", "doc": {"rerun": {"allowed": False, "mode": "offer"}}})
     assert not mod._rerun_allowed({"phase": "answer", "doc": {"rerun": {"allowed": False, "mode": "on_recovery"}}})
     assert not mod._rerun_allowed({"phase": "answer", "doc": {"rerun": {"allowed": False, "mode": "none"}}})
+
+
+def test_the_app_says_which_database_it_reads_and_why_a_list_is_empty(wb):
+    label = wb.database_label()
+    assert label and "@" not in label and "password" not in label.lower()
+    c = wb.catalog_counts()
+    assert c["all"] >= 2 and c["disabled"] >= 0

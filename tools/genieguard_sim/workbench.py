@@ -34,6 +34,23 @@ def _bootstrap():
     return engine
 
 
+def _fit(win) -> None:
+    """Size a window to what it holds (Windows display scaling makes text bigger than fixed pixel sizes)."""
+    win.update_idletasks()
+    win.minsize(win.winfo_reqwidth(), win.winfo_reqheight())
+
+
+def _dpi_aware() -> None:
+    """Sharp text on Windows with display scaling (125 %, 150 %); Tk then scales its fonts itself."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:  # noqa: BLE001 – older Windows: blurry but works
+            pass
+
+
 def _rerun_allowed(snap: dict) -> bool:
     if snap["phase"] == "fix_ready":
         return True
@@ -53,10 +70,14 @@ class App:
         self.root = root or tk.Tk()
         r = self.root
         r.title("GenieGuard workbench")
-        r.geometry("640x430")
-        r.minsize(520, 340)
         r.configure(bg="white")
         r.option_add("*Font", FONT)
+        try:  # table rows don't follow display scaling by themselves
+            from tkinter import font as tkfont
+
+            ttk.Style(r).configure("Treeview", rowheight=int(tkfont.nametofont("TkDefaultFont").metrics("linespace") * 1.5))
+        except Exception:  # noqa: BLE001
+            pass
 
         try:
             info = self.bench.info()
@@ -93,9 +114,15 @@ class App:
         foot.pack(fill="x", side="bottom")
         how = info.get("error") or ("Genie Pulse's poller is off – this app hands each file over itself"
                                     if info.get("polls_here") else "Genie Pulse's poller reads the mailbox")
-        tk.Label(foot, text=how, bg=PANEL, fg=MUTED, anchor="w").pack(side="left")
         ttk.Button(foot, text="Delete simulator files", command=self.cleanup).pack(side="right")
+        try:
+            db = engine.database_label()
+        except Exception:  # noqa: BLE001
+            db = "unknown"
+        tk.Label(foot, text=f"{how}\nDatabase: {db}", bg=PANEL, fg=MUTED, anchor="w", justify="left",
+                 wraplength=460).pack(side="left", fill="x", expand=True)
         self.refresh()
+        _fit(r)
 
     def refresh(self) -> None:
         self.tree.delete(*self.tree.get_children())
@@ -165,27 +192,43 @@ class UserDialog:
         d.title("Edit test user" if u else "Add test user")
         d.configure(bg="white", padx=14, pady=12)
         d.transient(app.root)
-        d.geometry("460x420")
+        row = tk.Frame(d, bg="white")  # packed first, at the bottom: always visible, whatever the scaling
+        row.pack(fill="x", side="bottom", pady=(8, 0))
+        ttk.Button(row, text="Save", command=self.save).pack(side="right")
+        ttk.Button(row, text="Cancel", command=d.destroy).pack(side="right", padx=6)
         tk.Label(d, text="Employee number (452xxxx)", bg="white", anchor="w").pack(fill="x")
         self.user = ttk.Entry(d)
         self.user.pack(fill="x", pady=(2, 8))
         tk.Label(d, text="Name shown on the PC window", bg="white", anchor="w").pack(fill="x")
         self.name = ttk.Entry(d)
         self.name.pack(fill="x", pady=(2, 8))
-        tk.Label(d, text="Tasks this user runs (from Bots & tasks – Ctrl+click for several)", bg="white",
+        tk.Label(d, text="Tasks this user runs – click to select, Ctrl+click for several", bg="white",
                  anchor="w").pack(fill="x")
-        self.refs = [t["ref"] for t in app.e.catalog()]
+        try:
+            self.refs, problem = [t["ref"] for t in app.e.catalog()], ""
+        except Exception as ex:  # noqa: BLE001 – say it in the dialog instead of an empty list
+            self.refs, problem = [], f"Could not read Bots & tasks: {type(ex).__name__}: {ex}"
+        if not self.refs:
+            if not problem:
+                try:
+                    c = app.e.catalog_counts()
+                except Exception:  # noqa: BLE001
+                    c = {"all": 0, "disabled": 0}
+                problem = (f"All {c['all']} bot tasks are switched off in Bots & tasks." if c["all"] and c["all"] == c["disabled"]
+                           else "No bot tasks in this database yet. Genie Pulse adds a task when it processes one of "
+                                "its logs (Log intake → Fetch logs → Process). Check that the database below is the "
+                                "one Genie Pulse uses.")
+            tk.Label(d, text=f"{problem}\nDatabase: {app.e.database_label()}", bg=RED_BG, fg=INK, anchor="w",
+                     justify="left", wraplength=420, padx=8, pady=6).pack(fill="x", pady=(2, 4))
         box = tk.Frame(d, bg="white")
-        box.pack(fill="both", expand=True, pady=(2, 8))
-        self.tasks = tk.Listbox(box, selectmode="extended", height=8, exportselection=False)
+        box.pack(fill="both", expand=True, pady=(2, 0))
+        self.tasks = tk.Listbox(box, selectmode="extended", height=10, width=48, exportselection=False)
         sb = ttk.Scrollbar(box, command=self.tasks.yview)
         self.tasks.configure(yscrollcommand=sb.set)
         self.tasks.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
         for ref in self.refs:
             self.tasks.insert("end", ref.replace("/", " · "))
-        if not self.refs:
-            self.tasks.insert("end", "No tasks yet – Genie Pulse adds them when it sees a bot's logs")
         if u:
             self.user.insert(0, u["user"])
             self.user.configure(state="disabled")
@@ -193,10 +236,7 @@ class UserDialog:
             for i, ref in enumerate(self.refs):
                 if ref in u.get("tasks", []):
                     self.tasks.selection_set(i)
-        row = tk.Frame(d, bg="white")
-        row.pack(fill="x")
-        ttk.Button(row, text="Save", command=self.save).pack(side="right")
-        ttk.Button(row, text="Cancel", command=d.destroy).pack(side="right", padx=6)
+        _fit(d)
 
     def save(self) -> None:
         user = self.u["user"] if self.u else self.user.get()
@@ -220,8 +260,6 @@ class PcWindow:
         self.refs = u["tasks"]
         w = self.win = tk.Toplevel(app.root)
         w.title(f"GenieGuard – {pc.name} ({pc.user})")
-        w.geometry("780x700")
-        w.minsize(600, 520)
         w.configure(bg="white")
         w.protocol("WM_DELETE_WINDOW", self.hide)
 
@@ -259,7 +297,7 @@ class PcWindow:
 
         # the bot's log, the answer, the history
         tk.Label(w, text="Bot log (task folder)", bg="white", fg=MUTED, anchor="w", padx=12).pack(fill="x", pady=(8, 0))
-        self.log = tk.Text(w, height=9, font="{Consolas} 9", bg="#0f1424", fg="#d8deea", relief="flat", padx=8,
+        self.log = tk.Text(w, height=9, width=96, font="{Consolas} 9", bg="#0f1424", fg="#d8deea", relief="flat", padx=8,
                            pady=6, wrap="word")
         self.log.pack(fill="x", padx=12)
         self.log.configure(state="disabled")
@@ -289,6 +327,7 @@ class PcWindow:
         self._shown_lines, self._shown_key, self._notes_n, self._ticks = 0, None, 0, 0
         self.outcome_changed()
         self.load_runs()
+        _fit(w)
         self.tick()
 
     # -- window helpers
@@ -511,6 +550,7 @@ class PcWindow:
 
 def main(engine=None) -> None:
     engine = engine or _bootstrap()
+    _dpi_aware()
     App(engine).root.mainloop()
 
 
