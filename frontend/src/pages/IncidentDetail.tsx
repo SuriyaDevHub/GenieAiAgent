@@ -57,6 +57,7 @@ export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { 
             <StageBadge state={i.state} reviewed={!!i.review_verdict} kiJira={i.known_issue?.jira_key} detail />
             <Badge appearance="filled" color={answeredColor(answer)}>Answered by: {answer}{i.rule_id ? ` · ${i.rule_id}` : ""}</Badge>
             {i.log_available && <LogDownload incidentId={i.id} />}
+            {i.simulated && <Badge appearance="tint" color="subtle" title="Made by the GenieGuard simulator (DEV / UAT)">Simulated run</Badge>}
             {d.partial && <Badge color="warning" title="The bot reached its end; only some items failed">Partly completed – {d.partial.failed_items} item(s) failed</Badge>}
             {i.evidence.data_warnings && <Badge color="warning" appearance="tint" title="[WARNING] [DATA] lines before the error">Input data warnings: {i.evidence.data_warnings.count}</Badge>}
           </div>

@@ -162,6 +162,7 @@ export type Category = "EXTERNAL_DEPENDENCY" | "ENVIRONMENT" | "ACCESS" | "DATA"
 export interface IncidentSummary {
   id: number; run_id: string; created_at: string; bot: string; task: string; origin: string; mode: string; user_id: string;
   log_available?: boolean; // the original log can be downloaded (L2 / managers only)
+  simulated?: boolean; // made by the GenieGuard simulator (DEV / UAT)
   failure_type: string; category: Category; source: string; rule_id: string; verified: boolean; confidence: number;
   state: string; title: string; exception_type: string; signature: string;
   rerun: { allowed?: boolean; mode?: string; reason?: string }; ticket: { recommended?: boolean; auto_submit?: boolean };

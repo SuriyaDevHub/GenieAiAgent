@@ -119,6 +119,7 @@ export default function Incidents() {
                     <div className="inc-chips">
                       <StageBadge state={i.state} reviewed={!!i.review_verdict} kiJira={i.known_issue?.jira_key} />
                       <Badge size="small" appearance="outline" color={answeredColor(answer)}>{answer}</Badge>
+                      {i.simulated ? <Badge size="small" appearance="tint" color="subtle" title="Made by the GenieGuard simulator">Simulated</Badge> : null}
                       {i.known_issue_id ? <Badge size="small" appearance="outline" color="important">KI-{i.known_issue_id}{i.known_issue?.jira_key ? ` · ${i.known_issue.jira_key}` : ""}</Badge> : null}
                     </div>
                   </Link>

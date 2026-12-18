@@ -27,7 +27,7 @@ log = logging.getLogger(__name__)
 
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$")
 META_FIELDS = {"parent_run_id", "bot", "task", "bot_version", "user_id", "machine", "mode", "exit_code", "failure_type",
-               "last_step", "write_step_reached", "started_at", "ended_at"}
+               "last_step", "write_step_reached", "started_at", "ended_at", "simulated"}
 LOG_EXCERPT_LINES = 150
 EVIDENCE_LINES_BEFORE = 30
 
@@ -200,6 +200,7 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
     # the four-part message a Business Ops user sees: what happened · whose problem · what to do · what next
     status_doc["user_view"] = plain_language.user_view(status_doc, write_step=bool(inp.write_step_reached))
     evidence = {
+        "simulated": bool(meta.get("simulated")),  # from the GenieGuard simulator (DEV/UAT demo) – never a real run
         "data_warnings": data_note,
         "masking_counts": masked.counts,
         "groups": [asdict(g) for g in groups],

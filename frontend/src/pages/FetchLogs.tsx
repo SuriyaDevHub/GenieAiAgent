@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Badge, Button, Field, Input, MessageBar, MessageBarBody, ProgressBar, Tooltip } from "@fluentui/react-components";
+import { Badge, Button, Field, Input, Radio, RadioGroup, MessageBar, MessageBarBody, ProgressBar, Tooltip } from "@fluentui/react-components";
 import { api } from "../api/client";
 import { CATEGORY, SOURCE } from "./catalog";
 import { BotTaskPicker, ErrorBar, Kpi } from "./common";
@@ -21,7 +21,8 @@ interface Job { state: "idle" | "running" | "finished" | "failed"; started_at?: 
                 date_from?: string; date_to?: string; total?: number; done?: number; remaining_after?: number; error?: string | null;
                 tasks: JobTask[]; totals: { processed?: number; no_error?: number; failed?: number; tokens?: number; cost_usd: number } }
 interface FetchConfig { env: string; mode: "range" | "recent"; date_from: string; date_to: string; days: number; auto_process: boolean;
-                        limit: number; log_bucket_set: boolean; prefix: string; pattern: string; job: Job }
+                        limit: number; log_bucket_set: boolean; prefix: string; pattern: string; job: Job;
+                        sim_allowed?: boolean; sim_prefix?: string }
 interface Intake { enabled: boolean; backend: string; bucket: string; prefix: string; interval_s: number; running: boolean;
                    last_poll: string | null; last_error: string | null; counts: Record<string, number>;
                    recent_failures: { key: string; attempts: number; error: string; at: string }[] }
@@ -34,9 +35,10 @@ export default function FetchLogs() {
   const cfg = useQuery({ queryKey: ["fetch-config"], queryFn: () => api.get<FetchConfig>("/intake/fetch/config") });
   const [from, setFrom] = useState(""), [to, setTo] = useState("");
   const [bot, setBot] = useState(""), [task, setTask] = useState("");
+  const [source, setSource] = useState<"real" | "sim">("real");
   useEffect(() => { if (cfg.data && !from) { setFrom(cfg.data.date_from); setTo(cfg.data.date_to); } }, [cfg.data, from]);
   const body = (b = bot, t = task, limit = 0, recheck = false) =>
-    ({ date_from: from || null, date_to: to || null, bot: b || null, task: t || null, limit, recheck_no_error: recheck });
+    ({ date_from: from || null, date_to: to || null, bot: b || null, task: t || null, limit, recheck_no_error: recheck, source });
 
   const scan = useMutation({ mutationFn: () => api.post<Scan>("/intake/fetch/scan", body()) });
   const job = useQuery({
@@ -65,12 +67,24 @@ export default function FetchLogs() {
             {c.mode === "range" ? `${c.env.toUpperCase()} · test logs by date range` : `${c.env.toUpperCase()} · last ${c.days} day(s)`}</Badge>}
         </div>
         <p className="muted">
-          Reads the file names under <span className="mono">{c?.prefix}</span> only – no log content and no AI.
+          Reads the file names under <span className="mono">{source === "sim" ? c?.sim_prefix : c?.prefix}</span> only – no log content and no AI.
           {c?.mode === "range"
             ? " Pick the dates the Genie team ran the error scenarios."
             : " Pilot / production looks at the most recent logs; older logs are not re-processed."}
           {c?.auto_process ? " New logs are also processed automatically by the poller." : " Logs are processed only when you click Process."}
         </p>
+        {c?.sim_allowed && (
+          <Field label="Which logs">
+            <RadioGroup layout="horizontal" value={source}
+                        onChange={(_, d) => { setSource(d.value as "real" | "sim"); scan.reset(); }}>
+              <Radio value="real" label="Real bot logs" />
+              <Radio value="sim" label={`GenieGuard simulator (${c.sim_prefix ?? "BOT_LOG/IM_SIM/"})`} />
+            </RadioGroup>
+          </Field>)}
+        {source === "sim" && <MessageBar intent="info"><MessageBarBody>
+          Logs written by the GenieGuard simulator with <span className="mono">--mode botlog</span>. Incidents made from them are marked <b>Simulated</b>.
+          Runs the simulator sends through the GenieGuard mailbox are picked up by <b>Poll now</b> below, not by this scan.
+        </MessageBarBody></MessageBar>}
         <div className="row filters">
           {c?.mode === "range" ? (
             <>

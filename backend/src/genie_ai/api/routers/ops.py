@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import date, timedelta
+from typing import Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
@@ -47,7 +48,7 @@ MAX_REPLAY_BYTES = 5 * 1024 * 1024
 def _summary(i: Incident, r: Run | None, show_user: bool = True) -> dict:
     return {
         "id": i.id, "run_id": i.run_id, "created_at": i.created_at, "bot": i.bot,
-        "task": i.task or "",
+        "task": i.task or "", "simulated": bool((i.evidence or {}).get("simulated")),
         "origin": r.origin if r else "", "mode": r.mode if r else "", "user_id": (r.user_id if show_user else "hidden") if r and r.user_id else "",
         "log_available": bool(show_user and raw_log_key(r)),
         "failure_type": r.failure_type if r else "", "category": i.category, "source": i.source,
@@ -630,6 +631,7 @@ class FetchIn(BaseModel):
     task: str | None = Field(None, max_length=150)
     limit: int = Field(0, ge=0, le=1000)
     recheck_no_error: bool = False  # process logs marked "no error in the log" again
+    source: Literal["real", "sim"] = "real"  # sim = the GenieGuard simulator folder (BOT_LOG/IM_SIM/, DEV/UAT)
 
 
 @router.get("/intake/fetch/config")
@@ -639,14 +641,15 @@ def fetch_config() -> dict:
     return {"env": s.env, "mode": s.scan_mode, "date_from": d_from.isoformat(), "date_to": d_to.isoformat(),
             "days": s.intake_scan_days, "auto_process": s.auto_process_logs, "limit": s.intake_process_limit,
             "log_bucket_set": bool(s.s3_log_bucket or s.s3_bucket) or s.storage_backend != "s3",
-            "prefix": s.intake_log_prefix, "pattern": s.log_key_pattern, "job": log_scan.snapshot()}
+            "prefix": s.intake_log_prefix, "pattern": s.log_key_pattern, "job": log_scan.snapshot(),
+            "sim_allowed": log_scan.sim_allowed(s), "sim_prefix": log_scan.sim_prefix(s)}
 
 
 @router.post("/intake/fetch/scan")
 def fetch_scan(body: FetchIn) -> dict:
     try:
         d_from, d_to = log_scan.resolve_range(body.date_from, body.date_to)
-        return log_scan.scan(d_from, d_to, body.bot, body.task)
+        return log_scan.scan(d_from, d_to, body.bot, body.task, body.source)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     except Exception as e:  # noqa: BLE001 – S3 / Genie Auth problems are shown on the page
@@ -657,7 +660,7 @@ def fetch_scan(body: FetchIn) -> dict:
 def fetch_process(body: FetchIn, user: User = Depends(current_user)) -> dict:
     try:
         d_from, d_to = log_scan.resolve_range(body.date_from, body.date_to)
-        out = log_scan.start(d_from, d_to, body.bot, body.task, body.limit, user.id, body.recheck_no_error)
+        out = log_scan.start(d_from, d_to, body.bot, body.task, body.limit, user.id, body.recheck_no_error, body.source)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     except RuntimeError as e:
@@ -666,7 +669,7 @@ def fetch_process(body: FetchIn, user: User = Depends(current_user)) -> dict:
         raise HTTPException(502, f"Processing could not start: {type(e).__name__}: {str(e)[:300]}") from e
     with session_scope() as s:
         audit(s, user.id, "intake.fetch", "intake", "", date_from=str(d_from), date_to=str(d_to),
-              bot=body.bot or "", task=body.task or "", logs=out["total"])
+              bot=body.bot or "", task=body.task or "", logs=out["total"], source=body.source)
     return out
 
 

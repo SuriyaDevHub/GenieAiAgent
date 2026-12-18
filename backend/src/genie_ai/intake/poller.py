@@ -100,8 +100,8 @@ def poll_logs(store: ObjectStore) -> dict:
         prefixes = [base]
     for prefix in prefixes:
         for obj in store.list(prefix):
-            if obj.modified < since or not obj.key.lower().endswith((".log", ".txt")):
-                continue
+            if obj.modified < since or not obj.key.lower().endswith((".log", ".txt")) or "_SIM/" in obj.key:
+                continue  # the GenieGuard simulator's folder is read from Fetch logs only
             if _seen(obj.key, obj.etag, settings.intake_max_attempts):
                 continue
             lk = pattern.parse(relative_key(obj.key, base))
@@ -126,9 +126,10 @@ def log_run_id(key: str) -> str:
     return "log-" + hashlib.sha1(key.encode()).hexdigest()[:24]
 
 
-def _read(store: ObjectStore, key: str, settings) -> bytes:
+def _read(store: ObjectStore, key: str, settings, base: str | None = None) -> bytes:
     """Read a listed log. If the connector listed keys relative to the folder, read them by their full key."""
-    full = settings.intake_log_prefix + relative_key(key, settings.intake_log_prefix)
+    base = base or settings.intake_log_prefix
+    full = base + relative_key(key, base)
     try:
         return store.get(key, settings.intake_max_log_bytes)
     except Exception:
@@ -137,12 +138,13 @@ def _read(store: ObjectStore, key: str, settings) -> bytes:
         return store.get(full, settings.intake_max_log_bytes)
 
 
-def process_log(store: ObjectStore, obj, lk) -> str:
-    """Triage one bot-folder log. Returns done | skipped (no error in it) | failed. Marks it, never raises."""
+def process_log(store: ObjectStore, obj, lk, base: str | None = None, simulated: bool = False) -> str:
+    """Triage one bot-folder log. Returns done | skipped (no error in it) | failed. Marks it, never raises.
+    `base`/`simulated`: logs from the GenieGuard simulator folder (BOT_LOG/IM_SIM/, DEV/UAT only)."""
     settings = get_settings()
     run_id = log_run_id(obj.key)
     try:
-        data = _read(store, obj.key, settings)
+        data = _read(store, obj.key, settings, base)
         outcome = classify(decode_log(data))
         if not outcome.is_error:  # clean, or [WARN] only: the run worked – warnings become code findings for L2
             bot_tasks.touch(lk.bot, lk.task)  # a successful run still shows the task is alive
@@ -155,7 +157,8 @@ def process_log(store: ObjectStore, obj, lk) -> str:
             _mark(obj.key, "log", "skipped", obj.etag, run_id, note)
             lifecycle.settle_from_next_log(lk.bot, lk.task, lk.user_id, run_id, lk.started_at, None, obj.key)  # rerun worked
             return "skipped"
-        meta = {"bot": lk.bot, "task": lk.task, "user_id": lk.user_id, "started_at": lk.started_at, "mode": "unknown"}
+        meta = {"bot": lk.bot, "task": lk.task, "user_id": lk.user_id, "started_at": lk.started_at, "mode": "unknown",
+                "simulated": simulated}
         inc = process_run(run_id, meta, data, origin="log_fallback", source_key=obj.key, store=store)
         _mark(obj.key, "log", "done", obj.etag, run_id)
         lifecycle.settle_from_next_log(lk.bot, lk.task, lk.user_id, run_id, lk.started_at, getattr(inc, "signature", None)

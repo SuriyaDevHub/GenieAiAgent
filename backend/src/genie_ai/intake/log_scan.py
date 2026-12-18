@@ -64,15 +64,52 @@ def _same(a: str, b: str | None) -> bool:
     return not b or a.strip().lower() == b.strip().lower()
 
 
-def candidates(d_from: date, d_to: date, bot: str | None = None, task: str | None = None, diag: dict | None = None):
+SIM_BOT = "IM"  # the bot the GenieGuard simulator plays
+
+
+def sim_prefix(s=None) -> str:
+    """The GenieGuard simulator's folder: BOT_LOG/IM_SIM/ (prefix BOT_LOG/IM/ or BOT_LOG/ with {bot} in the pattern)."""
+    s = s or get_settings()
+    if default_bot(s.intake_log_prefix, s.log_key_pattern):
+        return s.intake_log_prefix.rstrip("/") + "_SIM/"
+    return s.intake_log_prefix + f"{SIM_BOT}_SIM/"
+
+
+def sim_bot(s=None) -> str:
+    return sim_prefix(s).rstrip("/").rsplit("/", 1)[-1][: -len("_SIM")]
+
+
+def is_sim_key(key: str) -> bool:
+    """Simulator logs never count as real logs."""
+    return "_SIM/" in key
+
+
+def sim_allowed(s=None) -> bool:
+    return (s or get_settings()).env in ("dev", "uat")
+
+
+def base_for(source: str, s=None) -> str:
+    s = s or get_settings()
+    if source == "sim":
+        if not sim_allowed(s):
+            raise ValueError("the simulator folder is only read in DEV and UAT")
+        return sim_prefix(s)
+    return s.intake_log_prefix
+
+
+def candidates(d_from: date, d_to: date, bot: str | None = None, task: str | None = None, diag: dict | None = None,
+               source: str = "real"):
     """Log files in the range: ([(obj, LogKey)], unmatched_count, folders_listed). File names only.
 
-    `diag` (optional) collects what was looked at, so an empty result can be explained on the page."""
+    `diag` (optional) collects what was looked at, so an empty result can be explained on the page.
+    `source="sim"`: the GenieGuard simulator folder (DEV/UAT) – its logs count as the real bot (IM), marked simulated."""
     s = get_settings()
     store = get_log_store(s)
-    base = s.intake_log_prefix
-    pattern = LogKeyPattern(s.log_key_pattern)
-    fallback_bot = default_bot(base, s.log_key_pattern)
+    base = base_for(source, s)
+    if source == "sim":  # <task>/<year>/<month>/<file> under BOT_LOG/IM_SIM/ – the bot is IM
+        pattern, fallback_bot = LogKeyPattern(s.log_key_pattern.replace("{bot}/", "")), sim_bot(s)
+    else:
+        pattern, fallback_bot = LogKeyPattern(s.log_key_pattern), default_bot(s.intake_log_prefix, s.log_key_pattern)
     _folders.ttl_s = s.intake_folder_cache_s
     if not s.strict_file_names:  # DEV/UAT: every file under the folder, whatever the folder layout
         prefixes, flat = [base], True
@@ -85,7 +122,7 @@ def candidates(d_from: date, d_to: date, bot: str | None = None, task: str | Non
     raw: list[str] = []  # keys exactly as the connector returned them (digits masked)
     for prefix in prefixes:
         for obj in store.list(prefix):
-            if not obj.key.lower().endswith((".log", ".txt")):
+            if not obj.key.lower().endswith((".log", ".txt")) or (source != "sim" and is_sim_key(obj.key)):
                 continue
             listed += 1
             if len(raw) < 2:
@@ -146,11 +183,11 @@ def _is_new(o: IntakeObject | None, etag: str, max_attempts: int, recheck: bool 
     return o.status == "failed" and o.attempts < max_attempts
 
 
-def scan(d_from: date, d_to: date, bot: str | None = None, task: str | None = None) -> dict:
+def scan(d_from: date, d_to: date, bot: str | None = None, task: str | None = None, source: str = "real") -> dict:
     secrets.refresh()
     s = get_settings()
     diag: dict = {}
-    _, found, unmatched, folders = candidates(d_from, d_to, bot, task, diag)
+    _, found, unmatched, folders = candidates(d_from, d_to, bot, task, diag, source)
     states = _states([o.key for o, _ in found])
     rows: dict[tuple[str, str], dict] = {}
     for obj, lk in found:
@@ -173,7 +210,7 @@ def scan(d_from: date, d_to: date, bot: str | None = None, task: str | None = No
     new = sum(r["new"] for r in tasks if r["enabled"])
     tokens = new * s.llm_est_tokens_per_call
     cost = tokens * 0.8 / 1e6 * s.llm_price_in_per_1m + tokens * 0.2 / 1e6 * s.llm_price_out_per_1m
-    return {"date_from": d_from.isoformat(), "date_to": d_to.isoformat(), "mode": s.scan_mode,
+    return {"date_from": d_from.isoformat(), "date_to": d_to.isoformat(), "mode": s.scan_mode, "source": source,
             "folders": folders, "unmatched": unmatched, "tasks": tasks, "diagnostics": diag,
             "totals": {k: sum(r[k] for r in tasks) for k in ("found", "new", "processed", "no_error", "data_warnings",
                                                                   "failed")},
@@ -194,14 +231,14 @@ def _task_row(rows: dict, bot: str, task: str) -> dict:
 
 
 def start(d_from: date, d_to: date, bot: str | None, task: str | None, limit: int, actor: str,
-          recheck: bool = False) -> dict:
+          recheck: bool = False, source: str = "real") -> dict:
     with _job_lock:
         if job.get("state") == "running":
             raise RuntimeError("a fetch is already running – wait for it to finish")
         s = get_settings()
         limit = max(1, min(limit or s.intake_process_limit, s.intake_process_limit))
         secrets.refresh()
-        store, found, _, _ = candidates(d_from, d_to, bot, task)
+        store, found, _, _ = candidates(d_from, d_to, bot, task, source=source)
         states = _states([o.key for o, _ in found])
         todo = [(o, lk) for o, lk in sorted(found, key=lambda x: x[1].started_at or x[0].key)
                 if _is_new(states.get(o.key), o.etag, s.intake_max_attempts, recheck) and bot_tasks.is_enabled(lk.bot, lk.task)]
@@ -210,19 +247,20 @@ def start(d_from: date, d_to: date, bot: str | None, task: str | None, limit: in
             _task_row(rows, lk.bot, lk.task)["queued"] += 1
         job.clear()
         job.update(state="running", started_at=datetime.now(UTC).isoformat(), finished_at=None, actor=actor,
-                   date_from=d_from.isoformat(), date_to=d_to.isoformat(), bot=bot or "", task=task or "",
+                   date_from=d_from.isoformat(), date_to=d_to.isoformat(), bot=bot or "", task=task or "", source=source,
                    total=min(len(todo), limit), done=0, remaining_after=max(len(todo) - limit, 0), error=None,
                    tasks=rows)
-        threading.Thread(target=_run, args=(store, todo[:limit]), name="fetch-logs", daemon=True).start()
+        threading.Thread(target=_run, args=(store, todo[:limit], base_for(source, s), source == "sim"), name="fetch-logs",
+                         daemon=True).start()
         return snapshot()
 
 
-def _run(store, todo) -> None:
+def _run(store, todo, base: str | None = None, simulated: bool = False) -> None:
     try:
         with poller._lock:  # never at the same time as the background poller
             for obj, lk in todo:
                 row = _task_row(job["tasks"], lk.bot, lk.task)
-                st = process_log(store, obj, lk)
+                st = process_log(store, obj, lk, base, simulated)
                 row[{"done": "processed", "skipped": "no_error"}.get(st, "failed")] += 1
                 if st == "done":
                     with session_scope() as db:
