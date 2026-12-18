@@ -122,3 +122,6 @@ Genie Pulse looks for an outage – a demo can't make a real user's failure look
   the real speed.
 - **Showing GenieGuard on a real PC:** the command-line simulator with the Windows popup is still there –
   `.venv\Scripts\python ..\tools\genieguard_sim\sim.py run file-locked` (see `tools/genieguard_sim/README.md`).
+- **Free testing as any user:** the **GenieGuard workbench** (Windows app) runs any test user (452xxxx) on any task
+  from Bots & tasks with the outcome you choose – `.venv\Scripts\python ..\tools\genieguard_sim\workbench.py`
+  (see `tools/genieguard_sim/README.md`).

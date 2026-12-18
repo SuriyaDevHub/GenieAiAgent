@@ -155,8 +155,8 @@ def stamp(t: datetime) -> str:
     return f"{t.month}/{t.day}/{t.year} {h}:{t:%M:%S} {'AM' if t.hour < 12 else 'PM'}"
 
 
-def header(task: str, user: str, mode: str) -> list[Line]:
-    return _steps(f"{BOT} PROD Bot triggered", f"Version : Ver. {VERSION}", f"Task : {task}",
+def header(task: str, user: str, mode: str, bot: str = BOT) -> list[Line]:
+    return _steps(f"{bot} PROD Bot triggered", f"Version : Ver. {VERSION}", f"Task : {task}",
                   f"Logged in user : {user}", f"Run mode : {mode}")
 
 

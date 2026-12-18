@@ -17,9 +17,36 @@ Those are read on **Log intake → Fetch logs → GenieGuard simulator**, never 
 **Safety**
 
 - Runs only when `GENIE_ENV` is `dev` or `uat`. It refuses PROD and the pilot.
-- Uses fake employee numbers (`9000000x`) and fake ISINs only.
+- Uses fake employee numbers (`9000000x`; the workbench only takes `452xxxx`) and fake ISINs only.
 - Every incident it creates is marked **Simulated** in the console.
 - It uses the service's own settings, passkeys and storage code. Nothing in `connectors/`, `config.py` or `.env` changes.
+
+## Workbench: play any test user (Windows app)
+
+`workbench.py` is a separate window for free testing: you pick **who** runs, **which task** and **what happens**.
+
+```powershell
+cd backend
+.venv\Scripts\python ..\tools\genieguard_sim\workbench.py
+```
+
+1. **Test users.** Click **Add user…** and enter an employee number **452xxxx** (7 digits; other numbers are refused)
+   and a name. Tick the tasks this user runs: the list is **Bots & tasks** in Genie Pulse (tasks Genie Pulse has seen).
+   The users are saved next to the simulator's state (`<data dir>/genieguard_sim/users.json`), not in the repository.
+2. **Open PC.** One window per user – open several side by side. Like the wrapper, the user picks one of their tasks.
+3. **What happens:** runs cleanly · input file left open in Excel · bad input data (partly completed) · a system is
+   down (pick the system) · bot defect (the same error for everyone) · bot hangs (pick the seconds) · an error no rule
+   knows · my own error (type the exception and message). Tick **Overnight run** for an unattended run.
+4. **Run.** The log is written line by line, GenieGuard uploads the failure, and Genie Pulse's answer appears in the
+   window with **Rerun – it works**, **Rerun – fails again**, **Raise ticket…** and **Close**.
+   - A system that is down holds the next run back (**Wait** / **Run anyway**).
+   - Every 30 seconds the window re-reads the answer of the open failed run: **"A fix is ready"** (known issue In
+     Testing or Done) and **"<system> is back"** show up by themselves. **Check for fixes now** does it at once.
+   - **My runs in Genie Pulse** lists the user's incidents with their state.
+
+Logs are always written by the simulator from the chosen outcome – there is no way to paste a log.
+The **system is down** list only offers systems whose error text Genie Pulse recognises, so the run really points at
+that system; systems marked "needs 2+ users at once" open an outage only when two users fail within 30 minutes.
 
 ## What you need
 

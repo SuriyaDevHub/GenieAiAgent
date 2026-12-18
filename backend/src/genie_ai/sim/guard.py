@@ -80,15 +80,15 @@ class Guard:
 
     # ── the bot run on the PC ───────────────────────────────────────────────────────────────────
     def run_bot(self, lines: list[sc.Line], task: str, user: str, mode: str, end: str,
-                on_line=None, on_hang=None) -> dict:
+                on_line=None, on_hang=None, bot: str = sc.BOT, hang_s: int | None = None) -> dict:
         """Writes the log line by line into a local 'task folder', like the bot does; GenieGuard watches it."""
         run_id = uuid.uuid4().hex
         start = datetime.now().replace(microsecond=0)
         folder = self.work / "tasks" / run_id
         folder.mkdir(parents=True, exist_ok=True)
         log_path = folder / "log.txt"
-        text = sc.render(sc.header(task, user, mode) + lines, start)
-        say(f"  ▶ {sc.BOT} · {task} · user {user} · run {run_id[:8]}")
+        text = sc.render(sc.header(task, user, mode, bot) + lines, start)
+        say(f"  ▶ {bot} · {task} · user {user} · run {run_id[:8]}")
         with log_path.open("w", encoding="utf-8") as f:
             for ln in text:
                 f.write(ln + "\n")
@@ -97,10 +97,10 @@ class Guard:
                     on_line(ln)
                 if self.speed and not ln.startswith("   "):
                     time.sleep(self.speed)
-        failure_type, exit_code = "", 0
+        failure_type, exit_code, limit = "", 0, hang_s or self.hang_s
         if end == "hang":  # the bot stops writing; GenieGuard notices the silence (FR-5)
             size = log_path.stat().st_size
-            for left in range(self.hang_s, 0, -1):
+            for left in range(limit, 0, -1):
                 if on_hang:
                     on_hang(left)
                 else:
@@ -109,11 +109,11 @@ class Guard:
                 if log_path.stat().st_size != size:
                     break
             say("\r  ■ GenieGuard stopped the bot: no log activity for "
-                f"{self.hang_s} s (failure type HANG)          ")
+                f"{limit} s (failure type HANG)          ")
             failure_type, exit_code = "HANG", -1
         elif end in ("error", "partial"):
             failure_type, exit_code = "ERROR_EXIT", 2 if end == "partial" else 1
-        return {"run_id": run_id, "log": log_path.read_bytes(), "task": task, "user": user, "mode": mode,
+        return {"run_id": run_id, "log": log_path.read_bytes(), "bot": bot, "task": task, "user": user, "mode": mode,
                 "failure_type": failure_type, "exit_code": exit_code, "last_step": sc.last_step(lines),
                 "write_step": sc.write_step_reached(lines), "started_at": start.astimezone().isoformat(),
                 "ended_at": datetime.now().astimezone().replace(microsecond=0).isoformat()}
@@ -121,7 +121,7 @@ class Guard:
     # ── GenieGuard → Genie Pulse ────────────────────────────────────────────────────────────────
     def upload(self, run: dict, parent: str | None, scenario: str) -> list[str]:
         rid = run["run_id"]
-        meta = {"run_id": rid, "parent_run_id": parent, "bot": sc.BOT, "task": run["task"],
+        meta = {"run_id": rid, "parent_run_id": parent, "bot": run.get("bot", sc.BOT), "task": run["task"],
                 "bot_version": sc.VERSION, "user_id": run["user"], "machine": "PC-SIM-01", "mode": run["mode"],
                 "failure_type": run["failure_type"], "exit_code": run["exit_code"], "last_step": run["last_step"],
                 "write_step_reached": run["write_step"], "started_at": run["started_at"],
@@ -131,7 +131,7 @@ class Guard:
         self.store.put(keys[1], json.dumps(meta, indent=1).encode())  # … meta.json last: "upload complete"
         say(f"  ⇧ uploaded the log and meta.json → incidents/incoming/{rid[:8]}…/")
         self.state.add(run_id=rid, parent=parent, scenario=scenario, user=run["user"], task=run["task"],
-                       mode="guard", failed=True, keys=[*keys, f"incidents/status/{rid}.json"])
+                       bot=run.get("bot", sc.BOT), mode="guard", failed=True, keys=[*keys, f"incidents/status/{rid}.json"])
         return keys
 
     def fetch_status(self, run_id: str) -> dict | None:
@@ -186,14 +186,18 @@ class Guard:
         say(f"  ⇧ outcome '{result}' for run {failed_run_id[:8]}")
 
     # ── one user's run, start to finish ─────────────────────────────────────────────────────────
-    def preflight(self, task: str) -> bool:
-        """FR-14: read status/dependencies.json before starting; don't start a bot whose system is down."""
+    def down_systems(self, task: str, bot: str = sc.BOT) -> list[dict]:
+        """status/dependencies.json: the systems this bot task uses that are down right now (FR-14)."""
         try:
             doc = json.loads(self.store.get("status/dependencies.json"))
-        except Exception:  # noqa: BLE001 – no file yet: start normally
-            return True
-        down = [d for d in doc.get("dependencies", []) if d.get("status") in ("OPEN", "SUSPECTED")
-                and (not d.get("used_by_bots") or sc.BOT in d["used_by_bots"] or f"{sc.BOT}/{task}" in d["used_by_bots"])]
+        except Exception:  # noqa: BLE001 – no file yet: nothing is down
+            return []
+        return [d for d in doc.get("dependencies", []) if d.get("status") in ("OPEN", "SUSPECTED")
+                and (not d.get("used_by_bots") or bot in d["used_by_bots"] or f"{bot}/{task}" in d["used_by_bots"])]
+
+    def preflight(self, task: str, bot: str = sc.BOT) -> bool:
+        """FR-14: read status/dependencies.json before starting; don't start a bot whose system is down."""
+        down = self.down_systems(task, bot)
         for d in down:
             say(f"  ⚠ pre-flight: {d['name']} is {d['status']} – {d.get('message') or 'not available'}")
         return not down

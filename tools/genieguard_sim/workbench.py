@@ -1,0 +1,529 @@
+"""GenieGuard workbench – a Windows app to play any test user's PC against Genie Pulse.
+
+Pick a test user (employee number 452xxxx), one of their tasks from Bots & tasks and what should happen; the run goes
+the real way: log + meta.json to the S3 mailbox, Genie Pulse's answer back, the user's choice back again. Open several
+users' PCs side by side. DEV or UAT only; every run is marked simulated.
+
+    cd backend
+    .venv\\Scripts\\python ..\\tools\\genieguard_sim\\workbench.py
+
+Standard library window (tkinter); the logic is in backend/src/genie_ai/sim/workbench.py.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import threading
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+BACKEND = HERE.parent.parent / "backend"
+
+BLUE, INK, MUTED, AMBER_BG, RED_BG, GREEN_BG, PANEL = "#1f3a93", "#1b1f2a", "#5b6273", "#fff4d6", "#fde8e8", "#e6f4ea", "#f3f5fa"
+FONT = "{Segoe UI} 10"
+
+
+def _bootstrap():
+    """The service's settings come from backend/.env – the same as the command-line simulator."""
+    sys.path[:0] = [str(HERE), str(BACKEND / "src")]
+    if not Path(".env").exists() and (BACKEND / ".env").exists():
+        os.chdir(BACKEND)
+    from genie_ai.sim import workbench as engine
+
+    return engine
+
+
+def _rerun_allowed(snap: dict) -> bool:
+    if snap["phase"] == "fix_ready":
+        return True
+    r = (snap.get("doc") or {}).get("rerun") or {}
+    return bool(r.get("allowed")) or r.get("mode") in ("offer", "auto", "after_user_fix")
+
+
+# ── the main window: test users ───────────────────────────────────────────────────────────────
+class App:
+    def __init__(self, engine, root=None):
+        import tkinter as tk
+        from tkinter import ttk
+
+        self.tk, self.ttk, self.e = tk, ttk, engine
+        self.bench = engine.Workbench()
+        self.windows: dict[str, PcWindow] = {}
+        self.root = root or tk.Tk()
+        r = self.root
+        r.title("GenieGuard workbench")
+        r.geometry("640x430")
+        r.minsize(520, 340)
+        r.configure(bg="white")
+        r.option_add("*Font", FONT)
+
+        try:
+            info = self.bench.info()
+        except engine.WorkbenchError as ex:
+            info = {"env": "?", "polls_here": False, "error": str(ex)}
+        top = tk.Frame(r, bg=BLUE)
+        top.pack(fill="x")
+        tk.Label(top, text="GenieGuard workbench", fg="white", bg=BLUE, font="{Segoe UI} 12 bold", padx=14,
+                 pady=8).pack(side="left")
+        tk.Label(top, text=f"SIMULATOR · {info['env']}", fg=BLUE, bg="#ffd54d", font="{Segoe UI} 8 bold",
+                 padx=6).pack(side="right", padx=10)
+
+        body = tk.Frame(r, bg="white", padx=14, pady=10)
+        body.pack(fill="both", expand=True)
+        tk.Label(body, text="Test users", bg="white", fg=INK, font="{Segoe UI} 11 bold", anchor="w").pack(fill="x")
+        tk.Label(body, text="Employee numbers 452xxxx only. Each user runs the tasks you give them; open their PC to "
+                            "run one.", bg="white", fg=MUTED, anchor="w", justify="left", wraplength=580).pack(fill="x")
+        cols = ("user", "name", "tasks")
+        self.tree = ttk.Treeview(body, columns=cols, show="headings", height=8, selectmode="browse")
+        for c, label, w in (("user", "Employee no.", 110), ("name", "Name", 150), ("tasks", "Tasks", 320)):
+            self.tree.heading(c, text=label)
+            self.tree.column(c, width=w, anchor="w")
+        self.tree.pack(fill="both", expand=True, pady=(8, 6))
+        self.tree.bind("<Double-1>", lambda _e: self.open_pc())
+
+        row = tk.Frame(body, bg="white")
+        row.pack(fill="x")
+        ttk.Button(row, text="Open PC", command=self.open_pc).pack(side="left")
+        ttk.Button(row, text="Add user…", command=lambda: self.edit_user(None)).pack(side="left", padx=6)
+        ttk.Button(row, text="Edit…", command=lambda: self.edit_user(self.selected())).pack(side="left")
+        ttk.Button(row, text="Remove", command=self.remove).pack(side="left", padx=6)
+
+        foot = tk.Frame(r, bg=PANEL, padx=12, pady=8)
+        foot.pack(fill="x", side="bottom")
+        how = info.get("error") or ("Genie Pulse's poller is off – this app hands each file over itself"
+                                    if info.get("polls_here") else "Genie Pulse's poller reads the mailbox")
+        tk.Label(foot, text=how, bg=PANEL, fg=MUTED, anchor="w").pack(side="left")
+        ttk.Button(foot, text="Delete simulator files", command=self.cleanup).pack(side="right")
+        self.refresh()
+
+    def refresh(self) -> None:
+        self.tree.delete(*self.tree.get_children())
+        for u in self.e.load_users():
+            tasks = ", ".join(t.replace("/", " · ") for t in u.get("tasks", [])) or "– no tasks yet –"
+            self.tree.insert("", "end", iid=u["user"], values=(u["user"], u["name"], tasks))
+
+    def selected(self) -> dict | None:
+        sel = self.tree.selection()
+        return next((u for u in self.e.load_users() if sel and u["user"] == sel[0]), None)
+
+    def error(self, ex: Exception, parent=None) -> None:
+        from tkinter import messagebox
+
+        messagebox.showerror("GenieGuard workbench", str(ex), parent=parent or self.root)
+
+    def open_pc(self) -> None:
+        u = self.selected()
+        if u is None:
+            return self.error(Exception("Select a user first."))
+        if not u.get("tasks"):
+            return self.error(Exception("Give this user at least one task (Edit…)."))
+        w = self.windows.get(u["user"])
+        if w is not None and w.alive():
+            w.win.deiconify()
+            w.win.lift()
+            return None
+        try:
+            pc = self.bench.pc(u["user"])
+        except self.e.WorkbenchError as ex:
+            return self.error(ex)
+        self.windows[u["user"]] = PcWindow(self, pc, u)
+        return None
+
+    def edit_user(self, u: dict | None) -> None:
+        UserDialog(self, u)
+
+    def remove(self) -> None:
+        from tkinter import messagebox
+
+        u = self.selected()
+        if u and messagebox.askyesno("Remove user", f"Remove {u['name']} ({u['user']}) from the workbench?\n"
+                                     "Their runs stay in Genie Pulse.", parent=self.root):
+            self.e.remove_user(u["user"])
+            self.refresh()
+
+    def cleanup(self) -> None:
+        from tkinter import messagebox
+
+        if not messagebox.askyesno("Delete simulator files", "Delete the files the simulator wrote to S3?\n"
+                                   "Incidents in Genie Pulse are not changed (use Reset on Admin → Live demo).",
+                                   parent=self.root):
+            return
+        try:
+            out = self.bench.cleanup()
+        except self.e.WorkbenchError as ex:
+            return self.error(ex)
+        messagebox.showinfo("Delete simulator files", f"Deleted {out.get('deleted', 0)} file(s).", parent=self.root)
+        return None
+
+
+class UserDialog:
+    def __init__(self, app: App, u: dict | None):
+        tk, ttk = app.tk, app.ttk
+        self.app, self.u = app, u
+        d = self.win = tk.Toplevel(app.root)
+        d.title("Edit test user" if u else "Add test user")
+        d.configure(bg="white", padx=14, pady=12)
+        d.transient(app.root)
+        d.geometry("460x420")
+        tk.Label(d, text="Employee number (452xxxx)", bg="white", anchor="w").pack(fill="x")
+        self.user = ttk.Entry(d)
+        self.user.pack(fill="x", pady=(2, 8))
+        tk.Label(d, text="Name shown on the PC window", bg="white", anchor="w").pack(fill="x")
+        self.name = ttk.Entry(d)
+        self.name.pack(fill="x", pady=(2, 8))
+        tk.Label(d, text="Tasks this user runs (from Bots & tasks – Ctrl+click for several)", bg="white",
+                 anchor="w").pack(fill="x")
+        self.refs = [t["ref"] for t in app.e.catalog()]
+        box = tk.Frame(d, bg="white")
+        box.pack(fill="both", expand=True, pady=(2, 8))
+        self.tasks = tk.Listbox(box, selectmode="extended", height=8, exportselection=False)
+        sb = ttk.Scrollbar(box, command=self.tasks.yview)
+        self.tasks.configure(yscrollcommand=sb.set)
+        self.tasks.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        for ref in self.refs:
+            self.tasks.insert("end", ref.replace("/", " · "))
+        if not self.refs:
+            self.tasks.insert("end", "No tasks yet – Genie Pulse adds them when it sees a bot's logs")
+        if u:
+            self.user.insert(0, u["user"])
+            self.user.configure(state="disabled")
+            self.name.insert(0, u["name"])
+            for i, ref in enumerate(self.refs):
+                if ref in u.get("tasks", []):
+                    self.tasks.selection_set(i)
+        row = tk.Frame(d, bg="white")
+        row.pack(fill="x")
+        ttk.Button(row, text="Save", command=self.save).pack(side="right")
+        ttk.Button(row, text="Cancel", command=d.destroy).pack(side="right", padx=6)
+
+    def save(self) -> None:
+        user = self.u["user"] if self.u else self.user.get()
+        tasks = [self.refs[i] for i in self.tasks.curselection() if i < len(self.refs)]
+        try:
+            self.app.e.save_user(user, self.name.get(), tasks)
+        except self.app.e.WorkbenchError as ex:
+            return self.app.error(ex, self.win)
+        self.app.refresh()
+        self.win.destroy()
+        return None
+
+
+# ── one user's PC ─────────────────────────────────────────────────────────────────────────────
+class PcWindow:
+    FIX_CHECK_S = 30  # FR-20: GenieGuard re-reads the answers of open failed runs every 30 minutes; faster here
+
+    def __init__(self, app: App, pc, u: dict):
+        tk, ttk = app.tk, app.ttk
+        self.app, self.pc, self.e = app, pc, app.e
+        self.refs = u["tasks"]
+        w = self.win = tk.Toplevel(app.root)
+        w.title(f"GenieGuard – {pc.name} ({pc.user})")
+        w.geometry("780x700")
+        w.minsize(600, 520)
+        w.configure(bg="white")
+        w.protocol("WM_DELETE_WINDOW", self.hide)
+
+        top = tk.Frame(w, bg=BLUE)
+        top.pack(fill="x")
+        tk.Label(top, text="GenieGuard", fg="white", bg=BLUE, font="{Segoe UI} 12 bold", padx=14, pady=8).pack(side="left")
+        tk.Label(top, text=f"{pc.name} · {pc.user}", fg="#dfe6ff", bg=BLUE).pack(side="left")
+        tk.Label(top, text="SIMULATOR", fg=BLUE, bg="#ffd54d", font="{Segoe UI} 8 bold", padx=6).pack(side="right", padx=10)
+
+        # the wrapper's task menu + what should happen
+        form = tk.Frame(w, bg=PANEL, padx=12, pady=10)
+        form.pack(fill="x")
+        form.columnconfigure(1, weight=1)
+        tk.Label(form, text="Select a task", bg=PANEL).grid(row=0, column=0, sticky="w")
+        self.task = ttk.Combobox(form, state="readonly", values=[r.replace("/", " · ") for r in self.refs])
+        self.task.grid(row=0, column=1, sticky="ew", padx=8)
+        self.task.current(0)
+        self.task.bind("<<ComboboxSelected>>", lambda _e: self.outcome_changed())
+        tk.Label(form, text="What happens", bg=PANEL).grid(row=1, column=0, sticky="w", pady=(6, 0))
+        self.outcome = ttk.Combobox(form, state="readonly", values=[o.label for o in self.e.OUTCOMES])
+        self.outcome.grid(row=1, column=1, sticky="ew", padx=8, pady=(6, 0))
+        self.outcome.current(1)
+        self.outcome.bind("<<ComboboxSelected>>", lambda _e: self.outcome_changed())
+        self.run_btn = ttk.Button(form, text="Run", command=self.run)
+        self.run_btn.grid(row=0, column=2, rowspan=2, sticky="ns")
+        self.note = tk.Label(form, text="", bg=PANEL, fg=MUTED, anchor="w", justify="left", wraplength=640)
+        self.note.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(4, 0))
+        self.extra = tk.Frame(form, bg=PANEL)
+        self.extra.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(4, 0))
+        self.unattended = tk.BooleanVar(value=False)
+        ttk.Checkbutton(form, text="Overnight run (unattended – no window)", variable=self.unattended).grid(
+            row=4, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        self.system = self.seconds = self.exc = self.msg = None
+        self.systems: list[dict] = []
+
+        # the bot's log, the answer, the history
+        tk.Label(w, text="Bot log (task folder)", bg="white", fg=MUTED, anchor="w", padx=12).pack(fill="x", pady=(8, 0))
+        self.log = tk.Text(w, height=9, font="{Consolas} 9", bg="#0f1424", fg="#d8deea", relief="flat", padx=8,
+                           pady=6, wrap="word")
+        self.log.pack(fill="x", padx=12)
+        self.log.configure(state="disabled")
+        self.answer = tk.Frame(w, bg="white", padx=12, pady=8, highlightthickness=1, highlightbackground="#dfe3ec")
+        self.answer.pack(fill="x", padx=12, pady=8)
+
+        tabs = ttk.Notebook(w)
+        tabs.pack(fill="both", expand=True, padx=12, pady=(0, 10))
+        hist = tk.Frame(tabs, bg="white")
+        self.notes = tk.Listbox(hist, height=6, relief="flat")
+        self.notes.pack(fill="both", expand=True)
+        tabs.add(hist, text="What happened")
+        runs = tk.Frame(tabs, bg="white")
+        cols = ("incident", "at", "task", "state", "title")
+        self.runs = ttk.Treeview(runs, columns=cols, show="headings", height=5)
+        for c, label, wd in (("incident", "Incident", 70), ("at", "When", 130), ("task", "Task", 170),
+                             ("state", "State", 120), ("title", "Answer", 220)):
+            self.runs.heading(c, text=label)
+            self.runs.column(c, width=wd, anchor="w")
+        self.runs.pack(fill="both", expand=True)
+        rrow = tk.Frame(runs, bg="white")
+        rrow.pack(fill="x")
+        ttk.Button(rrow, text="Refresh", command=self.load_runs).pack(side="left")
+        ttk.Button(rrow, text="Check for fixes now", command=self.check_fixes).pack(side="left", padx=6)
+        tabs.add(runs, text="My runs in Genie Pulse")
+
+        self._shown_lines, self._shown_key, self._notes_n, self._ticks = 0, None, 0, 0
+        self.outcome_changed()
+        self.load_runs()
+        self.tick()
+
+    # -- window helpers
+    def alive(self) -> bool:
+        try:
+            return bool(self.win.winfo_exists())
+        except Exception:  # noqa: BLE001
+            return False
+
+    def hide(self) -> None:
+        self.win.withdraw()  # the PC keeps running in the background (its fix checks too)
+
+    def ref(self) -> str:
+        return self.refs[self.task.current()]
+
+    def outcome_key(self) -> str:
+        return self.e.OUTCOMES[self.outcome.current()].key
+
+    def outcome_changed(self) -> None:
+        tk, ttk = self.app.tk, self.app.ttk
+        o = self.e.OUTCOMES[self.outcome.current()]
+        self.note.configure(text=o.note)
+        for c in self.extra.winfo_children():
+            c.destroy()
+        self.system = self.seconds = self.exc = self.msg = None
+        if o.needs == "system":
+            bot, task = self.e.split_ref(self.ref())
+            self.systems = self.e.systems_for(bot, task)
+            tk.Label(self.extra, text="System that is down", bg=PANEL).pack(side="left")
+            self.system = ttk.Combobox(self.extra, state="readonly", width=32,
+                                       values=[s["name"] + (" (needs 2+ users at once)" if s["needs_more_users"] else "")
+                                               for s in self.systems])
+            self.system.pack(side="left", padx=8)
+            if self.systems:
+                self.system.current(0)
+            else:
+                tk.Label(self.extra, text="No system is set up for this task (Runbooks → Systems).", bg=PANEL,
+                         fg=MUTED).pack(side="left")
+        elif o.needs == "seconds":
+            tk.Label(self.extra, text="Stop the bot after (seconds of silence)", bg=PANEL).pack(side="left")
+            self.seconds = ttk.Spinbox(self.extra, from_=5, to=300, width=6)
+            self.seconds.set(30)
+            self.seconds.pack(side="left", padx=8)
+        elif o.needs == "error":
+            tk.Label(self.extra, text="Exception", bg=PANEL).pack(side="left")
+            self.exc = ttk.Entry(self.extra, width=28)
+            self.exc.insert(0, "System.TimeoutException")
+            self.exc.pack(side="left", padx=(4, 8))
+            tk.Label(self.extra, text="Message", bg=PANEL).pack(side="left")
+            self.msg = ttk.Entry(self.extra)
+            self.msg.pack(side="left", fill="x", expand=True, padx=4)
+
+    # -- actions (the engine runs them in the background)
+    def _do(self, fn, *a, **kw) -> None:
+        try:
+            fn(*a, **kw)
+        except self.e.WorkbenchError as ex:
+            self.app.error(ex, self.win)
+
+    def run(self) -> None:
+        key, kw = self.outcome_key(), {}
+        if self.system is not None:
+            if not self.systems:
+                return self.app.error(Exception("No system to pick for this task."), self.win)
+            kw["system"] = self.systems[self.system.current()]
+        if self.seconds is not None:
+            kw["hang_s"] = int(self.seconds.get() or 30)
+        if self.exc is not None:
+            kw.update(exc_type=self.exc.get(), message=self.msg.get())
+        self._do(self.pc.run, self.ref(), key, unattended=self.unattended.get(), **kw)
+        return None
+
+    def ticket(self) -> None:
+        from tkinter import simpledialog
+
+        comments = simpledialog.askstring("Raise ticket", "Anything to add for Genie support? (optional)",
+                                          parent=self.win)
+        if comments is None:
+            return
+        self._do(self.pc.ticket, comments, "normal")
+
+    def check_fixes(self) -> None:
+        threading.Thread(target=self._safe_check, daemon=True).start()
+
+    def _safe_check(self) -> None:
+        try:
+            self.pc.check_fixes()
+        except Exception:  # noqa: BLE001 – tried again at the next check
+            pass
+
+    def load_runs(self) -> None:
+        try:
+            rows = self.pc.runs()
+        except Exception:  # noqa: BLE001
+            rows = []
+        self.runs.delete(*self.runs.get_children())
+        for r in rows:
+            self.runs.insert("", "end", values=(f"#{r['incident']}", r["at"][:19].replace("T", " "),
+                                                f"{r['bot']} · {r['task']}", r["state"], r["title"]))
+
+    # -- refresh from the engine's snapshot
+    def tick(self) -> None:
+        if not self.alive():
+            return
+        snap = self.pc.snapshot()
+        lines = snap["lines"]
+        if len(lines) != self._shown_lines or (lines and self._shown_lines == 0):
+            self.log.configure(state="normal")
+            self.log.delete("1.0", "end")
+            self.log.insert("end", "\n".join(lines))
+            self.log.see("end")
+            self.log.configure(state="disabled")
+            self._shown_lines = len(lines)
+        if len(snap["notes"]) != self._notes_n or self._notes_n == 0:
+            self.notes.delete(0, "end")
+            for n in reversed(snap["notes"]):
+                self.notes.insert("end", n)
+            self._notes_n = len(snap["notes"])
+        key = (snap["phase"], snap["busy"], snap["countdown"], repr(snap["doc"]), repr(snap["blocked"]), snap["error"])
+        if key != self._shown_key:
+            self._shown_key = key
+            self.render(snap)
+            if not snap["busy"]:
+                self.load_runs()
+        self.run_btn.configure(state="disabled" if snap["busy"] else "normal")
+        self._ticks += 1
+        if self._ticks % int(self.FIX_CHECK_S / 0.4) == 0 and not snap["busy"]:
+            self.check_fixes()
+        self.win.after(400, self.tick)
+
+    def render(self, snap: dict) -> None:
+        tk, ttk = self.app.tk, self.app.ttk
+        for c in self.answer.winfo_children():
+            c.destroy()
+        self.answer.configure(bg="white")
+
+        def text(s, fg=INK, bold=False, bg=None):
+            lb = tk.Label(self.answer, text=s, bg=bg or self.answer["bg"], fg=fg, anchor="w", justify="left",
+                          wraplength=700, font="{Segoe UI} 11 bold" if bold else FONT)
+            lb.pack(fill="x", anchor="w")
+            return lb
+
+        def buttons():
+            row = tk.Frame(self.answer, bg=self.answer["bg"])
+            row.pack(fill="x", pady=(8, 0))
+            return row
+
+        p, doc = snap["phase"], snap.get("doc") or {}
+        if p == "idle":
+            text("Pick a task and what should happen, then click Run.", MUTED)
+        elif p == "running":
+            text("The bot is running…", MUTED)
+        elif p == "hang":
+            self.answer.configure(bg=AMBER_BG)
+            text(f"No log activity – GenieGuard stops the bot in {snap['countdown']} s", bold=True)
+        elif p == "waiting":
+            text("Checking the problem…", bold=True)
+            text("GenieGuard uploaded the failure; Genie Pulse is looking at the log.", MUTED)
+        elif p == "blocked":
+            self.answer.configure(bg=AMBER_BG)
+            b = snap["blocked"][0] if snap["blocked"] else {}
+            text(f"{b.get('name', 'A system')} is down – the task was not started", bold=True)
+            if b.get("message"):
+                text(b["message"])
+            row = buttons()
+            ttk.Button(row, text="Wait", command=lambda: self._do(self.pc.close)).pack(side="left")
+            ttk.Button(row, text="Run anyway", command=lambda: self._do(self.pc.run_anyway)).pack(side="left", padx=6)
+        elif p in ("answer", "fix_ready", "no_answer"):
+            if p == "fix_ready":
+                self.answer.configure(bg=GREEN_BG)
+            if p == "no_answer":
+                text("No answer from Genie Pulse yet", bold=True)
+                text("Is Genie Pulse reading the mailbox? The failure is uploaded and will be picked up.", MUTED)
+            else:
+                uv = doc.get("user_view") or {}
+                text(doc.get("title", ""), bold=True)
+                if uv.get("what"):
+                    text(uv["what"])
+                elif doc.get("message"):
+                    text(doc["message"])
+                if uv.get("who"):
+                    text(uv["who"], MUTED)
+                for n, s in enumerate(uv.get("steps") or doc.get("user_steps") or [], 1):
+                    text(f"  {n}. {s}")
+                if uv.get("next"):
+                    text(uv["next"], MUTED)
+                r = doc.get("rerun") or {}
+                if p == "answer" and r.get("mode") == "on_recovery":
+                    text("Rerun is offered when the system is back.", MUTED)
+            row = buttons()
+            if snap["can_rerun"] and _rerun_allowed(snap):
+                ttk.Button(row, text="Rerun – it works", command=lambda: self._do(self.pc.rerun, True)).pack(side="left")
+                ttk.Button(row, text="Rerun – fails again",
+                           command=lambda: self._do(self.pc.rerun, False)).pack(side="left", padx=6)
+            if p != "fix_ready" and snap["can_rerun"]:
+                ttk.Button(row, text="Raise ticket…", command=self.ticket).pack(side="left", padx=(0, 6))
+            ttk.Button(row, text="Close", command=lambda: self._do(self.pc.close)).pack(side="right")
+        elif p == "unattended":
+            text("Overnight run – no window was shown", bold=True)
+            t = doc.get("ticket") or {}
+            text(f"Genie Pulse's answer: {doc.get('title', '')}"
+                 + (" · a ticket was requested automatically" if t.get("auto_submit") else ""), MUTED)
+        elif p == "shadow":
+            text("Shadow mode – the user sees nothing", bold=True)
+            text("Switch Admin → Pilot control to Live to show answers.", MUTED)
+        elif p == "done":
+            self.answer.configure(bg=GREEN_BG)
+            text("Run finished without errors", bold=True)
+        elif p == "ticket":
+            text("Ticket requested – Genie support has it", bold=True)
+            text("You'll get an email when it's fixed. This window will say when a fix is ready.", MUTED)
+        elif p == "closed":
+            text("Window closed", bold=True)
+            text("GenieGuard keeps checking: when a fix is ready it shows up here.", MUTED)
+        elif p == "error":
+            self.answer.configure(bg=RED_BG)
+            text("Something went wrong", bold=True)
+            text(snap.get("error", ""))
+
+
+def main(engine=None) -> None:
+    engine = engine or _bootstrap()
+    App(engine).root.mainloop()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as ex:  # noqa: BLE001 – e.g. not DEV/UAT: say it in a box, not a traceback
+        try:
+            import tkinter as tk
+            from tkinter import messagebox
+
+            tk.Tk().withdraw()
+            messagebox.showerror("GenieGuard workbench", f"{type(ex).__name__}: {ex}")
+        except Exception:  # noqa: BLE001
+            print(f"{type(ex).__name__}: {ex}", file=sys.stderr)
+        sys.exit(1)
