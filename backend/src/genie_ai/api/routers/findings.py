@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from genie_ai import code_findings as cf
@@ -87,6 +87,15 @@ def raise_jira(fid: int, user: User = Depends(current_user)) -> dict:
         raise HTTPException(502, str(e)) from e
 
 
+@router.get("/code-findings/{fid}/jira-preview")
+def jira_preview(fid: int) -> dict:
+    """Exactly what 'Raise Jira ticket' would send (summary + description). Nothing is sent."""
+    try:
+        return cf.jira_preview(fid)
+    except KeyError:
+        raise HTTPException(404, "Code finding not found") from None
+
+
 # ── code fix suggestion from pasted C# code (Phase 1; off until InfoSec agrees) ─────────────
 class CodeIn(BaseModel):
     code: str = Field(..., max_length=200_000)
@@ -125,6 +134,37 @@ def check_code(fid: int, body: CodeIn) -> dict:
         return code_fix.public(code_fix.inspect(body.code, file_name=body.file_name, line=body.line))
     except code_fix.CodeFixError as e:
         raise HTTPException(400, str(e)) from e
+
+
+class AcceptIn(BaseModel):
+    accept: bool = True
+
+
+@router.post("/code-findings/{fid}/code-fix/accept")
+def code_fix_accept(fid: int, body: AcceptIn, user: User = Depends(current_user)) -> dict:
+    """L2 accepts the AI code fix – only then is it explained (in words) in the Jira ticket and the KB."""
+    try:
+        return cf.accept_code_fix(fid, user.id, body.accept)
+    except KeyError:
+        raise HTTPException(404, "Code finding not found") from None
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.get("/code-findings/{fid}/code-fix/patch")
+def code_fix_patch(fid: int, user: User = Depends(current_user)) -> Response:
+    """The AI diff as a .patch file for the bot team. Audited."""
+    from urllib.parse import quote
+
+    try:
+        name, text = cf.patch_text(fid, user.id)
+    except KeyError:
+        raise HTTPException(404, "Code finding not found") from None
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
+    return Response(text, media_type="text/x-diff; charset=utf-8", headers={
+        "Content-Disposition": f'attachment; filename="{name}"; filename*=UTF-8\'\'{quote(name)}',
+        "Cache-Control": "no-store"})
 
 
 @router.post("/code-findings/{fid}/code-fix")

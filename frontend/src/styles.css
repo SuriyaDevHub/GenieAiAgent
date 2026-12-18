@@ -684,10 +684,17 @@ dl.sugg dt { color: var(--muted); font-weight: 600; } dl.sugg dd { margin: 0; ov
 .code-fix { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
 .diff { font-family: Consolas, "Cascadia Mono", monospace; font-size: 12px; background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px;
   padding: 8px 10px; overflow-x: auto; max-height: 420px; margin: 6px 0; white-space: pre; }
-.diff .add { color: #116329; background: #dafbe1; display: inline-block; min-width: 100%; }
-.diff .del { color: #82071e; background: #ffebe9; display: inline-block; min-width: 100%; }
+.diff .add { color: #116329; background: #dafbe1; }
+.diff .del { color: #82071e; background: #ffebe9; }
 .diff .hunk { color: #6639ba; }
+.diff > .diff-lines { display: inline-block; min-width: 100%; }
+.diff .diff-lines > span { display: block; min-height: 1.4em; }
 :root[data-theme="dark"] .diff { background: #0f1430; }
 :root[data-theme="dark"] .diff .add { color: #aff5b4; background: rgba(46,160,67,.18); }
 :root[data-theme="dark"] .diff .del { color: #ffdcd7; background: rgba(248,81,73,.18); }
 :root[data-theme="dark"] .diff .hunk { color: #c7b6ff; }
+
+/* code finding: the Jira text exactly as sent */
+.jira-preview { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line, #e1e4ee); border-radius: 8px; background: var(--soft, #f7f8fc); }
+.jira-preview pre { white-space: pre-wrap; word-break: break-word; max-height: 360px; overflow: auto; margin: 6px 0; font-size: 12px; }
+:root[data-theme="dark"] .jira-preview { background: #171b3a; border-color: #2c3366; }

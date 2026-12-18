@@ -171,3 +171,65 @@ def logs_section(members: list[Member]) -> str:
         lines.append(f"_… and {len(latest) - MAX_LOG_LINES} more incident(s) – see the console._")
     lines.append("_L2 can download the original log file from each incident page in the console._")
     return "\n".join(lines)
+
+
+# ── free text typed by L2 (or written by the AI) going into a ticket ──────────────────────────────────────────────
+_SPECIAL = re.compile(r"([{}\[\]|*_^+?~!#-])")
+_STRONG_CODE = re.compile(
+    r"^\s*@@|^(\+\+\+|---)\s|[;{}]\s*$|=>|^\s*(public|private|protected|internal|static|var|using|namespace|return|if|"
+    r"else|foreach|for|while|try|catch|finally|throw|new)\b.*[;({]|^(\t| {4,})\S")
+_DIFF_LINE = re.compile(r"^[+-](?![+-])")
+CODE_NOTE = "(code omitted – see the code finding in Genie Pulse)"
+
+
+def _blocks(text: str) -> list[list[str]]:
+    out: list[list[str]] = [[]]
+    for ln in str(text or "").replace("\r\n", "\n").split("\n"):
+        if ln.strip():
+            out[-1].append(ln)
+        elif out[-1]:
+            out.append([])
+    return [b for b in out if b]
+
+
+def is_code_block(lines: list[str]) -> bool:
+    """A paragraph that is code or a diff: a strong code signal, or two or more +/- diff lines."""
+    if any(_STRONG_CODE.search(x) for x in lines):
+        return True
+    return sum(bool(_DIFF_LINE.match(x)) for x in lines) >= 2 and any(x.startswith("+") for x in lines)
+
+
+def looks_like_code(text: str) -> bool:
+    return any(is_code_block(b) for b in _blocks(text))
+
+
+def _escape_line(line: str) -> str:
+    """Show a line exactly as typed. A '- ' or '* ' at the start stays a Jira bullet; everything else is escaped."""
+    m = re.match(r"^(\s*[-*]\s+)(.*)$", line)
+    head, rest = (("* ", m.group(2)) if m else ("", line))
+    return head + _SPECIAL.sub(r"\\\1", rest.strip())
+
+
+def text_block(text: str, limit: int = 4000) -> str:
+    """Free text for a Jira description: prose is escaped so Jira shows it as typed; code/diff paragraphs are left out
+    (code never goes to Jira – it stays on the code finding in Genie Pulse)."""
+    out, dropped = [], False
+    for b in _blocks(str(text or "")[:limit]):
+        if is_code_block(b):
+            dropped = True
+            continue
+        out.append("\n".join(_escape_line(x) for x in b))
+    if dropped:
+        out.append(f"_{CODE_NOTE}_")
+    return "\n\n".join(out)
+
+
+def strip_code(text: str) -> str:
+    """The same text without code/diff paragraphs – for the knowledge base."""
+    return "\n\n".join("\n".join(b) for b in _blocks(text) if not is_code_block(b)).strip()
+
+
+def confidence_label(c: float) -> str:
+    c = max(0.0, min(1.0, float(c or 0)))
+    word = "High" if c >= 0.75 else "Medium" if c >= 0.5 else "Low"
+    return f"{word} ({round(c * 100)}%)"

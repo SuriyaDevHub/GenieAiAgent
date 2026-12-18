@@ -105,3 +105,92 @@ def test_code_fix_suggestion_masks_and_never_stores_code(monkeypatch, client):
         assert "code omitted" in rec.prompt and "wb.Sheets" not in rec.prompt
     assert client.get(f"/api/v1/code-findings/{fid}").json()["code_fix"]["confidence"] == 0.7
     client.post("/api/v1/code-fix/settings", json={"enabled": False, "note": "off again"})
+
+
+FIX = {"likely_cause_in_code": "Save() never releases the Excel sheet.", "proposed_change": "Release the sheet in a finally block.",
+       "diff": "--- a/Export.cs\n+++ b/Export.cs\n@@ -9,3 +9,6 @@\n-            wb.Save();\n+            try { wb.Save(); }\n"
+               "+            finally { Marshal.ReleaseComObject(sheet); }\n",
+       "risk": "Low", "tests": ["Run the Fidessa GBM task twice"], "confidence": 0.8, "model": "m", "at": "2026-12-18",
+       "by": "l2", "tokens": 1, "cost_usd": 0.0, "file_name": "Export.cs", "lines_sent": 14, "from_line": 1,
+       "to_line": 14, "code_sha256": "ab" * 32, "redacted": 0}
+
+
+class _Jira:
+    def __init__(self):
+        self.created, self.comments = [], []
+
+    def search_page(self, *a, **k):
+        return {"issues": [], "total": 0}
+
+    def create(self, fields):
+        self.created.append(fields)
+        return "GIAT-900"
+
+    def comment(self, key, body):
+        self.comments.append((key, body))
+
+
+def test_jira_explains_the_accepted_code_fix_in_words_never_the_diff(monkeypatch, client):
+    from genie_ai import code_findings
+    from genie_ai.config import get_settings
+    from genie_ai.db import AuditLog, CodeFinding, KbDocument, session_scope
+    from genie_ai.integrations import jira
+
+    fid = _finding()
+    with session_scope() as s:  # an old draft: the AI diff copied into L2 notes
+        f = s.get(CodeFinding, fid)
+        f.code_fix = dict(FIX)
+        f.l2_cause = "Excel object not released"
+        f.l2_fix = "Release the sheet - see below.\n\nProposed change (AI, not verified):\n" + FIX["diff"]
+    assert code_findings.repair_diff_in_notes() == 1
+    with session_scope() as s:
+        f = s.get(CodeFinding, fid)
+        assert f.l2_fix == "Release the sheet - see below." and f.code_fix["diff"] == FIX["diff"]  # diff kept on the finding
+        assert "@@" not in s.get(KbDocument, f.kb_doc_id).masked_text
+
+    # not accepted yet → the preview leaves the suggestion out
+    p = client.get(f"/api/v1/code-findings/{fid}/jira-preview").json()
+    assert p["code_fix_left_out"] is True and "Suggested fix" not in p["description"]
+    assert "Release the sheet \\- see below." in p["description"]  # escaped: Jira shows it as typed
+
+    r = client.post(f"/api/v1/code-findings/{fid}/code-fix/accept", json={"accept": True}, headers={"X-Requested-With": "genie"})
+    assert r.status_code == 200 and r.json()["code_fix"]["accepted_by"]
+    p = client.get(f"/api/v1/code-findings/{fid}/jira-preview").json()
+    desc = p["description"]
+    for want in ("CF-", "||Likely cause in the code|", "||Suggested fix|Release the sheet in a finally block.|",
+                 "||Confidence|High (80%)|", "||Test before release|"):
+        assert want in desc, want
+    for never in ("@@", "Marshal", "wb.Save", "+++", "http", "90000001"):  # no code, no diff, no link, no user ID
+        assert never not in desc, never
+
+    fake = _Jira()
+    monkeypatch.setattr("genie_ai.connectors.jira.JiraClient", lambda *a, **k: fake)
+    monkeypatch.setattr(jira, "find_by_reference", lambda c, ref: "")
+    monkeypatch.setattr(get_settings(), "jira_enabled", True)
+    out = client.post(f"/api/v1/code-findings/{fid}/jira", headers={"X-Requested-With": "genie"}).json()
+    assert out["jira_key"] == "GIAT-900" and fake.created[0]["description"] == desc
+
+    # accepted again after the ticket exists → one comment, in words
+    client.post(f"/api/v1/code-findings/{fid}/code-fix/accept", json={"accept": True}, headers={"X-Requested-With": "genie"})
+    assert fake.comments and fake.comments[-1][0] == "GIAT-900" and "@@" not in fake.comments[-1][1]
+
+    # the .patch download for the bot team – audited
+    r = client.get(f"/api/v1/code-findings/{fid}/code-fix/patch")
+    assert r.status_code == 200 and "attachment" in r.headers["content-disposition"] and "CF-" in r.headers["content-disposition"]
+    assert r.text.startswith("# Genie Pulse CF-") and "@@ -9,3 +9,6 @@" in r.text
+    with session_scope() as s:
+        assert s.query(AuditLog).filter(AuditLog.action == "code_finding.patch_downloaded").count() == 1
+        doc = s.get(KbDocument, s.get(CodeFinding, fid).kb_doc_id)
+        assert "@@" not in doc.masked_text and f"CF-{fid}" in doc.resolution
+    code_findings.update(fid, "l2", status="ignored")  # take the KB answer out again for the other tests
+
+
+def test_code_in_l2_notes_never_reaches_jira_as_markup():
+    from genie_ai.integrations import jira_format as jf
+
+    t = "Close Excel first - then rerun.\n- step one\n\nwb.Close(true);\nMarshal.ReleaseComObject(wb);"
+    out = jf.text_block(t)
+    assert "Close Excel first \\- then rerun." in out and "* step one" in out
+    assert "wb.Close" not in out and "code omitted" in out
+    assert jf.looks_like_code(t) and not jf.looks_like_code("Use the [ISIN] list - 2 items")
+    assert jf.strip_code(t) == "Close Excel first - then rerun.\n- step one"

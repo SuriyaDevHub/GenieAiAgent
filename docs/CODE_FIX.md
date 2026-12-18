@@ -27,8 +27,38 @@ approval for masked logs. Until a manager switches it on, nothing can be sent.
 3. **Suggest a code fix** (one click, cost shown on the button): the AI gets the masked warning, sample lines, task
    names, the Genie exception glossary and the masked code excerpt with its line numbers. It answers with the likely
    cause in the code, the proposed change, a **unified diff**, the risk and tests to run before release.
-4. The answer is labelled *AI suggestion – not verified*. **Copy diff** for the developers, or **Use as draft in L2
-   notes**. The developers make the change through their normal review.
+4. The answer is labelled *AI suggestion – not verified*. L2 can:
+   - **Accept this suggestion** – only an accepted suggestion is explained in the Jira ticket and the knowledge base
+     (**Withdraw** takes it back). Audited.
+   - **Use as draft in L2 notes** – copies only the *words* (cause and proposed change), never the diff.
+   - **Copy diff** or **Download .patch** (`CF-<n>-<file>.patch`, audited) for the developers.
+   The developers make the change through their normal review.
+
+**What goes to Jira (in words, never code)**
+
+The ticket names the code finding (**CF-n**) so the bot team can open it in Genie Pulse. There is no console link, no
+code and no diff. With an accepted suggestion, *L2 Resolution* gets a table:
+
+| Row | Content |
+|---|---|
+| Likely cause in the code | the AI's explanation |
+| Suggested fix | the proposed change, in words |
+| Confidence | High (≥ 75 %), Medium (≥ 50 %) or Low, with the percentage |
+| Risk / Test before release | from the suggestion |
+| Code looked at | file name and line range |
+| Reviewed by L2 | who accepted it and when |
+
+*L2 RCA* is L2's cause; if L2 left it empty, the accepted likely cause is used (marked as such). If the ticket already
+exists when L2 accepts, one comment with the same table is added – L2's sections are never rewritten.
+**Preview Jira ticket** on the finding shows the exact text before it is raised.
+
+All L2 text going to Jira is made safe first: Jira formatting characters are escaped, so the text shows exactly as
+typed (a line starting with `- ` or `* ` stays a bullet), and any paragraph that is code or a diff is left out with
+*(code omitted – see the code finding in Genie Pulse)*. The console warns when L2 notes look like code. The knowledge
+base gets the same text without code, plus "A code change was proposed – see code finding CF-n".
+
+Notes saved before Dec 2026 with the AI diff in them are cleaned at the next restart (the words stay, the diff stays on
+the finding's suggestion; audited). Tickets already raised are not rewritten.
 
 **What is kept**
 
@@ -37,7 +67,7 @@ approval for masked logs. Until a manager switches it on, nothing can be sent.
 - The AI call record (managers, 90 days) keeps the prompt with the code replaced by
   `<code omitted from this record: N lines a–b, sha256 …>`.
 - The audit log records who asked, the fingerprint, the line count and the tokens.
-- Jira is unchanged: no code or diff goes to Jira.
+- Jira never gets code or the diff – only the explanation in words and the CF ID (see above).
 
 **Guards on every call:** the existing leak gate (personal data), the prompt-injection screen (the code is treated as
 untrusted data) and the L2 share of the daily AI token cap. The answer is masked and dropped if it contains personal

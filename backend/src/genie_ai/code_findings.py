@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 
 from sqlalchemy import func, select
 
@@ -178,8 +179,17 @@ def _sync_kb(s, f: CodeFinding) -> None:
         s.add(imp)
         s.flush()
     what = "Input data warning in the bot log" if kind_of(f) == "data" else "Warning in the bot log"
-    text = (f"Summary: {f.bot}: {f.message}\n{what}: {f.message}\n"
-            f"Root cause: {f.l2_cause or '–'}\nResolution: {f.l2_fix}")
+    from genie_ai.integrations.jira_format import strip_code
+
+    cause = strip_code(f.l2_cause or "") or "–"
+    fix = strip_code(f.l2_fix or "")
+    if (f.code_fix or {}).get("accepted_by"):
+        fix = (fix + "\n" if fix else "") + f"A code change was proposed – see code finding CF-{f.id} in Genie Pulse."
+    if not fix:
+        if doc is not None:
+            doc.included, doc.exclude_reason = False, "code finding fix holds only code"
+        return
+    text = f"Summary: {f.bot}: {f.message}\n{what}: {f.message}\nRoot cause: {cause}\nResolution: {fix}"
     if doc is None:
         doc = KbDocument(import_id=imp.id, jira_key=f.jira_key or f"CF-{f.id}", masked_text=text, text_hash="")
         s.add(doc)
@@ -187,11 +197,161 @@ def _sync_kb(s, f: CodeFinding) -> None:
     doc.summary, doc.masked_text, doc.symptom_text = f"{f.bot}: {f.message}"[:1000], text, f.message
     doc.text_hash = hashlib.sha256(text.encode()).hexdigest()
     doc.est_tokens = max(1, len(text) // 4)
-    doc.root_cause, doc.resolution = f.l2_cause, f.l2_fix
+    doc.root_cause, doc.resolution = (cause if cause != "–" else ""), fix
     doc.tier, doc.fix_source, doc.included, doc.exclude_reason = "A", "reviewer", True, ""
     doc.status, doc.signature = "Fixed" if f.status == "fixed" else "Open", f.signature
     s.flush()
     f.kb_doc_id = doc.id
+
+
+def _fix_table(cf: dict, fid: int) -> str:
+    """The accepted AI code fix, explained in words for the ticket – never the code or the diff."""
+    from genie_ai.integrations import jira_format as jf
+    from genie_ai.integrations.jira import _inline
+
+    where = cf.get("file_name") or "file not named"
+    if cf.get("from_line"):
+        where += f", lines {cf['from_line']}–{cf['to_line']}"
+    rows = [("Likely cause in the code", cf.get("likely_cause_in_code")),
+            ("Suggested fix", cf.get("proposed_change")),
+            ("Confidence", jf.confidence_label(cf.get("confidence", 0))),
+            ("Risk", cf.get("risk")),
+            ("Test before release", "; ".join(cf.get("tests") or [])),
+            ("Code looked at", where),
+            ("Reviewed by L2", f"accepted by {cf.get('accepted_by')} on {str(cf.get('accepted_at', ''))[:10]}")]
+    body = "\n".join(f"||{k}|{_inline(v, 700) if k != 'Confidence' else v}|" for k, v in rows if v)
+    return (f"*Code fix suggestion (AI, reviewed by L2 – not tested):*\n{body}\n"
+            f"The full code change is kept on code finding *CF-{fid}* in Genie Pulse.")
+
+
+def jira_fields(d: dict) -> dict:
+    """The ticket for a code finding: L2's notes and the accepted code fix, explained in words. No code, no diff, no
+    links, no user IDs – the CF ID tells the bot team where to look in Genie Pulse."""
+    from genie_ai.config import get_settings
+    from genie_ai.integrations import jira_format as jf
+
+    st = get_settings()
+    fid = d["id"]
+    cf = d.get("code_fix") or {}
+    accepted = bool(cf.get("accepted_by"))
+    rca = jf.text_block(d["l2_cause"])
+    if accepted and cf.get("likely_cause_in_code") and not rca:
+        rca = jf.text_block(cf["likely_cause_in_code"]) + "\n_(from the AI code fix suggestion, accepted by L2)_"
+    fix = jf.text_block(d["l2_fix"])
+    if accepted:
+        fix = (fix + "\n\n" if fix else "") + _fix_table(cf, fid)
+    sections = {
+        "problem": f"*Code warning (did not stop the run):* {jf_inline(d['message'])}\n\n"
+                   f"{{noformat}}{d['sample']}{{noformat}}\n\nGenie Pulse code finding: *CF-{fid}*",
+        "l1": "None – code warnings are not shown to users.",
+        "users": f"{d['users']} user(s) · {d['runs']} run(s) · {d['occurrences']} occurrence(s) · tasks: "
+                 f"{jf_inline(', '.join(d['tasks']) or '–')}",
+        "logs": f"The logs of each run can be downloaded from code finding CF-{fid} in Genie Pulse.",
+        "l2_rca": rca, "l2_fix": fix,
+    }
+    fields: dict = {"project": {"key": st.jira_project_key}, "issuetype": {"name": st.jira_issue_type},
+                    "summary": jf.summary(d["bot"], d["tasks"][0] if len(d["tasks"]) == 1 else "",
+                                          f"Code warning: {d['message']}"),
+                    "description": jf.render(sections, f"CF-{fid}"), "labels": jf.labels()}
+    for k, v in st.jira_extra_fields.items():
+        fields.setdefault(k, v)
+    if st.jira_components:
+        fields["components"] = [{"name": c} for c in st.jira_components]
+    if st.jira_epic_key:
+        if st.jira_epic_link_field:
+            fields[st.jira_epic_link_field] = st.jira_epic_key
+        else:
+            fields["parent"] = {"key": st.jira_epic_key}
+    return fields
+
+
+def jf_inline(text: str) -> str:
+    from genie_ai.integrations.jira import _inline
+
+    return _inline(text, 500)
+
+
+def jira_preview(fid: int) -> dict:
+    d = get(fid)
+    f = jira_fields(d)
+    cf = d.get("code_fix") or {}
+    return {"summary": f["summary"], "description": f["description"], "labels": f["labels"],
+            "code_fix_left_out": bool(cf) and not cf.get("accepted_by"), "jira_key": d["jira_key"]}
+
+
+def accept_code_fix(fid: int, actor: str, accept: bool = True) -> dict:
+    """L2 accepts (or withdraws) the AI code fix: only an accepted one is explained in the Jira ticket and the KB.
+    If the ticket already exists, one comment explains it there (L2's sections are never rewritten)."""
+    note = ""
+    with session_scope() as s:
+        f = s.get(CodeFinding, fid)
+        if f is None:
+            raise KeyError(fid)
+        if not f.code_fix:
+            raise ValueError("there is no code fix suggestion to accept")
+        cf = dict(f.code_fix)
+        if accept:
+            cf["accepted_by"], cf["accepted_at"] = actor, utcnow().isoformat()
+        else:
+            cf.pop("accepted_by", None)
+            cf.pop("accepted_at", None)
+        f.code_fix = cf  # new dict → the JSON column is saved
+        audit(s, actor, "code_finding.code_fix_accepted" if accept else "code_finding.code_fix_withdrawn",
+              "code_finding", fid, sha256=str(cf.get("code_sha256", ""))[:16])
+        _sync_kb(s, f)
+        key = f.jira_key
+    if accept and key:
+        note = _comment_fix(fid, key, cf)
+    out = get(fid, show_users=True)
+    out["jira_note"] = note
+    return out
+
+
+def _comment_fix(fid: int, key: str, cf: dict) -> str:
+    from genie_ai.config import get_settings
+    from genie_ai.connectors.jira import JiraClient
+
+    if not get_settings().jira_enabled:
+        return f"Jira is switched off – add the explanation to {key} by hand."
+    try:
+        JiraClient().comment(key, "Genie Pulse – code fix suggestion accepted by L2:\n" + _fix_table(cf, fid))
+        return f"Explanation added to {key} as a comment."
+    except Exception as e:  # noqa: BLE001 – the acceptance itself is saved either way
+        log.warning("comment on %s failed: %s", key, type(e).__name__)
+        return f"Accepted, but the comment on {key} failed – add the explanation by hand."
+
+
+def patch_text(fid: int, actor: str) -> tuple[str, str]:
+    """The AI diff as a .patch file for the bot team (L2 / managers; audited)."""
+    with session_scope() as s:
+        f = s.get(CodeFinding, fid)
+        if f is None:
+            raise KeyError(fid)
+        cf = f.code_fix or {}
+        if not cf.get("diff"):
+            raise ValueError("this code fix suggestion has no diff")
+        audit(s, actor, "code_finding.patch_downloaded", "code_finding", fid, sha256=str(cf.get("code_sha256", ""))[:16])
+        state = f"accepted by {cf['accepted_by']}" if cf.get("accepted_by") else "not yet accepted by L2"
+        head = (f"# Genie Pulse CF-{fid} – AI code fix suggestion ({state}); not tested – review before use.\n"
+                f"# Confidence: {cf.get('confidence', 0):.0%} · file: {cf.get('file_name') or 'not named'}\n")
+        stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", (cf.get("file_name") or "code").rsplit(".", 1)[0])[:40]
+        return f"CF-{fid}-{stem}.patch", head + cf["diff"].rstrip("\n") + "\n"
+
+
+LEGACY_DRAFT = "Proposed change (AI, not verified):"
+
+
+def repair_diff_in_notes() -> int:
+    """Before Dec 2026 'Use as draft' copied the AI diff into L2 notes. Keep only the words (the diff is still on the
+    finding's code fix) and refresh the KB answer. Runs at startup; does nothing once repaired."""
+    n = 0
+    with session_scope() as s:
+        for f in s.scalars(select(CodeFinding).where(CodeFinding.l2_fix.contains(LEGACY_DRAFT))):
+            f.l2_fix = f.l2_fix.split(LEGACY_DRAFT, 1)[0].strip()
+            audit(s, "system", "code_finding.repaired", "code_finding", f.id, reason="AI diff removed from L2 notes")
+            _sync_kb(s, f)
+            n += 1
+    return n
 
 
 def raise_jira(fid: int, actor: str) -> dict:
@@ -199,7 +359,6 @@ def raise_jira(fid: int, actor: str) -> dict:
     from genie_ai.config import get_settings
     from genie_ai.connectors.jira import JiraClient
     from genie_ai.integrations import jira
-    from genie_ai.integrations import jira_format as jf
     from genie_ai.integrations.jira import IntegrationError
 
     st = get_settings()
@@ -214,27 +373,7 @@ def raise_jira(fid: int, actor: str) -> dict:
     ref = f"CF-{fid}"
     key = jira.find_by_reference(client, ref)
     if not key:
-        sections = {
-            "problem": f"*Code warning (did not stop the run):* {d['message']}\n\n{{noformat}}{d['sample']}{{noformat}}",
-            "l1": "None – code warnings are not shown to users.",
-            "users": f"{d['users']} user(s) · {d['runs']} run(s) · {d['occurrences']} occurrence(s) · tasks: "
-                     f"{', '.join(d['tasks']) or '–'}",
-            "logs": "See the code finding in the Genie Pulse console (logs can be downloaded there).",
-            "l2_rca": d["l2_cause"], "l2_fix": d["l2_fix"],
-        }
-        fields: dict = {"project": {"key": st.jira_project_key}, "issuetype": {"name": st.jira_issue_type},
-                        "summary": jf.summary(d["bot"], d["tasks"][0] if len(d["tasks"]) == 1 else "",
-                                              f"Code warning: {d['message']}"),
-                        "description": jf.render(sections, ref), "labels": jf.labels()}
-        for k, v in st.jira_extra_fields.items():
-            fields.setdefault(k, v)
-        if st.jira_components:
-            fields["components"] = [{"name": c} for c in st.jira_components]
-        if st.jira_epic_key:
-            if st.jira_epic_link_field:
-                fields[st.jira_epic_link_field] = st.jira_epic_key
-            else:
-                fields["parent"] = {"key": st.jira_epic_key}
+        fields = jira_fields(d)
         key = client.create(fields)
         with session_scope() as s:
             jira.mark_layout(s, key, bot=d["bot"], signature=f"cf-{fid}", summary=fields["summary"])

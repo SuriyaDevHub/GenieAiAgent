@@ -95,7 +95,9 @@ def test_reminder_then_team_notice_for_users_who_do_not_rerun():
     ki_id, a1, a2, b = _issue("KIT_WAIT", "GIAT-903")
     ki_testing.on_jira_testing("GIAT-903", DESC)
     apply_outcome({"run_id": b.run_id, "result": "success", "trigger": "guard"}, actor="guard")
-    ki_testing.tick(now=utcnow() + timedelta(days=2))  # past 1 business day (a weekend at most adds 2 days)
+    from genie_ai.sla import add_business_days
+
+    ki_testing.tick(now=add_business_days(utcnow(), 1) + timedelta(hours=1))  # just past 1 business day, any weekday
     with session_scope() as s:
         reminders = list(s.scalars(select(Notification.targets).where(Notification.kind == "ki_testing_reminder",
                                                                       Notification.ref == "GIAT-903")))

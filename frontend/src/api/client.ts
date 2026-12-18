@@ -25,8 +25,13 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 /** Download the original bot log of an incident (L2 / managers). Keeps the log's own file name; no path is shown. */
-export async function downloadIncidentLog(id: number): Promise<void> {
-  const res = await fetch(`/api/v1/incidents/${id}/log`, { headers: { "X-Requested-With": "genie" }, credentials: "same-origin" });
+export function downloadIncidentLog(id: number): Promise<void> {
+  return downloadFile(`/incidents/${id}/log`, `incident-${id}.log`);
+}
+
+/** Save a file the API returns as an attachment, under the name the server gives. */
+export async function downloadFile(path: string, fallback: string): Promise<void> {
+  const res = await fetch(`/api/v1${path}`, { headers: { "X-Requested-With": "genie" }, credentials: "same-origin" });
   if (res.status === 401) window.dispatchEvent(new Event("genie:signed-out"));
   if (!res.ok) {
     let msg = res.statusText;
@@ -36,7 +41,7 @@ export async function downloadIncidentLog(id: number): Promise<void> {
   const cd = res.headers.get("content-disposition") ?? "";
   const star = /filename\*=UTF-8''([^;]+)/i.exec(cd);
   const plain = /filename="([^"]+)"/i.exec(cd);
-  const name = star ? decodeURIComponent(star[1]) : plain ? plain[1] : `incident-${id}.log`;
+  const name = star ? decodeURIComponent(star[1]) : plain ? plain[1] : fallback;
   const url = URL.createObjectURL(await res.blob());
   const a = document.createElement("a");
   a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
@@ -302,6 +307,18 @@ export interface CodeFix {
   likely_cause_in_code: string; proposed_change: string; diff: string; risk: string; tests: string[]; confidence: number;
   model: string; at: string; by: string; tokens: number; cost_usd: number; file_name: string; lines_sent: number;
   from_line: number; to_line: number; code_sha256: string; redacted: number;
+  accepted_by?: string; accepted_at?: string; // L2 accepted it: only then is it explained in Jira and the KB
+}
+/** What "Raise Jira ticket" would send for a code finding. */
+export interface FindingJiraPreview { summary: string; description: string; labels: string[]; code_fix_left_out: boolean; jira_key: string }
+/** Same rule as the backend: a paragraph with code or a diff in it. Code never goes to Jira. */
+export function looksLikeCode(text: string): boolean {
+  const strong = /^\s*@@|^(\+\+\+|---)\s|[;{}]\s*$|=>|^\s*(public|private|protected|internal|static|var|using|namespace|return|if|else|foreach|for|while|try|catch|finally|throw|new)\b.*[;({]|^(\t| {4,})\S/;
+  return (text || "").split(/\n\s*\n/).some((p) => {
+    const lines = p.split("\n").filter((l) => l.trim());
+    if (lines.some((l) => strong.test(l))) return true;
+    return lines.filter((l) => /^[+-](?![+-])/.test(l)).length >= 2 && lines.some((l) => l.startsWith("+"));
+  });
 }
 export interface CodeCheck {
   ok: boolean; blocked: { line: number; kind: string }[]; lines_sent: number; window: string; from_line: number; to_line: number;

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Dropdown, Field, Input, MessageBar, MessageBarBody, Option, Textarea } from "@fluentui/react-components";
-import { api, CodeCheck, CodeFinding, CodeFindingDetail, CodeFix, CodeFixSettings, L2Suggestion } from "../api/client";
+import { api, downloadFile, FindingJiraPreview, looksLikeCode, CodeCheck, CodeFinding, CodeFindingDetail, CodeFix, CodeFixSettings, L2Suggestion } from "../api/client";
 import { useCan } from "../api/auth";
 import { Empty, ErrorBar, JiraLink, Kpi, Masked } from "./common";
 
@@ -116,6 +116,9 @@ function FindingPage({ id, kind }: { id: number; kind: Kind }) {
   const done = () => { setDraft(null); qc.invalidateQueries({ queryKey: ["code-finding", id] }); qc.invalidateQueries({ queryKey: ["code-findings"] }); };
   const save = useMutation({ mutationFn: (b: object) => api.post<CodeFindingDetail>(`/code-findings/${id}`, b), onSuccess: done });
   const jira = useMutation({ mutationFn: () => api.post<CodeFindingDetail>(`/code-findings/${id}/jira`), onSuccess: done });
+  const [showPreview, setShowPreview] = useState(false);
+  const preview = useQuery({ queryKey: ["code-finding-jira", id], enabled: false, gcTime: 0,
+    queryFn: () => api.get<FindingJiraPreview>(`/code-findings/${id}/jira-preview`) });
   const ask = useMutation({ mutationFn: (force: boolean) => api.post<L2Suggestion>(`/code-findings/${id}/ai-suggestion${force ? "?force=true" : ""}`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["code-finding", id] }) });
   const f = q.data;
@@ -146,6 +149,11 @@ function FindingPage({ id, kind }: { id: number; kind: Kind }) {
         <ErrorBar error={save.error ?? jira.error} />
         <Field label="Cause"><Textarea value={v.l2_cause} onChange={(_, d) => setDraft({ ...v, l2_cause: d.value })} /></Field>
         <Field label={kind === "data" ? "Guidance for the user (what to correct in the input)" : "Fix / workaround"}><Textarea value={v.l2_fix} onChange={(_, d) => setDraft({ ...v, l2_fix: d.value })} /></Field>
+        {kind === "code" && (looksLikeCode(v.l2_cause) || looksLikeCode(v.l2_fix)) && (
+          <MessageBar intent="warning" layout="multiline"><MessageBarBody>
+            <b>This looks like code.</b> Write the cause and fix in words here. Code is left out of the Jira ticket and the
+            knowledge base – keep it in the code fix suggestion below (Accept it, or download the .patch for the bot team).
+          </MessageBarBody></MessageBar>)}
         {kind === "code" && <div className="row">
           <Field label="Fixed in bot version"><Input value={v.fixed_in} onChange={(_, d) => setDraft({ ...v, fixed_in: d.value })} /></Field>
           <Field label="Jira key (raised by hand)"><Input value={v.jira_key} onChange={(_, d) => setDraft({ ...v, jira_key: d.value })} /></Field>
@@ -156,7 +164,18 @@ function FindingPage({ id, kind }: { id: number; kind: Kind }) {
           {f.status !== "fixed" && <Button onClick={() => save.mutate({ status: "fixed" })}>{kind === "data" ? "Mark handled" : "Mark fixed"}</Button>}
           {f.status !== "ignored" && <Button onClick={() => save.mutate({ status: "ignored" })}>Ignore (noise)</Button>}
           {kind === "code" && !f.jira_key && <Button disabled={jira.isPending} onClick={() => jira.mutate()}>{jira.isPending ? "Raising…" : "Raise Jira ticket for the bot team"}</Button>}
+          {kind === "code" && <Button appearance="subtle" disabled={preview.isFetching} onClick={() => (showPreview ? setShowPreview(false) : (setShowPreview(true), void preview.refetch()))}>
+            {showPreview ? "Hide Jira preview" : f.jira_key ? "Show the Jira text" : "Preview Jira ticket"}</Button>}
         </div>
+        {kind === "code" && showPreview && preview.data && (
+          <div className="jira-preview">
+            {draft && <p className="small"><b>Unsaved changes are not in the preview</b> – save the notes first.</p>}
+            {preview.data.code_fix_left_out && <p className="small">The code fix suggestion is <b>not accepted</b>, so it is left out. Accept it below to have it explained in the ticket.</p>}
+            {f.jira_key && <p className="small muted">{f.jira_key} already exists – its L2 sections are not rewritten. Accepting a code fix adds one comment instead.</p>}
+            <p className="small"><b>Summary:</b> {preview.data.summary}</p>
+            <pre className="mono">{preview.data.description}</pre>
+            <p className="muted small">Jira wiki text, exactly as sent. No code, diff, links or user IDs – the bot team finds the code fix through CF-{f.id}.</p>
+          </div>)}
         {f.updated_by && <p className="muted small">Last changed by {f.updated_by}{f.updated_at ? ` · ${when(f.updated_at)}` : ""}</p>}
         {jira.data?.jira_key && <MessageBar intent="success"><MessageBarBody>Raised <JiraLink k={jira.data.jira_key} /> (counts only, no user IDs).</MessageBarBody></MessageBar>}
       </div>
@@ -193,7 +212,7 @@ function FindingPage({ id, kind }: { id: number; kind: Kind }) {
         )}
       </div>
       {kind === "code" && <CodeFixCard id={id} saved={f.code_fix ?? null} aiOn={f.ai_available}
-        onDraft={(c) => setDraft({ ...v, l2_cause: c.likely_cause_in_code, l2_fix: `${c.proposed_change}\n\nProposed change (AI, not verified):\n${c.diff}`.slice(0, 3900) })} />}
+        onDraft={(c) => setDraft({ ...v, l2_cause: c.likely_cause_in_code, l2_fix: c.proposed_change.slice(0, 3900) })} />}
       <div className="card">
         <h3 style={{ marginTop: 0 }}>Recent runs ({f.recent_runs.length})</h3>
         <table className="t"><thead><tr><th>When</th><th>Task</th><th>User</th><th>Times</th><th>Incident</th></tr></thead>
@@ -217,15 +236,18 @@ function CodeFixCard({ id, saved, aiOn, onDraft }: { id: number; saved: CodeFix 
   const [line, setLine] = useState("");
   const [note, setNote] = useState("");
   const [copied, setCopied] = useState(false);
+  const [dlErr, setDlErr] = useState<unknown>(null);
+  const accept = useMutation({ mutationFn: (a: boolean) => api.post<CodeFindingDetail & { jira_note?: string }>(`/code-findings/${id}/code-fix/accept`, { accept: a }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["code-finding", id] }); qc.invalidateQueries({ queryKey: ["code-finding-jira", id] }); } });
   const body = () => ({ code, file_name: file.trim(), line: line.trim() ? Number(line) : null });
   const check = useMutation({ mutationFn: () => api.post<CodeCheck>(`/code-findings/${id}/code-fix/check`, body()) });
   const ask = useMutation({ mutationFn: () => api.post<CodeFix>(`/code-findings/${id}/code-fix`, body()),
-    onSuccess: () => { setCode(""); check.reset(); qc.invalidateQueries({ queryKey: ["code-finding", id] }); } });
+    onSuccess: () => { setCode(""); check.reset(); accept.reset(); qc.invalidateQueries({ queryKey: ["code-finding", id] }); } });
   const sw = useMutation({ mutationFn: (enabled: boolean) => api.post<CodeFixSettings>("/code-fix/settings", { enabled, note }),
     onSuccess: () => { setNote(""); qc.invalidateQueries({ queryKey: ["code-fix-settings"] }); } });
   const on = !!cfg.data?.enabled;
   const c = check.data;
-  const fix = ask.data ?? saved;
+  const fix = saved ?? ask.data; // the saved one is refreshed after asking and after accepting
   const edited = () => { check.reset(); ask.reset(); };
   return (
     <div className="card">
@@ -249,7 +271,7 @@ function CodeFixCard({ id, saved, aiOn, onDraft }: { id: number; saved: CodeFix 
             {on ? "Switch off" : "Switch on"}</Button>
           {on && <span className="muted small">On · {cfg.data.note} · by {cfg.data.changed_by}</span>}
         </div>)}
-      <ErrorBar error={sw.error ?? check.error ?? ask.error} />
+      <ErrorBar error={sw.error ?? check.error ?? ask.error ?? accept.error ?? dlErr} />
       {on && <>
         <div className="row" style={{ alignItems: "flex-end" }}>
           <Field label="File name (optional)"><Input value={file} placeholder="Export.cs" onChange={(_, d) => { setFile(d.value); edited(); }} /></Field>
@@ -285,12 +307,24 @@ function CodeFixCard({ id, saved, aiOn, onDraft }: { id: number; saved: CodeFix 
             <div className="row" style={{ justifyContent: "space-between" }}><b>Diff</b>
               <Button size="small" onClick={() => { try { void navigator.clipboard.writeText(fix.diff); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* ignore */ } }}>
                 {copied ? "Copied" : "Copy diff"}</Button></div>
-            <pre className="diff">{fix.diff.split("\n").map((l, x) => (
-              <span key={x} className={l.startsWith("+") && !l.startsWith("+++") ? "add" : l.startsWith("-") && !l.startsWith("---") ? "del" : l.startsWith("@@") ? "hunk" : ""}>{l}{"\n"}</span>))}</pre>
+            <pre className="diff"><span className="diff-lines">{fix.diff.replace(/\n$/, "").split("\n").map((l, x) => (
+              <span key={x} className={l.startsWith("+") && !l.startsWith("+++") ? "add" : l.startsWith("-") && !l.startsWith("---") ? "del" : l.startsWith("@@") ? "hunk" : ""}>{l}</span>))}</span></pre>
           </> : <p className="muted small">No diff – the excerpt did not show the cause; see the proposed change for where to look.</p>}
           <p className="muted small">Confidence {Math.round(fix.confidence * 100)}% · {fix.file_name || "file not named"} lines {fix.from_line}–{fix.to_line} ·
             {" "}{fix.model} · {fix.tokens} tokens · ${fix.cost_usd.toFixed(4)} · {when(fix.at)} · asked by {fix.by}</p>
-          <Button onClick={() => onDraft(fix)}>Use as draft in L2 notes</Button>
+          <div className="row" style={{ marginTop: 6 }}>
+            {fix.accepted_by
+              ? <><Badge appearance="tint" color="success">Accepted by {fix.accepted_by}{fix.accepted_at ? ` · ${when(fix.accepted_at)}` : ""}</Badge>
+                  <Button size="small" appearance="subtle" disabled={accept.isPending} onClick={() => accept.mutate(false)}>Withdraw</Button></>
+              : <Button appearance="primary" disabled={accept.isPending} onClick={() => accept.mutate(true)}>
+                  {accept.isPending ? "Saving…" : "Accept this suggestion"}</Button>}
+            <Button onClick={() => onDraft(fix)}>Use as draft in L2 notes</Button>
+            {fix.diff && <Button onClick={() => { setDlErr(null); downloadFile(`/code-findings/${id}/code-fix/patch`, `CF-${id}.patch`).catch(setDlErr); }}>Download .patch</Button>}
+          </div>
+          <p className="muted small">Accepting puts the cause, the suggested fix, the risk, the tests and the confidence – in words –
+            into the Jira ticket (or one comment if the ticket exists) and the knowledge base. The code and the diff never go to Jira:
+            the bot team gets them from CF-{id} here or as the .patch file. “Use as draft” copies only the words into L2 notes.</p>
+          {accept.data?.jira_note && <MessageBar intent="info"><MessageBarBody>{accept.data.jira_note}</MessageBarBody></MessageBar>}
         </div>)}
     </div>
   );

@@ -59,6 +59,12 @@ async def lifespan(_: FastAPI):
         repair_missed_regressions()
     except Exception:  # noqa: BLE001 – a repair must never stop the service
         pass
+    try:  # AI diffs copied into L2 notes before Dec 2026 – keep the words only
+        from genie_ai.code_findings import repair_diff_in_notes
+
+        repair_diff_in_notes()
+    except Exception:  # noqa: BLE001 – a repair must never stop the service
+        pass
     secrets.restore_login_psid()  # login_user PSID mode: reuse the newest active console session after a restart
     load_active_index()
     get_knowledge(settings)  # fail fast on a broken rules.yaml
