@@ -60,7 +60,8 @@ def _apply_outcome(doc: dict, actor: str = "guard") -> int | None:
             inc.state = {"success": "RESOLVED", "failed": "FIX_FAILED"}.get(result, inc.state)
         elif result == "failed" and lifecycle.reopen_allowed(inc):  # closed by hand too early: the advice did not work
             inc.state, inc.closed_reason, inc.closed_at = "FIX_FAILED", "", None
-        if doc.get("test"):  # a rerun log uploaded by a tester: never counts towards answers or AI suggestions
+        if doc.get("test") or (inc.evidence or {}).get("simulated"):  # a tester's rerun log, or the GenieGuard
+            # simulator: never counts towards answers or AI suggestions
             audit(s, actor, "incident.outcome", "incident", inc.id, result=result, trigger=inc.outcome["trigger"])
             return inc.id
         lifecycle.track_answer(s, inc, result)
@@ -84,7 +85,8 @@ def mark_parent_failed(parent_run_id: str) -> None:
 
         if inc is not None and (inc.state in ("DIAGNOSED", "AWAITING_RERUN") or lifecycle.reopen_allowed(inc)):
             inc.state, inc.closed_reason, inc.closed_at = "FIX_FAILED", "", None
-            lifecycle.track_answer(s, inc, "failed")
+            if not (inc.evidence or {}).get("simulated"):
+                lifecycle.track_answer(s, inc, "failed")
 
 
 def create_ticket_request(run_id: str, *, source: str, user_id: str = "", comments: str = "",

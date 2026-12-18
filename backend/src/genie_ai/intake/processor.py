@@ -142,6 +142,7 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
         failure_type=failure_type,
         parent_run_id=_str(meta, "parent_run_id", 64) or None,
         user_id=_str(meta, "user_id", 100),
+        simulated=bool(meta.get("simulated")),
         write_step_reached=bool(meta.get("write_step_reached")) or bool(run and run.write_step_reached),
         last_step=masker.mask(_str(meta, "last_step", 500)).text if meta.get("last_step") else (run.last_step if run else ""),
         signature=primary.signature if primary else "",

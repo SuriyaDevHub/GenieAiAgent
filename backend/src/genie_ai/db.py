@@ -188,6 +188,9 @@ class Run(Base):
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
+DEMO_RESET_REASON = "Live demo reset"  # closed by Admin → Live demo → Reset; never counted as real history
+
+
 class Incident(Base):
     __tablename__ = "incidents"
 

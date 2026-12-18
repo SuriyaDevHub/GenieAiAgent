@@ -1,58 +1,124 @@
-# Genie Pulse POC – end-to-end demo with the GenieGuard simulator
+# Genie Pulse POC – live end-to-end demo
 
-This runs the complete flow from a user's PC to L2 and back, with the Python GenieGuard simulator
-(`tools/genieguard_sim`) standing in for the real GenieGuard. Allow about 30 minutes.
+The demo runs in the console: **Admin → Live demo** (managers, DEV or UAT only). Three users' PCs are played in
+real time against this Genie Pulse:
+
+- each PC writes a bot log, and its GenieGuard uploads the failure to the S3 mailbox (`incidents/incoming/…`);
+- Genie Pulse's poller picks it up, diagnoses it and writes the answer back (`incidents/status/…`);
+- the PC window shows that answer, the user's choice (Rerun / Raise ticket / Close) goes back through S3;
+- Jira and e-mail are the real ones. **You move the Jira ticket in gojira yourself** – Genie Pulse never changes a
+  ticket's status.
+
+Nothing is faked on the Genie Pulse side: the incidents, known issues, outages, tickets and e-mails are created by the
+normal code. Every simulated incident carries a **Simulated** badge and never counts as proof that an answer works.
+
+| User | Employee no. (fake) | Task |
+|---|---|---|
+| Asha | 90000101 | DMDS Bond Set-up |
+| Ben | 90000102 | DMDS Bond Set-up |
+| Chen | 90000103 | Warrants Recon |
+
+Allow 25–30 minutes for all four acts.
 
 ## Before the demo
 
-1. **Use DEV or UAT** with a fresh database, so the numbers on Home start from zero.
-   The simulator refuses PROD and the pilot.
-2. **Admin → Pilot control → Live.** In shadow mode users see nothing, so the popup would stay empty.
-   (`--ignore-shadow` shows it anyway, for a quick check.)
-3. **Make sure Genie Pulse reads the mailbox.** Either:
-   - the service runs with `GENIE_INTAKE_ENABLED=true` (the poller checks every few seconds), or
-   - add `--poll-here` to every simulator command.
-4. **Check write access.** The service bucket's keys must be able to write `incidents/` and `status/`.
-   Run `sim.py run file-locked --auto` once: if it can't write, it says so straight away.
-5. **For steps 5–6, Jira must be connected**, with a test project.
-6. Open the console on **Home** next to the terminal.
+1. **DEV or UAT.** The page refuses PROD and the pilot.
+2. **Admin → Pilot control → Live.** In shadow mode the PCs get no answer (the page warns you).
+3. **The service bucket keys can write `incidents/` and `status/`.** Play Act 1 once beforehand: if it can't write,
+   Asha's window shows the error.
+4. **Jira connected** with the test project (needed for Act 3 and the regression in Act 4).
+5. **Reading the mailbox:** if the background poller is off (`GENIE_INTAKE_ENABLED=false`), the page hands each upload
+   over by itself – the status bar says "Poller off – the demo hands files over". Nothing to set.
+6. Click **Reset demo** to start from a clean session (see *Start again*).
 
-Start the demo from the `backend` folder:
+Put the browser full screen. The page has three columns: the act card on top, the three PC windows, and on the right
+**What Genie Pulse did** (live checks, each linked to the console page) and **Follow a user**.
 
-```powershell
-.venv\Scripts\python ..\tools\genieguard_sim\sim.py demo
-```
+## The four acts
 
-It pauses where you need to click in the console. Press Enter to go on.
+### Act 1 · I can fix it myself (Asha) – 3 min
 
-## The story
+**Click** *Start – Asha*. Her window shows the log lines, then "Checking the problem…", then the answer.
 
-| Step | What the simulator does | What the audience sees in Genie Pulse |
-|---|---|---|
-| 1 · Clean run | A normal run; nothing is uploaded | Nothing. GenieGuard only reports failures |
-| 2 · File left open | Excel input file locked → upload → popup → user reruns, it works | Incident answered by a **rule** in seconds; after the rerun it's **Resolved**. Home: "Resolved by L1" +1 |
-| 3 · Bad input data | Run finishes, one bond fails; `[WARNING] [DATA]` lines | Incident marked **Partly completed** with **Input data warnings** |
-| 4 · Pricing API down | 4 users fail at once with HTTP 503 | **Systems & outages → Pricing API** opens. Users are told "not a bot problem". The next run is held back by the pre-flight check |
-| ⏸ | | Close the outage in the console |
-| 5 · Bot defect | The same NullReferenceException for 3 users in 2 tasks | **One known issue** with a "Why these runs are grouped" section. Confirm it and **Raise Jira**: one ticket, users per bot and task |
-| ⏸ | | In Jira: fill in L2 RCA and L2 Resolution, move to **In Testing**. Click **Check Jira now** |
-| Reruns | GenieGuard shows each of the 3 users "A fix is ready – please run the task again"; they rerun and all work | One email per user ("fixed – please rerun", preview only in DEV). Then the team email: **all reruns OK – move the ticket to Done** |
-| ⏸ | | Move the ticket to Done (Genie Pulse never changes ticket statuses) |
-| 6 · Regression | The same defect comes back | Flagged as a **regression**; the Genie team is emailed; L2 chooses Reopen or New linked ticket |
-| 7 · Hang | No log line for 30 seconds | GenieGuard stops the bot; incident with failure type **HANG** |
-| 8 · Code warning | `[WARNING]` in a catch block, run completes; written to `BOT_LOG/IM_SIM/` | **Log intake → Fetch logs → GenieGuard simulator → Scan → Process**. A **code finding** appears; no incident |
-| 9 · Unknown error | An exception no rule knows | **AI** answer (if the AI platform is connected), shown to L2 as "AI suggestion – not checked yet" |
-| 10 · Rerun fails | The user reruns and it fails again | Incident back in **My Work** as "Rerun failed" |
-| 11 · Unattended | Overnight run, no one at the PC | No popup; a ticket request is created automatically |
+**Say:** "No IT ticket: Asha gets a plain answer on her own PC within seconds – close the file in Excel and run it
+again."
 
-End on **Home**: KPIs, the pipeline and "Recommended actions" now reflect the demo.
+**Click** *Rerun*. The clean run goes back through S3 and the incident resolves itself.
+
+**Point at:** the checklist (answered by a rule, rerun worked, incident resolved) and **Follow a user → Asha**:
+upload → incident → answer → rerun → resolved, with her employee number all the way through.
+
+### Act 2 · It's not the bot (all three) – 5 min
+
+**Click** *Start – Asha, Ben, Chen*. The three users fail with HTTP 503 from the Pricing API, a few seconds apart.
+
+**Say:** "Three failures, one cause. Genie Pulse opens one outage instead of three bot tickets, and tells the users
+it's not a bot problem."
+
+**Click** *Start the task* on Asha's window: GenieGuard checks the systems first and holds the run back ("Pricing API
+is down – wait or run anyway").
+
+**Then** open the outage from the checklist link and click **Mark recovered**. Within a few seconds
+each window changes to **"Pricing API is back"** with a Rerun button.
+
+### Act 3 · One problem, one ticket (all three) – 10 min
+
+The outage from Act 2 must be closed first, or GenieGuard holds these runs back.
+
+**Click** *Start – Asha, Ben, Chen*. The same bot defect hits all three users in two tasks.
+
+**Say:** "Genie Pulse groups the three failures into one known issue. The users are told there's nothing for them to
+do – support already knows."
+
+1. **Click** the checklist link *Grouped into one known issue* → **Confirm and raise ticket**. One ticket, with the
+   users counted per bot and task (no names or IDs in Jira).
+2. **In gojira:** fill in *L2 RCA* and *L2 Resolution* and move the ticket to **In Testing**.
+3. Back on the Live demo, **click** *Check Jira now* in the checklist (otherwise it's picked up at the next Jira check).
+4. Each window changes to **"A fix is ready – please run the task again"**. The users' e-mails appear under
+   *E-mails* (preview only in DEV).
+5. **Click** *Rerun* on each window. When all three pass, the team gets the e-mail **"All reruns OK – move the ticket
+   to Done"** with the rerun numbers.
+6. **In gojira:** move the ticket to **Done**, then *Check Jira now*.
+
+**Say:** "One ticket for three users, tested by the people who had the problem. Genie Pulse asks the team to close
+it – it never moves the ticket itself."
+
+### Act 4 · Safety nets – 5 min
+
+**Click** *Start – Ben, Asha, Chen*. Three things happen at once:
+
+- **Ben – hang:** his bot writes nothing for 30 seconds (countdown in the window). GenieGuard stops it and it's
+  reported as **HANG**.
+- **Asha – unattended:** an overnight run, nobody at the PC. No window; a ticket request is created automatically.
+- **Chen – regression:** the defect from Act 3 comes back. It's flagged as a **regression** and the Genie team is
+  e-mailed. L2 decides on the known issue: *Reopen* (comment only) or *New linked ticket*.
+
+### Extras (optional)
+
+- **Asha – bad input data:** the run finishes, one bond fails with `[WARNING] [DATA]` lines – marked **Partly
+  completed** with input data warnings.
+- **Ben – unknown error:** no rule knows it; the **AI** suggests an answer (if the AI platform is connected), labelled
+  "AI suggestion – not checked yet" for L2.
+
+End on the **Command Centre**: KPIs, pipeline and Recommended actions now reflect the demo.
+
+## Start again
+
+**Reset demo** (top of the page, waits until every PC is idle):
+
+- closes the open simulated incidents, dismisses known issues made only of simulated runs, and closes outages
+  caused only by simulated runs;
+- deletes the simulator's S3 files and starts a new session, so the checklist starts from zero;
+- never touches real incidents, known issues or outages, and deletes nothing from the database (it's audited);
+- Jira tickets raised during the demo stay in gojira – close them there.
+
+Runs closed by a reset never count as history, and simulated runs are never counted together with real runs when
+Genie Pulse looks for an outage – a demo can't make a real user's failure look like an outage.
 
 ## Tips
 
-- **After moving a ticket to In Testing by hand:** `sim.py fixes` plays what GenieGuard does at the next start – every
-  affected user sees "A fix is ready" and reruns.
-- **Replay one step:** `sim.py demo --only 4`, or `sim.py run outage`.
-- **Faster:** `--speed 0` writes the logs instantly; `--hang 5` shortens the hang.
-- **No popup available** (no tkinter, or a server session): add `--auto`.
-- **Start again:** `sim.py cleanup` removes the simulator's S3 files. For empty numbers, use a fresh DEV database.
-- **Every simulated incident has a "Simulated" badge**, so it can't be mistaken for a real one.
+- **A step looks stuck:** check the status bar – Pilot must be *Live*; Jira and Mail show their connection state.
+- **Answers come slowly:** with the background poller on, Genie Pulse checks the mailbox every few seconds; that's
+  the real speed.
+- **Showing GenieGuard on a real PC:** the command-line simulator with the Windows popup is still there –
+  `.venv\Scripts\python ..\tools\genieguard_sim\sim.py run file-locked` (see `tools/genieguard_sim/README.md`).

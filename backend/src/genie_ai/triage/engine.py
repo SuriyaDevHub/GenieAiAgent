@@ -17,10 +17,19 @@ import re
 from dataclasses import asdict, dataclass, field
 from datetime import timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from genie_ai.config import Settings
-from genie_ai.db import DependencyIncident, Incident, Run, TokenUsage, VerifiedAnswer, session_scope, utcnow
+from genie_ai.db import (
+    DEMO_RESET_REASON,
+    DependencyIncident,
+    Incident,
+    Run,
+    TokenUsage,
+    VerifiedAnswer,
+    session_scope,
+    utcnow,
+)
 from genie_ai.masking.masker import LeakBlocked
 from genie_ai.triage.knowledge import CATEGORIES, Dependency, Knowledge, Rule
 from genie_ai.triage.llm import BudgetExceeded, LlmClient
@@ -103,6 +112,7 @@ class TriageInput:
     other_errors: list[dict] = field(default_factory=list)
     affected_items: list[str] = field(default_factory=list)
     occurrences: int = 0
+    simulated: bool = False  # GenieGuard simulator run (DEV/UAT demo): never mixed with real runs
     raw_error_text: str = ""  # UNMASKED – only for dependency evidence, never stored or sent
 
 
@@ -313,23 +323,22 @@ class TriageEngine:
         return new_id
 
     def _correlation(self, inp: TriageInput) -> tuple[int, int]:
-        """Failures with the same bot + signature in the window, counting this run."""
+        """Failures with the same bot + signature in the window, counting this run. Simulated (demo) runs only count
+        with simulated runs and real runs with real runs, and runs closed by a Live demo reset never count – a demo
+        must never make a real user's run look like an outage."""
         if not inp.signature:
             return 1, 1
         since = utcnow() - timedelta(minutes=self.s.correlation_window_min)
         with session_scope() as s:
-            q = (select(func.count(Incident.id), func.count(func.distinct(Run.user_id)))
-                 .join(Run, Run.run_id == Incident.run_id)
-                 .where(Incident.bot == inp.bot, Incident.signature == inp.signature, Incident.created_at >= since,
-                        Run.origin != "replay"))
-            n, users = s.execute(q).one()
-            user_known = bool(inp.user_id) and bool(s.scalar(
-                select(func.count(Incident.id)).join(Run, Run.run_id == Incident.run_id).where(
-                    Incident.bot == inp.bot, Incident.signature == inp.signature, Incident.created_at >= since,
-                    Run.user_id == inp.user_id, Run.origin != "replay")))
-        return int(n) + 1, int(users) + (0 if user_known or not inp.user_id else 1)
+            rows = s.execute(select(Run.user_id, Incident.evidence, Incident.closed_reason)
+                             .join(Run, Run.run_id == Incident.run_id)
+                             .where(Incident.bot == inp.bot, Incident.signature == inp.signature,
+                                    Incident.created_at >= since, Run.origin != "replay")).all()
+        rows = [r for r in rows if r.closed_reason != DEMO_RESET_REASON
+                and bool((r.evidence or {}).get("simulated")) == inp.simulated]
+        users = {r.user_id for r in rows if r.user_id}
+        return len(rows) + 1, len(users) + (0 if not inp.user_id or inp.user_id in users else 1)
 
-    # ── 2. verified answer cache ─────────────────────────────────────────────────────
     def _verified(self, inp: TriageInput) -> Decision | None:
         if not inp.signature:
             return None

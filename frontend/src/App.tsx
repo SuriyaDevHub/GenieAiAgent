@@ -26,6 +26,7 @@ import PilotControl from "./pages/PilotControl";
 import Users from "./pages/Users";
 import Bots from "./pages/Bots";
 import FetchLogs from "./pages/FetchLogs";
+import LiveDemo from "./pages/LiveDemo";
 import UsageCost from "./pages/UsageCost";
 import UserWording from "./pages/UserWording";
 import Rules from "./pages/Rules";
@@ -88,7 +89,8 @@ const SECTIONS: Section[] = [
   { group: "Run the service", path: "/admin", label: "Admin", icon: <Settings24Regular />, purpose: "Connections, e-mails, users, data, the pilot switches and how this instance is set up.",
     tabs: [{ path: "/admin/integrations", label: "Integrations", min: "admin" }, { path: "/admin/emails", label: "Email templates", min: "admin" },
            { path: "/admin/users", label: "Users", min: "manager" }, { path: "/admin/database", label: "Database", min: "manager" },
-           { path: "/admin/platform", label: "Platform settings", min: "manager" }, { path: "/admin/pilot", label: "Pilot control", min: "manager" }] },
+           { path: "/admin/platform", label: "Platform settings", min: "manager" }, { path: "/admin/pilot", label: "Pilot control", min: "manager" },
+           { path: "/admin/demo", label: "Live demo", min: "manager" }] },
 ];
 const MIN_ROLE: Record<string, Role> = Object.fromEntries(SECTIONS.flatMap((s) => s.tabs.map((t) => [t.path, t.min])));
 const firstTab = (s: Section, role: Role) => s.tabs.find((t) => atLeast(role, t.min));
@@ -291,6 +293,7 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
             <Route path="/admin/database" element={page("/admin/database", <DbBrowser />)} />
             <Route path="/admin/platform" element={page("/admin/platform", <Platform />)} />
             <Route path="/admin/pilot" element={page("/admin/pilot", <PilotControl />)} />
+            <Route path="/admin/demo" element={page("/admin/demo", <LiveDemo />)} />
           </Route>
           <Route path="*" element={<Placeholder title="Not found" />} />
         </Routes>

@@ -79,4 +79,5 @@ cd backend
 | 10 | rerun-fails | The rerun fails again → back to L2 |
 | 11 | unattended | No window; a ticket is requested automatically |
 
-The full walk-through for the management demo is in `docs/POC_DEMO.md`.
+The management demo now runs in the browser: **Admin → Live demo** (see `docs/POC_DEMO.md`). It uses the same simulator
+code (`backend/src/genie_ai/sim`); this command line stays for showing the Windows popup on a real PC.
