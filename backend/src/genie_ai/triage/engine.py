@@ -53,9 +53,9 @@ DEFAULT_STEPS = {
     "ACCESS": ["Check you can log in to the application yourself", "Reset your password or ask for access if needed",
                "Rerun the task"],
     "DATA": ["Check the input file for missing or wrong values", "Fix the file and rerun the task"],
-    "BOT_DEFECT": ["Nothing to do – Genie support has already been told automatically",
+    "BOT_DEFECT": ["Nothing to do on your side – the bot needs a fix from Genie support",
                    "Don't run this task again until you get the email saying it is fixed"],
-    "UNKNOWN": ["Nothing to do – Genie support has already been told automatically"],
+    "UNKNOWN": ["Nothing to do on your side – Genie support needs to find the cause"],
 }
 # a declared / detected outage: the user waits for the "back" email (they are told when it ends)
 OUTAGE_STEPS = ["Nothing to do – Genie support already knows this system is down",

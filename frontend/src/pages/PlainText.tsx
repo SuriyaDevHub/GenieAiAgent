@@ -106,7 +106,7 @@ export function UserTextEditor({ message, steps, onChange, sourceText = "", cate
       <RewriteButton text={sourceText || [message, ...lines(stepText)].join("\n")} category={category} refKey={refKey}
         onResult={(m, s) => { setStepText(s.join("\n")); onChange(m, s); }} />
       <UserPreview view={{ what: message, who: ownerText(category), steps: lines(stepText),
-        next: next || "Rerun the task. If it fails again, Genie support is told automatically." }} />
+        next: next || "Rerun the task. If it fails again, you can raise a ticket from this window." }} />
     </div>
   );
 }

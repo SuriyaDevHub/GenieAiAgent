@@ -55,7 +55,7 @@ export default function UserWording() {
                   </tr>
                   {open === k && <tr><td colSpan={4}>
                     <UserPreview view={{ what: it.message, who: it.who, steps: it.steps,
-                      next: "Rerun the task. If it fails again, Genie support is told automatically." }} />
+                      next: "Rerun the task. If it fails again, you can raise a ticket from this window." }} />
                   </td></tr>}
                 </Fragment>
               );

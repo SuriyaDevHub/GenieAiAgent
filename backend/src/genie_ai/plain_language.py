@@ -238,14 +238,56 @@ def next_text(*, category: str, source: str, rerun_safe: bool, write_step: bool,
     if source == "dependency":  # a declared outage: users are emailed when it ends
         return "No need to raise a ticket. You will be told when the system is back – then rerun the task."
     if category == "EXTERNAL_DEPENDENCY":
-        return "Rerun the task a little later. If it fails again, Genie support is told automatically."
+        return "Rerun the task a little later. If it fails again, you can raise a ticket from this window."
     if write_step:
         return ("Some records may already have been created. Check them before you rerun, "
                 "or ask Genie support to check for you.")
     if category in ("BOT_DEFECT", "UNKNOWN") or ticket:
         return ("Genie support is looking into it. You will get an email when it is fixed. "
                 "Want to add something, like how urgent it is? Raise a ticket and add a comment – this is optional.")
-    return "Rerun the task. If it fails again, Genie support is told automatically."
+    return "Rerun the task. If it fails again, you can raise a ticket from this window."
+
+
+SUPPORT_CATEGORIES = ("BOT_DEFECT", "UNKNOWN")  # only Genie support can fix these
+DONT_RUN = "Don't run this task again until you get the email saying it is fixed"
+_TOLD = ("raised", "linked", "already_on", "requested")
+_DEFAULT_STARTS = ("Nothing to do", "Click Raise ticket", "Click Add me", "")
+
+
+def ticket_aware(doc: dict) -> dict:
+    """Steps and "what happens next" must match the real ticket state – never "Genie support has been told" or
+    "you will get an email" before there is a ticket the user is on. Our own default steps are rewritten; L2's
+    workaround steps are kept. Changes `doc` in place and returns it."""
+    cat, t = doc.get("category", "UNKNOWN"), dict(doc.get("ticket") or {})
+    if cat not in SUPPORT_CATEGORIES or doc.get("source") == "dependency" or doc.get("state") == "FIX_READY" \
+            or doc.get("known_issue", {}).get("testing"):
+        return doc
+    key, state = t.get("key") or "", t.get("state") or ""
+    defect = cat == "BOT_DEFECT"
+    if state in _TOLD or t.get("auto_submit"):
+        first = (f"Nothing to do – Genie support has your ticket {key}" if key and state != "requested" else
+                 "Nothing to do – a ticket has been raised for Genie support")
+        nxt = "You will get an email when it is fixed." + (" You can keep running your other tasks." if defect else "")
+    elif state == "already_raised" and key:
+        first = f"Click Add me to {key} – that is all you need to do"
+        nxt = (f"Genie support is already working on {key}. Once you are added, you will get an email when it is "
+               "fixed.")
+    else:
+        first = ("Click Raise ticket so Genie support fixes the bot and emails you when it is done" if defect else
+                 "Click Raise ticket so Genie support can find the cause and email you when it is fixed")
+        nxt = ("Genie support can see this failure, but a ticket is what gets it "
+               + ("fixed" if defect else "looked into") + " and gets you an email when it is done. "
+               "You can add how urgent it is when you raise it.")
+    steps = list(doc.get("user_steps") or [])
+    if not steps or str(steps[0]).startswith(_DEFAULT_STARTS[:3]):
+        doc.setdefault("answer_steps", list(doc.get("user_steps") or []))  # the general answer, for learning
+        steps = [first] + ([DONT_RUN] if defect else [])
+    doc["user_steps"] = steps[:MAX_STEPS]
+    view = dict(doc.get("user_view") or {})
+    if view:
+        view["steps"], view["next"] = doc["user_steps"], nxt
+        doc["user_view"] = view
+    return doc
 
 
 def user_view(d: dict, *, write_step: bool = False) -> dict:

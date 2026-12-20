@@ -425,7 +425,7 @@ def draft_rule(inc, answer: dict | None = None) -> dict:
 
 
 # ── plain-language wording of the built-in texts (once per text version) ───────────────
-TEXTS_KEY = "knowledge_texts_v3"  # bump when the YAML user texts are reworded
+TEXTS_KEY = "knowledge_texts_v4"  # bump when the YAML user texts are reworded
 
 
 def refresh_unedited_texts(settings: Settings) -> int:

@@ -1310,9 +1310,10 @@ def l1_answers(incs: list[Incident]) -> list[dict]:
     groups: dict[tuple, dict] = {}
     for i in incs:
         d = i.decision or {}
-        key = (i.category, d.get("title", ""), tuple(d.get("user_steps") or []))
+        steps = list(d.get("answer_steps") or d.get("user_steps") or [])  # the general answer, not the ticket wording
+        key = (i.category, d.get("title", ""), tuple(steps))
         g = groups.setdefault(key, {"category": i.category, "source": i.source, "title": d.get("title", ""),
-                                    "message": d.get("message", ""), "user_steps": list(d.get("user_steps") or []),
+                                    "message": d.get("message", ""), "user_steps": steps,
                                     "rerun_safe": bool(d.get("rerun_safe")), "runs": 0, "incident_id": i.id,
                                     "signatures": set(), "reviewed": {"correct": 0, "wrong": 0}})
         g["runs"] += 1

@@ -68,7 +68,7 @@ def reusable_answer(signature: str) -> dict | None:
         if not d.get("message"):
             return None
         return {"incident_id": origin.id, "category": origin.category, "title": d.get("title", ""),
-                "message": d.get("message", ""), "user_steps": list(d.get("user_steps") or [])[:3],
+                "message": d.get("message", ""), "user_steps": list(d.get("answer_steps") or d.get("user_steps") or [])[:3],
                 "technical_summary": d.get("technical_summary", ""), "confidence": origin.confidence,
                 "kb_key": d.get("kb_key", ""),
                 "proven": sum(1 for i in rows if (i.outcome or {}).get("result") == "success")}
@@ -121,7 +121,7 @@ def suggest_from_success(s, inc: Incident) -> None:
         return
     d = inc.decision or {}
     answer = {"category": inc.category, "title": d.get("title", ""), "message": d.get("message", ""),
-              "user_steps": list(d.get("user_steps") or [])[:3], "technical_summary": d.get("technical_summary", "")}
+              "user_steps": list(d.get("answer_steps") or d.get("user_steps") or [])[:3], "technical_summary": d.get("technical_summary", "")}
     if not answer["message"] or _leak(answer["title"], answer["message"], *answer["user_steps"]):
         return
     draft = rules_store.draft_rule(inc, answer)

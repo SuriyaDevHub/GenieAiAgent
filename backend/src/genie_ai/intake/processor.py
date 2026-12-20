@@ -309,6 +309,9 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
 
             events.unattended_result(inc_id)
 
+    plain_language.ticket_aware(status_doc)  # steps / next must match the real ticket state
+    with session_scope() as s:
+        s.get(Incident, inc_id).decision = json.loads(json.dumps(status_doc))
     if origin == "guard":
         store = store or get_store(settings)
         store.put(f"incidents/status/{run_id}.json", json.dumps(status_doc, indent=1).encode())
@@ -471,6 +474,7 @@ def update_status_for_group(ki_id: int, skip: int | None = None) -> int:
         if not doc.get("known_issue"):
             continue
         doc["updated_at"] = datetime.now(UTC).isoformat()
+        plain_language.ticket_aware(doc)
         store.put(skey, json.dumps(doc, indent=1).encode())
         n += 1
     return n
@@ -505,6 +509,7 @@ def update_status_for_request(incident_id: int) -> int:
                  "A ticket is being raised for this problem – you will be added to it.")
         doc["ticket"] = t
         doc["updated_at"] = datetime.now(UTC).isoformat()
+        plain_language.ticket_aware(doc)
         store.put(skey, json.dumps(doc, indent=1).encode())
         n += 1
     return n
@@ -554,6 +559,7 @@ def update_status_for_ticket(incident_id: int, key: str, linked: bool) -> int:
                              "added to it.")
         doc["ticket"] = t
         doc["updated_at"] = datetime.now(UTC).isoformat()
+        plain_language.ticket_aware(doc)
         store.put(skey, json.dumps(doc, indent=1).encode())
         n += 1
     return n

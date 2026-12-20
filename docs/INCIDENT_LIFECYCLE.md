@@ -230,7 +230,7 @@ Bot users work in Business Ops, not IT, so every message they get has four parts
 | What happened | "Excel was open, so the bot could not read the input file." |
 | Whose problem | "Something on your PC needs a quick fix." (set by the category) |
 | What to do | Up to 3 short steps, each starting with an action |
-| What happens next | "Rerun the task. If it fails again, Genie support is told automatically." |
+| What happens next | "Rerun the task. If it fails again, you can raise a ticket from this window." |
 
 The status document carries these as `user_view`; the incident page shows them as "As the user sees it".
 
@@ -263,13 +263,23 @@ screenshots, input or steps.
   incident shows L2 "N step(s) removed – they asked the user to report the problem or send details".
 - The plain-language check flags the same phrases in rules, KB texts and known-issue workarounds as you type
   (Runbooks → User wording lists any saved text that fails).
-- **Bot fault (BOT_DEFECT):** steps are always "Nothing to do – Genie support has already been told automatically" and
-  "Don't run this task again until you get the email saying it is fixed".
+- **Bot fault (BOT_DEFECT) and cause not found (UNKNOWN):** the steps follow the real ticket state (Dec 2026).
+  The window never says "Genie support has been told" or "you will get an email" before there is a ticket the user
+  is on:
+
+  | Situation | Step 1 | What happens next |
+  |---|---|---|
+  | No ticket yet | "Click Raise ticket so Genie support fixes the bot (finds the cause) and emails you when it is done" | "Genie support can see this failure, but a ticket is what gets it fixed (looked into)…" |
+  | Overnight run (ticket raised automatically), or the user has asked | "Nothing to do – a ticket has been raised for Genie support" | "You will get an email when it is fixed." |
+  | Ticket raised and the user is on it | "Nothing to do – Genie support has your ticket GIAT-n" | same |
+  | Ticket already raised by someone else | "Click Add me to GIAT-n – that is all you need to do" | "Genie support is already working on GIAT-n. Once you are added…" |
+
+  Bot faults also get "Don't run this task again until you get the email saying it is fixed". L2's own workaround
+  steps (known issues) are kept; only the default steps are replaced.
 - **Declared or detected outage:** "Nothing to do – Genie support already knows this system is down" and "Don't run
   this task again until you get the email saying the system is back" (unless the system has its own steps).
-- **Cause not found:** "Nothing to do – Genie support has already been told automatically".
-- **What happens next** for bot faults and unknown causes: "Genie support is looking into it. You will get an email
-  when it is fixed. Want to add something, like how urgent it is? Raise a ticket and add a comment – this is optional."
+- **User-side problems** (file open, input data, system slow): "…If it fails again, you can raise a ticket from this
+  window." Nobody is told automatically without a ticket.
 - Built-in rules L2 never edited take the new steps once at startup; rules L2 changed are left alone. Messages users
   already received are not changed.
 

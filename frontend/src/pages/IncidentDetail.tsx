@@ -94,7 +94,7 @@ export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { 
               <h3 className="h">What the user is told</h3>
               {d.ai_generated && <Badge color="warning" style={{ marginBottom: 6 }}>AI suggestion – not checked by L2 yet</Badge>}
               <UserPreview title="As the user sees it" view={d.user_view ?? { what: d.message, who: ownerText(i.category),
-                steps: d.user_steps, next: "Rerun the task. If it fails again, Genie support is told automatically." }} />
+                steps: d.user_steps, next: "Rerun the task. If it fails again, you can raise a ticket from this window." }} />
               {(i.evidence.notes ?? []).filter((n) => n.startsWith("Wording for the user")).map((n) =>
                 <MessageBar key={n} intent="warning" style={{ marginTop: 6 }}><MessageBarBody>{n}{n.includes("Runbooks") ? "" : " – the technical text is kept for L2 below."}</MessageBarBody></MessageBar>)}
               <PlainCheck message={d.message} steps={d.user_steps} />
