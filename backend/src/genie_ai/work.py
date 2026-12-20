@@ -16,7 +16,7 @@ from genie_ai.db import (
     CodeFinding,
     DependencyIncident,
     Incident,
-    KbDocument,
+    KbArticle,
     KnownIssue,
     Notification,
     Run,
@@ -169,11 +169,13 @@ def items() -> list[dict]:
             out.append(_item("suggestions", "knowledge", 50, f"{sug} AI answer(s) worked – make them permanent?",
                              "The user's rerun passed after an AI answer. Approve to make it a rule / KB fix.",
                              "Review AI suggestions", "/incidents/suggestions"))
-        kb = db.scalar(select(func.count()).select_from(KbDocument).where(KbDocument.review_status == "pending")) or 0
+        kb = db.scalar(select(func.count()).select_from(KbArticle).where(
+            KbArticle.status.in_(["review", "revalidate"]) |
+            (KbArticle.needs_check.is_(True) & KbArticle.status.not_in(["retired", "rejected"])))) or 0
         if kb:
-            out.append(_item("kb-review", "knowledge", 55, f"{kb} past fix(es) to review",
-                             "Fixes read from Jira comments are only shown to L2 until approved.",
-                             "Review fixes", "/kb/review"))
+            out.append(_item("kb-review", "knowledge", 55, f"{kb} knowledge article(s) to review",
+                             "One article per problem, built from Jira tickets. Publishing one lets it answer users.",
+                             "Review articles", "/kb/review"))
         for f in db.scalars(select(CodeFinding).where(CodeFinding.status == "new").order_by(CodeFinding.id.desc()).limit(50)):
             data = (f.kind or "code") == "data"
             out.append(_item(f"finding:{f.id}", "findings", 62 if data else 60,

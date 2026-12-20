@@ -5,7 +5,7 @@ comments. The knowledge base therefore treats every past ticket's fix as **evide
 not as a fact.
 
 ## 1 · Import (manager)
-**Knowledge base → 1 · Import Jira → Import from Jira epics**
+**Knowledge → Sources → Import from Jira epics**
 
 | Field | Meaning |
 |---|---|
@@ -54,27 +54,9 @@ Re-importing keeps every approve / reject decision already made on the same tick
 Tickets the service raises use the same layout: `Problem statement:` at creation and `Resolution description:
 To be updated` for L2 to replace when resolving, so they feed the knowledge base automatically.
 
-## 3 · Optional AI read of the comments (manager)
-**2 · Review fixes → Let the AI read the comments.** For Tier B/C tickets nobody has reviewed. The page shows the
-ticket count and the maximum cost before you click. Masked text only, leak gate before the call and on the answer,
-JSON schema, the cited comment numbers must exist, confidence ≥ 0.6, at most `GENIE_KB_AI_EXTRACT_MAX_DOCS` per click
-and `GENIE_KB_AI_EXTRACT_DAILY_TOKEN_CAP` tokens per day (separate from diagnosis). A ticket is never sent twice.
-Results are **Tier B**.
-
-## 4 · Review (L2 and managers)
-**2 · Review fixes** lists the newest version of each ticket, most frequent problem first, with the comments that were
-used as evidence highlighted. **Approve** (optionally after editing the cause / fix) → Tier A; **Reject** → removed from
-the index; **Undo review**. Anything typed is masked before it is saved. Rebuild the index afterwards (step 3).
-
-## Who sees which fix
-| Tier | Index | Search test / incident page (console) | User message (GenieGuard) | AI diagnosis prompt |
-|---|---|---|---|---|
-| A – field or approved | yes | yes, "verified fix" | yes | yes |
-| B – comment or AI | yes | yes, "unverified fix – L2 only" | **no** | symptom only |
-| C – no fix | only if allowed | – | – | symptom only |
-
-Documents imported before this release have no tier and are treated as unverified: re-process (CSV) or import from
-Jira again, then rebuild the index.
+## 3 · Articles, AI read, review and search
+Everything after reading the tickets – grouping into one article per problem, the optional AI read (per ticket or
+in bulk), L2 review and publishing, and **Ask** – is described in `KNOWLEDGE_BASE.md`.
 
 ## Description headings that are recognised
 
@@ -90,24 +72,8 @@ below, or `|Heading|text|` rows).
 | Workaround | Workaround, Temporary Fix, Interim Fix |
 
 ## Root cause when the ticket has none
-
-1. **From the comments (free):** a comment that explains why (“caused by”, “because”, “root cause”) fills the cause.
-2. **AI suggestion (optional, step 3 button):** for tickets that have a fix but no cause, the AI suggests one from the
-   masked ticket. It is stored as a *suggestion* only: the review card shows it with **Use it**; nothing is applied
-   until L2 approves.
-
-## Problem groups (2 · Review fixes → Problem groups)
-
-1. **Find similar tickets** embeds each ticket's problem statement (cached; a rerun costs almost nothing) and groups
-   tickets whose problems mean the same thing. Similarity: *strict* 0.90, *normal* 0.85, *loose* 0.78.
-2. Each group shows its tickets with problem, cause and fix side by side, and a pre-filled decision: the best root
-   cause and every distinct fix and workaround from the members.
-3. L2 decides once: **Approve as one card** (title, root cause, one or more fixes / workarounds – add, edit, remove),
-   **Not the same problem**, **Split off** a ticket, or **Merge** into another group.
-4. The approved card (`GRP-<n>`, Tier A) replaces its member tickets in the index, so a search returns one result per
-   problem. Members stay as evidence. Rebuild the index after approving.
-5. Approved groups and split tickets are kept when grouping runs again; new similar tickets join an approved group and
-   are counted as *new since approval* for L2 to look at.
+A comment that explains why ("caused by", "because", "root cause") fills the cause as *suspected*. The AI read can
+add one with evidence; see `KNOWLEDGE_BASE.md`.
 
 ## AI suggestion for L2 (incident page)
 

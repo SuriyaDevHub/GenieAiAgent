@@ -7,7 +7,7 @@ const WHERE: [string, string, string][] = [
   ["Check one incident's answer", "/incidents/review", "My Work → Answers to check"],
   ["A Jira ticket close to its SLA", "/tickets/sla", "Tickets & Follow-up"],
   ["Who still has to rerun?", "/automation/reruns", "Tickets & Follow-up → Waiting for reruns"],
-  ["Approve a past fix or an AI answer", "/kb/review", "Knowledge"],
+  ["Review and publish a knowledge article", "/kb/review", "Knowledge"],
   ["Declare or end a system outage", "/incidents/outages", "Runbooks → Systems & outages"],
   ["Reword what users read", "/intake/wording", "Runbooks → User wording"],
 ];

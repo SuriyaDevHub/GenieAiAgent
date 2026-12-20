@@ -248,7 +248,7 @@ Application names users know (ICON, Excel, Fidessa…) are allowed. L2 edits bot
 User emails apply the same check: a ticket title, workaround or Jira fix text that fails it is left out, and "L2" is
 written as "Genie support".
 
-**Make it business-friendly (AI).** A button on the rules, KB review, KB groups and known-issue editors. It runs only on
+**Make it business-friendly (AI).** A button on the rules, knowledge article and known-issue editors. It runs only on
 click, shows the token estimate first, sends masked text, and its result is checked before L2 saves it.
 
 Built-in rule texts were reworded. Rules L2 never edited take the new wording once at startup; edited rules are left alone.

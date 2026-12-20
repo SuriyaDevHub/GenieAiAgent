@@ -94,7 +94,7 @@ export interface KbImport {
   stats: Record<string, any>;
   raw_available: boolean;
   error: string | null;
-  source: "csv" | "jira";
+  source: "csv" | "jira" | "article" | "group" | "ai" | "findings";
   jira: { epic_names: string[]; summary_text: string; extra_jql: string; max_comments: number; project_key?: string } | null;
 }
 

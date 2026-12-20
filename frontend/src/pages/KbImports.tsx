@@ -40,7 +40,7 @@ export default function KbImports() {
         <table className="t" style={{ marginTop: 12 }}>
           <thead><tr><th>#</th><th>Source</th><th>Rows</th><th>Status</th><th>Included</th><th>Tiers A · B · C</th><th>Imported</th><th /></tr></thead>
           <tbody>
-            {imports.data?.map((i) => (
+            {imports.data?.filter((i) => i.source !== "article" && i.source !== "group").map((i) => (
               <tr key={i.id} style={{ background: i.id === selected ? "#ebf3fc" : undefined }}>
                 <td>{i.id}</td>
                 <td><Badge appearance="outline">{i.source === "jira" ? "Jira" : "CSV"}</Badge> {i.filename}</td><td>{i.row_count}</td>

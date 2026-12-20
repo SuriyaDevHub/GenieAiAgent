@@ -10,7 +10,7 @@ Genie Pulse is the new name of the console (subtitle: AI L1 Production Support).
 | | My Work | **Inbox**: every item waiting for L2 in one list, most urgent first, one main action per card; *Assign to me* / take over (changes nothing in Jira). Answers to check, sent e-mails | L2 |
 | | Incidents | All incidents (five stages: New, Needs L2, With user, With L2 ticket, Closed); Grouped by known issue | everyone |
 | | Tickets & Follow-up | Tickets & SLA (pick-up within 2 h, closed/updated within 1 business day); Waiting for reruns | L2 |
-| Teach Genie | Knowledge | Review fixes, AI answers that worked, test search, import Jira, build index | L2 / manager |
+| Teach Genie | Knowledge | Overview, Review, Articles, Ask (L2); Sources (manager) – see KNOWLEDGE_BASE.md | L2 / manager |
 | | Runbooks | Known-error rules, exception glossary, systems & outages, user wording | L2 |
 | | Findings | Code findings, data warnings | L2 |
 | Run the service | Intake & Pipeline | Fetch logs, try a log, bots & tasks | L2 |

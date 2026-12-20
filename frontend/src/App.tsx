@@ -6,10 +6,7 @@ import { Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Popover, PopoverSur
 import { atLeast, resetSession, ROLE_LABEL, useMe } from "./api/auth";
 import Login from "./pages/Login";
 import LogLab from "./pages/LogLab";
-import KbImports from "./pages/KbImports";
-import KbReview from "./pages/KbReview";
-import KbIndex from "./pages/KbIndex";
-import KbSearch from "./pages/KbSearch";
+import { KbArticlesPage, KbAsk, KbOverview, KbReviewPage, KbSources } from "./pages/Knowledge";
 import Placeholder from "./pages/Placeholder";
 import AuditPage from "./pages/AuditPage";
 import DbBrowser from "./pages/DbBrowser";
@@ -67,10 +64,10 @@ const SECTIONS: Section[] = [
     purpose: "After the L1 resolution or the ticket: Jira tickets (picked up within 2 hours, closed or updated within 1 business day) and the reruns we are waiting for.",
     tabs: [{ path: "/tickets/sla", label: "Tickets & SLA", min: "admin" }, { path: "/automation/reruns", label: "Waiting for reruns", min: "admin" }] },
   { group: "Teach Genie", path: "/kb", label: "Knowledge", icon: <BookDatabase24Regular />,
-    purpose: "What Genie has learned: past fixes from Jira, and AI answers that worked. Approve them so the next user gets the answer at once.",
-    tabs: [{ path: "/kb/review", label: "Review fixes", min: "admin" }, { path: "/incidents/suggestions", label: "AI answers that worked", min: "admin" },
-           { path: "/kb/search", label: "Test search", min: "admin" }, { path: "/kb/imports", label: "Import Jira", min: "manager" },
-           { path: "/kb/index", label: "Build index", min: "manager" }] },
+    purpose: "One knowledge article per problem and root cause, built from Jira tickets. Publish an article so the next user gets its answer at once.",
+    tabs: [{ path: "/kb/overview", label: "Overview", min: "admin" }, { path: "/kb/review", label: "Review", min: "admin" },
+           { path: "/kb/articles", label: "Articles", min: "admin" }, { path: "/kb/ask", label: "Ask", min: "admin" },
+           { path: "/kb/sources", label: "Sources", min: "manager" }] },
   { group: "Teach Genie", path: "/runbooks", label: "Runbooks", icon: <DocumentBulletList24Regular />, purpose: "What the service answers without AI: known-error rules, the bot's own exceptions, the systems each task depends on (declare or end an outage here) and the wording users read. Changes apply immediately.",
     tabs: [{ path: "/intake/rules", label: "Known-error rules", min: "admin" }, { path: "/intake/glossary", label: "Exception glossary", min: "admin" },
            { path: "/incidents/outages", label: "Systems & outages", min: "viewer" }, { path: "/intake/wording", label: "User wording", min: "admin" }] },
@@ -106,7 +103,7 @@ function activeSection(pathname: string): string | undefined {
 const MOVED: Record<string, string> = {
   "/dashboard": "/metrics", "/outages": "/incidents/outages", "/review": "/incidents/review", "/notifications": "/incidents/notifications",
   "/intake": "/intake/fetch", "/lab": "/intake/lab", "/bots": "/intake/bots", "/integrations": "/admin/integrations",
-  "/pilot": "/admin/pilot", "/users": "/admin/users", "/audit": "/admin/audit", "/kb": "/kb/imports", "/kb/documents": "/kb/review", "/admin": "/admin/integrations",
+  "/pilot": "/admin/pilot", "/users": "/admin/users", "/audit": "/admin/audit", "/kb": "/kb/overview", "/kb/documents": "/kb/review", "/kb/search": "/kb/ask", "/kb/imports": "/kb/sources", "/kb/index": "/kb/sources", "/kb/groups": "/kb/review", "/admin": "/admin/integrations",
   "/requests": "/work", "/my-work": "/work", "/findings": "/incidents/code-findings", "/insights": "/metrics", "/runbooks": "/intake/rules", "/automation": "/automation/reruns", "/tickets/reruns": "/automation/reruns",
   "/tickets": "/tickets/sla", "/system": "/health", "/deps": "/health/dependencies", "/svc": "/health/service",
 };
@@ -275,10 +272,11 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
           </Route>
           <Route element={<SectionPage section={sec("/kb")} />}>
             <Route path="/incidents/suggestions" element={page("/incidents/suggestions", <AiSuggestions />)} />
-            <Route path="/kb/imports" element={page("/kb/imports", <KbImports />)} />
-            <Route path="/kb/review" element={page("/kb/review", <KbReview />)} />
-            <Route path="/kb/index" element={page("/kb/index", <KbIndex />)} />
-            <Route path="/kb/search" element={page("/kb/search", <KbSearch />)} />
+            <Route path="/kb/overview" element={page("/kb/overview", <KbOverview />)} />
+            <Route path="/kb/review" element={page("/kb/review", <KbReviewPage />)} />
+            <Route path="/kb/articles" element={page("/kb/articles", <KbArticlesPage />)} />
+            <Route path="/kb/ask" element={page("/kb/ask", <KbAsk />)} />
+            <Route path="/kb/sources" element={page("/kb/sources", <KbSources />)} />
           </Route>
           <Route element={<SectionPage section={sec("/runbooks")} />}>
             <Route path="/intake/glossary" element={page("/intake/glossary", <Glossary />)} />

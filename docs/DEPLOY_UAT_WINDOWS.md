@@ -337,7 +337,7 @@ highest matching role is used:
 | Role | AD group setting | Can use |
 |---|---|---|
 | viewer | `GENIE_ROLE_GROUPS.viewer` | Dashboard, Incidents (read only), Systems & outages |
-| admin | `GENIE_ROLE_GROUPS.admin` | L2 production support and the Genie bot team: everything a viewer can, plus Review queue, **Knowledge base → Review fixes** (approve or reject the fix of past tickets), tickets, outages, notifications, Log Lab, Search test, Integrations, Audit log |
+| admin | `GENIE_ROLE_GROUPS.admin` | L2 production support and the Genie bot team: everything a viewer can, plus Review queue, **Knowledge → Review** (publish knowledge articles), tickets, outages, notifications, Log Lab, Search test, Integrations, Audit log |
 | manager | `GENIE_ROLE_GROUPS.manager` | Everything, including Jira imports (CSV or epics), the optional AI read of ticket comments, Embeddings & index, rules, Pilot control, the report export and the **Users** page (who is signed in now, recent sign-ins and refusals, and a button to sign a user out) |
 
 - Passwords and tokens are never stored or logged.

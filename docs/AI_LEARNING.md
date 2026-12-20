@@ -27,5 +27,5 @@ the untrusted `<incident>` data). Entries with personal data are refused; the wh
 ## Notes
 - The rule draft's match conditions are built deterministically from the incident (not written by the AI); L2 can edit
   them before approving, and test them on the last 30 days.
-- An approved KB entry is used in search after the next index build (Knowledge base → 3 · Build index).
+- An approved KB entry is used in search after the next index build (the index rebuilds automatically after an article changes).
 - Who can act: admin (L2 / bot team) and manager. Every approval, rejection and glossary change is in the Audit log.
