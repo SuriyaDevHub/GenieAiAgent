@@ -113,7 +113,7 @@ ASK_RE = re.compile(
     r"\b(?:details?|logs?|screenshots?|input|steps|information|info|error messages?|files?)\b"
     r"|\bsteps (?:leading to|to reproduce)\b", re.I)
 DEFAULT_ALLOWED = ["ICON", "Fidessa", "Excel", "Outlook", "Chrome", "Edge", "Windows", "GenieGuard", "Genie",
-                   "Bloomberg", "Pricing service"]
+                   "Bloomberg", "Pricing service", "Citrix", "SAP", "Bloomberg Terminal"]
 
 OWNER_TEXT = {
     "EXTERNAL_DEPENDENCY": "Nothing is wrong on your side – a system the bot uses is not working.",

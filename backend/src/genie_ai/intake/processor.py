@@ -125,10 +125,12 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
 
     from genie_ai.intake.log_outcome import classify
 
-    outcome = classify(masked.text)  # [ERROR] = user end, [WARN] = code finding, "Bot Run Completed" = finished
+    outcome = classify(masked.text, bot=meta_bot, task=meta_task)  # [ERROR] = user end, [WARN] = code finding
     runs = parsed.runs
     run = next((r for r in reversed(runs) if r.errors), runs[-1] if runs else None)
     groups = sorted(run.groups, key=lambda g: g.first_line) if run else []
+    if outcome.expected_lines:  # errors the developers expect are not the cause – answer the real one
+        groups = [g for g in groups if g.first_line not in outcome.expected_lines] or groups
     primary = groups[0] if groups else None
     error_record = next((e for e in run.errors if primary and e.record.line_no == primary.first_line), None) if run else None
 

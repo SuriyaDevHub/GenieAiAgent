@@ -8,6 +8,10 @@
   "Bot Run Completed",
   "Partially Completed" … → the bot reached its end; with [ERROR] lines that is a partial success
 
+An [ERROR] line that matches a known-error rule set to "Treat as a warning" (an exception the developers expect) counts
+as a code warning instead – it is recorded as a code finding and never makes an incident on its own. If the bot stopped
+(no completion line), the run is still a failure: a warning rule never hides a run that did not finish.
+
 Only the level counts – the words "error" or "exception" inside a message do not make a run fail.
 """
 
@@ -33,6 +37,8 @@ class LogOutcome:
     errors: list[Record] = field(default_factory=list)
     warnings: list[Record] = field(default_factory=list)  # code warnings
     data_warnings: list[Record] = field(default_factory=list)  # [WARNING] [DATA] – input problems, bot carried on
+    expected: dict[str, int] = field(default_factory=dict)  # rule id → [ERROR] lines treated as warnings
+    expected_lines: set[int] = field(default_factory=set)
 
     @property
     def partial(self) -> bool:
@@ -55,7 +61,17 @@ def strip_data_tag(text: str) -> str:
     return DATA_TAG_RE.sub("", text or "", count=1)
 
 
-def classify(text: str, data_keywords: list[str] | None = None) -> LogOutcome:
+def _expected_rule(r: Record, bot: str, task: str, knowledge) -> str:
+    from genie_ai.parsing.dotnet_trace import extract_exception
+
+    exc = extract_exception(r.full_text, [])
+    rule = knowledge.expected(exception_type=exc.type if exc else "", message=exc.message if exc else r.message,
+                              text=r.full_text, bot=bot, task=task)
+    return rule.id if rule else ""
+
+
+def classify(text: str, data_keywords: list[str] | None = None, *, bot: str = "", task: str = "",
+             knowledge=None) -> LogOutcome:
     if data_keywords is None:
         from genie_ai import data_warnings
 
@@ -66,5 +82,29 @@ def classify(text: str, data_keywords: list[str] | None = None) -> LogOutcome:
     data = [r for r in warns if is_data_warning(r.message, data_keywords)]
     code = [r for r in warns if r not in data]
     completed = any(COMPLETED_RE.search(r.message) for r in records if r.level not in ERROR_LEVELS)
-    kind = "error" if errors else "warnings" if warns else "clean"
-    return LogOutcome(kind=kind, completed=completed, errors=errors, warnings=code, data_warnings=data)
+    expected: dict[str, int] = {}
+    expected_lines: set[int] = set()
+    if errors and completed:  # only a run that finished can have its errors treated as expected warnings
+        if knowledge is None:
+            try:
+                from genie_ai.config import get_settings
+                from genie_ai.triage.knowledge import get_knowledge
+
+                knowledge = get_knowledge(get_settings())
+            except Exception:  # noqa: BLE001 – no rules available: every [ERROR] counts
+                knowledge = None
+        if knowledge is not None and any(r.action == "warning" for r in knowledge.rules):
+            keep = []
+            for r in errors:
+                rid = _expected_rule(r, bot, task, knowledge)
+                if rid:
+                    expected[rid] = expected.get(rid, 0) + 1
+                    expected_lines.add(r.line_no)
+                    code.append(r)
+                else:
+                    keep.append(r)
+            errors = keep
+            code.sort(key=lambda r: r.line_no)
+    kind = "error" if errors else "warnings" if (warns or code) else "clean"
+    return LogOutcome(kind=kind, completed=completed, errors=errors, warnings=code, data_warnings=data,
+                      expected=expected, expected_lines=expected_lines)

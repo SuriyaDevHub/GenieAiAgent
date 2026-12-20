@@ -65,6 +65,7 @@ def _rule_from_yaml(r: dict) -> dict:
             "title": r.get("title", ""), "message": r.get("message", ""), "user_steps": list(r.get("user_steps") or []),
             "rerun_safe": bool(r.get("rerun_safe", False)), "dependency": r.get("dependency", ""),
             "on_correlation": str(r.get("on_correlation", "")).upper(),
+            "action": "warning" if r.get("action") == "warning" else "answer",
             "match": {"exception_types": [types] if isinstance(types, str) else list(types),
                       "message_contains": [], "message_regex": m.get("message_regex", ""),
                       "text_contains": [], "text_regex": m.get("text_regex", ""),
@@ -232,14 +233,17 @@ def _not_slow(c: dict) -> None:
 
 
 def clean_rule(data: dict) -> dict:
-    cat = str(data.get("category", "")).upper()
+    action = "warning" if data.get("action") == "warning" else "answer"
+    cat = str(data.get("category", "") or ("BOT_DEFECT" if action == "warning" else "")).upper()
     if cat not in CATEGORIES:
         raise RuleError(f"Category must be one of {', '.join(CATEGORIES)}")
     out = {"description": str(data.get("description", ""))[:300], "category": cat,
            "title": str(data.get("title", ""))[:200], "message": str(data.get("message", ""))[:1500],
            "user_steps": _clean_list(data.get("user_steps"), "Steps")[:5], "rerun_safe": bool(data.get("rerun_safe")),
            "dependency": str(data.get("dependency", ""))[:100], "on_correlation": str(data.get("on_correlation", "")).upper(),
-           "match": clean_match(data.get("match") or {})}
+           "action": action, "match": clean_match(data.get("match") or {})}
+    if action == "warning" and out["match"]["failure_type"] in ("HANG", "CRASH", "KILLED"):
+        raise RuleError("A hang, crash or killed run always stopped the bot – it cannot be treated as a warning")
     _no_personal_data([out["title"], out["message"], *out["user_steps"]])
     return out
 
@@ -422,6 +426,44 @@ def draft_rule(inc, answer: dict | None = None) -> dict:
                        "tasks": [inc.task] if inc.task else []}}
     rid = re.sub(r"[^A-Za-z0-9_]+", "_", f"{etype or 'rule'}_{inc.id}").strip("_").upper()[:60]
     return {"id": rid, "data": draft}
+
+
+# ── new built-in rules (once per rule-set version) ───────────────────────────────────────
+BUILTIN_KEY = "builtin_rules_v2"  # bump when config/rules.yaml gains rules
+
+
+def add_new_builtin_rules(settings: Settings) -> list[str]:
+    """Add the built-in rules whose id is not in the database yet – each right after the built-in rule it follows in
+    config/rules.yaml, keeping L2's own order. Existing rules (edited or not) are never changed; a rule L2 deleted
+    or switched off stays that way because its id exists. Returns the ids added."""
+    with session_scope() as s:
+        if s.get(ControlSetting, BUILTIN_KEY) is not None:
+            return []
+        rows = list(s.scalars(select(RuleDef).order_by(RuleDef.position, RuleDef.id)))
+        have = {r.id for r in rows}
+        order = [r.id for r in rows]
+        added = []
+        prev = None
+        for n, r in enumerate(_yaml(settings.config_dir / "rules.yaml")):
+            rid = str(r.get("id") or f"rule_{n}")
+            if rid not in have:
+                data = _rule_from_yaml(r)
+                at = order.index(prev) + 1 if prev in order else (0 if prev is None else len(order))
+                order.insert(at, rid)
+                s.add(RuleDef(id=rid, position=0, data=data))
+                s.add(KnowledgeVersion(kind="rule", item_id=rid, version=1, data=data, action="built-in added"))
+                have.add(rid)
+                added.append(rid)
+            prev = rid
+        if added:
+            s.flush()
+            for n, rid in enumerate(order):
+                row = s.get(RuleDef, rid)
+                if row is not None:
+                    row.position = (n + 1) * 10
+            audit(s, "system", "knowledge.builtin_added", "knowledge", "rules", ids=added)
+        s.add(ControlSetting(key=BUILTIN_KEY, value={"added": added}, updated_by="system"))
+    return added
 
 
 # ── plain-language wording of the built-in texts (once per text version) ───────────────

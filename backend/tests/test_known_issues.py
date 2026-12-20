@@ -13,7 +13,7 @@ LOCKED = log("[INFO] : Opening input workbook;",
              "[ERROR] : System.IO.IOException: The process cannot access the file 'C:\\in\\book.xlsx' because it is "
              "being used by another process.;")
 DEFECT = log("[INFO] : Running Allocation step;",
-             "[ERROR] : System.ArgumentOutOfRangeException: Index was out of range. Must be non-negative;",
+             "[ERROR] : Genie.Common.AllocationException: Index was out of range. Must be non-negative;",
              "   at Bot.Alloc.Split(Int32 n) in C:\\src\\Alloc.cs:line 88;")
 
 

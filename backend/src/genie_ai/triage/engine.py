@@ -38,7 +38,7 @@ from genie_ai.triage.llm import BudgetExceeded, LlmClient
 DEFAULT_TEXT = {
     "EXTERNAL_DEPENDENCY": ("A system the bot uses is not available",
                             "The bot stopped because a system it uses is not working right now. "
-                            "The team that owns it has been told."),
+                            "This is not a problem with the bot or your PC."),
     "ENVIRONMENT": ("Something on your PC stopped the bot",
                     "Something on your PC stopped the bot, for example a pop-up or a file left open."),
     "ACCESS": ("Your login or access was not accepted",
@@ -47,7 +47,6 @@ DEFAULT_TEXT = {
     "BOT_DEFECT": ("The bot needs a fix", "The bot ran into a problem it cannot handle by itself."),
     "UNKNOWN": ("We could not find the cause", "The bot stopped and we could not find the cause automatically."),
 }
-# plain steps per category – used when an answer's own wording is too technical for a Business Ops user
 def outage_message(dep, di=None) -> str:
     """What users are told while a system is down. Most specific wins: what L2 / the outage contact wrote when declaring
     it → the system's own text → the default. The ETA is added when there is one, and changes reach users who already
@@ -59,6 +58,7 @@ def outage_message(dep, di=None) -> str:
     return message + (f" Expected back: {eta}." if eta else "")
 
 
+# plain steps per category – used when an answer's own wording is too technical for a Business Ops user
 DEFAULT_STEPS = {
     "EXTERNAL_DEPENDENCY": ["Wait about 15 minutes", "Rerun the task"],
     "ENVIRONMENT": ["Close any pop-ups and the files this task uses", "Rerun the task and leave the PC alone while it runs"],

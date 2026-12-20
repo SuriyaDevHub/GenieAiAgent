@@ -153,6 +153,20 @@ Only the level counts. The words "error" or "exception" inside an `[INFO]` messa
 - **Raise Jira ticket** creates one ticket per finding in the standard layout, counts only, reference `CF-<n>`. When that ticket reaches Done the finding becomes *fixed*; if the warning shows up again it reopens as *acknowledged*.
 - A finding with an L2 fix becomes a Tier A knowledge-base document (import "Code findings (L2)"). It is used for answers after the next **Build index**, and removed again if the fix is cleared or the finding ignored.
 
+## Known-error rules: simple editor, built-in .NET rules and "treat as a warning" (Dec 2026)
+
+**Runbooks → Known-error rules** asks three questions:
+
+1. **When the error looks like…** – pick a common .NET exception (or type the name from the log) and, optionally, words from the message.
+2. **It is…** – something on the user's PC · a problem in the user's input · a login or permission problem · another system is down or slow · a fault in the bot · **expected by the developers – treat as a warning**.
+3. **Tell the user…** – pre-filled with the plain text for the choice in step 2; the plain-language check runs as you type.
+
+Everything else (rule ID, description, regex conditions, bots / tasks, rerun safe, system for outage detection) is under **Advanced**. **Test on the last 30 days** is still there.
+
+**Built-in rules.** 36 rules ship in `config/rules.yaml` and cover the usual C# errors: SQL deadlock / unavailable, HTTP 5xx, timeouts, TLS, connection failures, Citrix / SAP / Bloomberg not ready, locked account, missing permission, login rejected, file in use, disk full, Excel busy or refusing (0x800A03EC), missing input sheet / column, wrong format, empty input, missing bot files, out of memory, window or screen element not found, run stopped, hang, and the bot-defect group (NullReference, ArgumentNull, ArgumentOutOfRange, IndexOutOfRange, KeyNotFound, InvalidOperation, missing config, NotImplemented). They show a **Built-in** badge. New built-in rules are added once, right after the rule they follow in the file; rules L2 edited, switched off or reordered are never changed.
+
+**Treat as a warning.** For exceptions the developers expect (the bot logs `[ERROR]` but handles it). If a run **finished** ("Bot Run Completed" or similar) and its only `[ERROR]` lines match such a rule, there is no incident and no user message – the lines become a code finding for L2. If the bot **stopped**, it is still an incident, but the expected error is never picked as the cause. Hang, crash and killed runs can't be turned into warnings.
+
 ## Testing reruns without GenieGuard (DEV / UAT)
 
 - **By S3 file time:** in DEV and UAT, the next log for the same user and task, ordered by the time in the log file name, counts as the rerun, even when it is loaded later. Put a clean log in the same task folder with the same employee number and a later time, then Scan → Process. Pilot and PROD keep the stricter rule (only logs that arrive after the incident).

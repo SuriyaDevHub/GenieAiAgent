@@ -58,6 +58,8 @@ The level decides what Genie Pulse does with the line, so pick it by who has to 
 | `[WARNING]` or `[WARN]` | A code problem the bot recovered from (retry needed, fallback used, slow screen) | Records a code finding for the developers; no incident, no user message |
 | `[WARNING] [DATA]` | A problem in the user’s input data; the bot skipped it and carried on | Records a data warning in the console only; no incident, ticket or email |
 
+If an `[ERROR]` is one the developers expect, L2 can mark it **treat as a warning** in Runbooks → Known-error rules. A finished run whose only errors are expected ones is then handled like `[WARN]`. Logging it as `[WARN]` in the bot is still the better fix.
+
 If a run has errors and still writes a completion line, it counts as **partial success**: the incident is raised for the failed items only.
 
 ## Errors and stack traces

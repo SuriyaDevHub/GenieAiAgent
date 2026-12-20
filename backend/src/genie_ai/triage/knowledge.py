@@ -32,6 +32,7 @@ class Rule:
     description: str = ""
     match: dict = field(default_factory=dict)  # as stored (see rules_store)
     compiled: dict = field(default_factory=dict)
+    action: str = "answer"  # "warning": an exception the developers expect – logged as a warning, never an answer
 
     @property
     def exception_types(self) -> list[str]:
@@ -84,7 +85,8 @@ def make_rule(rid: str, data: dict) -> Rule:
     return Rule(id=rid, category=cat, title=data.get("title", ""), message=data.get("message", ""),
                 user_steps=list(data.get("user_steps") or []), rerun_safe=bool(data.get("rerun_safe")),
                 dependency=data.get("dependency", ""), on_correlation=str(data.get("on_correlation", "")).upper(),
-                description=data.get("description", ""), match=m, compiled=compile_match(m))
+                description=data.get("description", ""), match=m, compiled=compile_match(m),
+                action="warning" if data.get("action") == "warning" else "answer")
 
 
 def make_dependency(did: str, data: dict) -> Dependency:
@@ -110,8 +112,18 @@ class Knowledge:
         from genie_ai.rules_store import matches
 
         for r in self.rules:
-            if matches(r.compiled, exception_type=exception_type, message=message, text=text,
-                       failure_type=failure_type, bot=bot, task=task):
+            if r.action == "answer" and matches(r.compiled, exception_type=exception_type, message=message, text=text,
+                                                failure_type=failure_type, bot=bot, task=task):
+                return r
+        return None
+
+    def expected(self, *, exception_type: str, message: str, text: str, bot: str = "", task: str = "") -> Rule | None:
+        """A "treat as a warning" rule this error line matches (an exception the developers expect)."""
+        from genie_ai.rules_store import matches
+
+        for r in self.rules:
+            if r.action == "warning" and matches(r.compiled, exception_type=exception_type, message=message,
+                                                 text=text, failure_type="", bot=bot, task=task):
                 return r
         return None
 
@@ -131,10 +143,11 @@ def _from_yaml(settings: Settings) -> Knowledge:
 
 
 def _from_db(settings: Settings) -> Knowledge:
-    from genie_ai.rules_store import load_rows, refresh_unedited_texts, seed_if_needed
+    from genie_ai.rules_store import add_new_builtin_rules, load_rows, refresh_unedited_texts, seed_if_needed
 
     seed_if_needed(settings)
     refresh_unedited_texts(settings)
+    add_new_builtin_rules(settings)
     rule_rows, system_rows = load_rows()
     rules = []
     for rid, data in rule_rows:

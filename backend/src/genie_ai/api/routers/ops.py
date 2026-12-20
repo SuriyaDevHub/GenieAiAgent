@@ -271,11 +271,12 @@ async def replay(files: list[UploadFile] = File(...), bot: str = Form(""), task:
         from genie_ai.intake.log_outcome import classify
         from genie_ai.intake.log_text import decode_log
 
-        oc = classify(decode_log(data))
+        oc = classify(decode_log(data), bot=bot, task=task)
         if not oc.is_error:  # no [ERROR] line: the run did not fail – nothing to diagnose
             results.append({"file": f.filename, "outcome": oc.kind, "warnings": len(oc.warnings),
-                            "note": "No [ERROR] line – no incident" + (f" ({len(oc.warnings)} [WARN] line(s))"
-                                                                        if oc.warnings else "")})
+                            "note": ("No [ERROR] line – no incident" if not oc.expected else
+                                     "Only expected errors (" + ", ".join(oc.expected) + ") – treated as warnings, "
+                                     "no incident") + (f" ({len(oc.warnings)} warning line(s))" if oc.warnings else "")})
             continue
         run_id = f"replay-{uuid.uuid4().hex[:20]}"
         meta = {"bot": bot, "task": task, "mode": mode, "failure_type": failure_type, "user_id": user.id}
@@ -318,7 +319,7 @@ async def rerun_log(incident_id: int, file: UploadFile = File(...), user: User =
         signature, state = inc.signature, inc.state
     if state in ("RESOLVED",):
         raise HTTPException(400, "This incident is already resolved")
-    oc = classify(decode_log(data))
+    oc = classify(decode_log(data), bot=meta["bot"], task=meta["task"] or "")
     run_id = f"rerun-{uuid.uuid4().hex[:24]}"
     new_id = None
     result = "success"

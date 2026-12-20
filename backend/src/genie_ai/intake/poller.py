@@ -145,7 +145,7 @@ def process_log(store: ObjectStore, obj, lk, base: str | None = None, simulated:
     run_id = log_run_id(obj.key)
     try:
         data = _read(store, obj.key, settings, base)
-        outcome = classify(decode_log(data))
+        outcome = classify(decode_log(data), bot=lk.bot, task=lk.task)
         if not outcome.is_error:  # clean, or [WARN] only: the run worked – warnings become code findings for L2
             bot_tasks.touch(lk.bot, lk.task)  # a successful run still shows the task is alive
             if outcome.warnings or outcome.data_warnings:
@@ -153,7 +153,9 @@ def process_log(store: ObjectStore, obj, lk, base: str | None = None, simulated:
 
                 code_findings.record(lk.bot, lk.task, lk.user_id, run_id, outcome.warnings)
                 code_findings.record(lk.bot, lk.task, lk.user_id, run_id, outcome.data_warnings, kind="data")
-            note = f"completed with {len(outcome.data_warnings)} data warning(s)" if outcome.data_warnings else ""
+            note = "; ".join(x for x in (
+                f"completed with {len(outcome.data_warnings)} data warning(s)" if outcome.data_warnings else "",
+                "expected error(s) treated as warnings: " + ", ".join(outcome.expected) if outcome.expected else "") if x)
             _mark(obj.key, "log", "skipped", obj.etag, run_id, note)
             lifecycle.settle_from_next_log(lk.bot, lk.task, lk.user_id, run_id, lk.started_at, None, obj.key)  # rerun worked
             lifecycle.supersede_older(lk.bot, lk.task, lk.user_id, run_id, lk.started_at, obj.key,

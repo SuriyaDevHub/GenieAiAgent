@@ -24,7 +24,7 @@ export function SectionHeader({ title, purpose, tabs, actions }: {
         {actions && <div className="row">{actions}</div>}
       </div>
       {visible.length > 1 && (
-        <TabList selectedValue={current} onTabSelect={(_, d) => nav(String(d.value))} size="medium">
+        <TabList className="section-tabs" selectedValue={current} onTabSelect={(_, d) => nav(String(d.value))} size="medium">
           {visible.map((t) => <Tab key={t.path} value={t.path}>{t.label}</Tab>)}
         </TabList>
       )}

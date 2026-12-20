@@ -1,17 +1,49 @@
-# Known-error rules – checked in order, first match wins. 0 LLM tokens.
+# Known-error rules – the built-in set for C#/.NET WinForms Genie bots. Checked in order, first match wins. 0 AI tokens.
+# This file only SEEDS the database: L2 edits rules in the console (Runbooks → Known-error rules). New built-in rules
+# are added once at start-up when their id is not in the database yet; rules L2 changed are never overwritten.
+#
 # match keys (all given keys must match):
-#   exception_type : exact type or suffix ("AutomationException"); a list = any of
+#   exception_type : exact type or its last part ("AutomationException"); a list = any of
 #   message_regex  : regex on the masked, normalised error message
 #   text_regex     : regex on the masked error record incl. stack trace and inner exceptions
 #   failure_type   : GenieGuard failure type (ERROR_EXIT, ERROR_LOOP, HANG, CRASH, KILLED)
 #   bots           : list of bot names this rule applies to (omit = all)
-# Placeholders like <ISIN_1> in the log become <ISIN> in normalised messages.
-# rerun_safe: true  → automatic rerun allowed when no write step was reached (max one per run).
-# dependency / on_correlation: if many users hit this at once, it becomes an outage of that dependency.
-# Fill in links (password reset, access request, input template) when the team provides them (N7).
+# action: warning → an exception the developers expect: the [ERROR] line counts as a code warning when the run
+#                   finished (no incident). The built-in rules all answer users (action: answer).
+# rerun_safe: true → an automatic rerun is allowed when no write step was reached (max one per run).
+# dependency / on_correlation: if many users hit this at once, it becomes an outage of that system.
+# Steps for bot defects are rewritten per user to match the ticket (Raise ticket / Add me / nothing to do).
+
+# ── a system the bot uses is down or slow ───────────────────────────────────────────────────────────────────
+- id: SQL_DEADLOCK
+  description: SQL Server chose this run as a deadlock victim (SqlException 1205) – safe to rerun
+  match: { exception_type: SqlException, text_regex: '(?i)deadlock' }
+  category: EXTERNAL_DEPENDENCY
+  title: A system the bot uses was busy
+  message: A system the bot uses was busy with other work, so the bot stopped. Nothing is wrong on your side.
+  user_steps: ["Wait a few minutes", "Rerun the task"]
+  rerun_safe: true
+
+- id: DUPLICATE_RECORD
+  description: Insert rejected as a duplicate (SqlException 2627 / 2601, unique constraint, "already exists")
+  match: { text_regex: '(?i)duplicate key|cannot insert duplicate|unique (key|index|constraint)|primary key constraint|record already exists' }
+  category: DATA
+  title: This record already exists
+  message: The bot tried to create a record that already exists, so it stopped. The same item may be in the input twice, or it was done in an earlier run.
+  user_steps: ["Check the input for items that appear twice or were already done", "Remove them and rerun the task"]
+  rerun_safe: false
+
+- id: SQL_UNAVAILABLE
+  description: SQL Server not reachable or timed out (SqlException -2 / 53 / 40, transport-level error)
+  match: { exception_type: SqlException, text_regex: '(?i)network-related|instance-specific|timeout expired|server was not found|transport-level|login timeout|connection (was )?(closed|broken)' }
+  category: EXTERNAL_DEPENDENCY
+  title: A system the bot uses is not responding
+  message: A system the bot stores its data in did not respond, so the bot stopped. Nothing is wrong with your PC or your input.
+  user_steps: ["Wait about 15 minutes", "Rerun the task"]
+  rerun_safe: true
 
 - id: HTTP_5XX
-  description: Remote service returned a server error
+  description: Remote service returned a server error (HTTP 500 / 502 / 503 / 504)
   match: { text_regex: "\\((50[0234])\\)|\\bHTTP[/ ]?\\S*\\s*50[0234]\\b|Service Unavailable|Bad Gateway|Gateway Time-?out" }
   category: EXTERNAL_DEPENDENCY
   title: A system the bot uses is not responding
@@ -19,26 +51,94 @@
   user_steps: ["Wait about 15 minutes", "Rerun the task"]
   rerun_safe: true
 
+- id: SYSTEM_TIMEOUT
+  description: A call to a system took too long (TimeoutException, HttpClient TaskCanceledException)
+  match:
+    exception_type: [System.TimeoutException, System.Threading.Tasks.TaskCanceledException]
+    text_regex: '(?i)time(d)? ?out|task was cancell?ed'
+  category: EXTERNAL_DEPENDENCY
+  title: A system the bot uses is too slow
+  message: A system the bot uses took too long to answer, so the bot stopped. Nothing is wrong with your PC or your input.
+  user_steps: ["Wait about 15 minutes", "Rerun the task"]
+  rerun_safe: true
+
+- id: TLS_CERTIFICATE
+  description: Secure connection failed (certificate / SSL-TLS trust, AuthenticationException)
+  match: { text_regex: '(?i)could not establish (a )?(secure|trust) (channel|relationship)|SSL/TLS|remote certificate is invalid|AuthenticationException' }
+  category: EXTERNAL_DEPENDENCY
+  title: A secure connection to a system failed
+  message: The bot could not make a secure connection to a system it uses. This is not a problem with your PC or your input.
+  user_steps: ["Wait about 15 minutes", "Rerun the task"]
+  rerun_safe: true
+
 - id: CONNECTION_FAILED
-  description: Network connection refused / timed out
+  description: Network connection refused / timed out / host not found
   match:
     exception_type: [System.Net.Sockets.SocketException, System.Net.Http.HttpRequestException, System.Net.WebException, System.TimeoutException]
-    text_regex: "(?i)refused|timed? ?out|could not be resolved|unable to connect|host is unreachable|connection was closed"
+    text_regex: "(?i)refused|timed? ?out|could not be resolved|unable to connect|host is unreachable|connection was closed|no such host"
   category: EXTERNAL_DEPENDENCY
   title: The bot could not reach a system it needs
   message: The bot could not connect to a system it uses. This is usually a short network problem.
   user_steps: ["Check you are connected to the company network", "Wait a few minutes", "Rerun the task"]
   rerun_safe: true
 
+# ── third-party desktop applications ────────────────────────────────────────────────────────────────────────
+- id: CITRIX_SESSION
+  description: Citrix / remote session disconnected or not available while the bot ran
+  match: { text_regex: '(?i)\bcitrix\b|\bica (client|session|file)\b|(remote|citrix|ica) session (was )?(disconnected|ended|terminated|not available)' }
+  category: ENVIRONMENT
+  title: The Citrix session was lost
+  message: The Citrix session the bot works in was disconnected or not available, so the bot stopped.
+  user_steps: ["Open Citrix and make sure you are connected", "Rerun the task and leave the PC alone while it runs"]
+  rerun_safe: true
+
+- id: SAP_NOT_READY
+  description: SAP GUI not open, not logged in, or SAP GUI scripting disabled
+  match: { text_regex: '(?i)\bSAP ?GUI\b|sapfewse|GuiApplication|SAP ?logon|scripting (support )?(is )?(disabled|not enabled)' }
+  category: ENVIRONMENT
+  title: SAP was not ready for the bot
+  message: The bot could not work in SAP. SAP may be closed, not logged in, or not set up for the bot.
+  user_steps: ["Open SAP and log in", "Rerun the task"]
+  rerun_safe: true
+
+- id: BLOOMBERG_NOT_READY
+  description: Bloomberg Terminal / blpapi session not running or not logged in
+  match: { text_regex: '(?i)SessionStartupFailure|blpapi.{0,80}(fail|error|not)|bloomberg.{0,80}(not (running|logged|connected|available)|session|startup|disconnect)' }
+  category: ENVIRONMENT
+  title: The Bloomberg Terminal was not ready
+  message: The bot could not get data from Bloomberg. The Bloomberg Terminal may be closed or not logged in.
+  user_steps: ["Open the Bloomberg Terminal and log in", "Rerun the task"]
+  rerun_safe: true
+
+# ── login and access ────────────────────────────────────────────────────────────────────────────────────────
+- id: ACCOUNT_LOCKED
+  description: Account locked or disabled in the target application
+  match: { text_regex: '(?i)account (is |has been )?(locked|disabled)|user (is )?(locked|disabled)' }
+  category: ACCESS
+  title: Your account is locked
+  message: The application says your account is locked or disabled, so the bot could not log in.
+  user_steps: ["Unlock your account or ask for it to be unlocked", "Rerun the task"]
+  rerun_safe: false
+
+- id: NO_PERMISSION
+  description: No permission on a folder, share or file (UnauthorizedAccessException)
+  match: { exception_type: System.UnauthorizedAccessException }
+  category: ACCESS
+  title: You do not have access to a folder the bot uses
+  message: You do not have access to a folder or file the bot needs, so it stopped.
+  user_steps: ["Check you can open the folder yourself", "Ask for access if needed", "Rerun the task"]
+  rerun_safe: false
+
 - id: LOGIN_REJECTED
-  description: Login rejected by the target application
-  match: { text_regex: "(?i)invalid (credentials|password|user ?name)|password (has )?expired|account (is )?locked|\\(401\\)|\\(403\\)|unauthori[sz]ed|access (is )?denied" }
+  description: Login rejected by the target application (401 / 403, invalid or expired password)
+  match: { text_regex: "(?i)invalid (credentials|password|user ?name)|password (has )?expired|must change (your )?password|\\(401\\)|\\(403\\)|unauthori[sz]ed|access (is )?denied" }
   category: ACCESS
   title: Your login was not accepted
   message: The application did not accept your login. Your password may have expired, or you may be missing access.
   user_steps: ["Check you can log in to the application yourself", "Reset your password or ask for access if needed", "Rerun the task"]
   rerun_safe: false
 
+# ── something on the user's PC ─────────────────────────────────────────────────────────────────────────────
 - id: FILE_LOCKED
   description: File is open in another program
   match: { exception_type: System.IO.IOException, text_regex: "being used by another process" }
@@ -48,8 +148,111 @@
   user_steps: ["Close the Excel files used by this task", "Rerun the task"]
   rerun_safe: true
 
+- id: DISK_FULL
+  description: Not enough disk space (IOException)
+  match: { exception_type: System.IO.IOException, text_regex: '(?i)not enough space|disk (is )?full|insufficient disk' }
+  category: ENVIRONMENT
+  title: Your PC is out of disk space
+  message: There is not enough free space on your PC for the bot to save its files.
+  user_steps: ["Delete or move files you do not need, for example in Downloads", "Rerun the task"]
+  rerun_safe: true
+
+- id: EXCEL_BUSY
+  description: Excel busy / call rejected (COMException 0x800AC472, 0x80010001 RPC_E_CALL_REJECTED, 0x8001010A)
+  match: { exception_type: COMException, text_regex: '(?i)0x800AC472|0x80010001|RPC_E_CALL_REJECTED|0x8001010A|server is busy|call was rejected' }
+  category: ENVIRONMENT
+  title: Excel was busy
+  message: Excel was busy with something else, for example an open dialog box, so the bot could not use it.
+  user_steps: ["Close any Excel dialog boxes and the files used by this task", "Rerun the task and leave the PC alone while it runs"]
+  rerun_safe: true
+
+- id: EXCEL_NOT_RESPONDING
+  description: Excel closed or stopped responding (0x800706BA RPC server unavailable, 0x800706BE)
+  match: { exception_type: COMException, text_regex: '(?i)0x800706BA|0x800706BE|RPC server is unavailable|remote procedure call failed' }
+  category: ENVIRONMENT
+  title: Excel stopped responding
+  message: Excel closed or stopped responding while the bot was using it.
+  user_steps: ["Close all Excel windows", "Rerun the task and leave the PC alone while it runs"]
+  rerun_safe: true
+
+- id: INPUT_SHEET_MISSING
+  description: A worksheet the bot needs is missing (DISP_E_BADINDEX 0x8002000B, sheet not found)
+  match: { text_regex: '(?i)0x8002000B|DISP_E_BADINDEX|(work)?sheet .{0,60}(not found|does not exist)|cannot find (the )?(work)?sheet' }
+  category: DATA
+  title: A sheet is missing from the input file
+  message: A sheet the bot needs is missing from the input file. It may be an old copy of the template.
+  user_steps: ["Use the latest input template", "Fix the file and rerun the task"]
+  rerun_safe: false
+
+- id: EXCEL_REFUSED
+  description: Excel refused an action (COMException 0x800A03EC – protected sheet, read-only file, bad range)
+  match: { exception_type: COMException, text_regex: '(?i)0x800A03EC' }
+  category: DATA
+  title: Excel would not change the file
+  message: Excel would not let the bot change the input file. The file may be read-only or a sheet may be protected.
+  user_steps: ["Make sure the input file is not read-only and no sheet is protected", "Rerun the task"]
+  rerun_safe: false
+
+- id: BOT_FILES_INCOMPLETE
+  description: Bot files incomplete or the wrong version (FileLoadException, TypeLoadException, MissingMethodException …)
+  match:
+    exception_type: [System.IO.FileLoadException, System.TypeLoadException, System.MissingMethodException, System.MissingFieldException, System.BadImageFormatException]
+  category: ENVIRONMENT
+  title: The bot's files are incomplete
+  message: Some of the bot's files on your PC are missing or out of date.
+  user_steps: ["Close the task", "Start it again from the Genie menu so it downloads again"]
+  rerun_safe: true
+
+- id: OUT_OF_MEMORY
+  description: The PC ran out of memory (OutOfMemoryException, insufficient memory)
+  match: { text_regex: '(?i)OutOfMemoryException|insufficient memory|not enough memory' }
+  category: ENVIRONMENT
+  title: Your PC ran out of memory
+  message: Your PC ran out of memory while the bot was working.
+  user_steps: ["Close programs and Excel files you are not using", "Rerun the task"]
+  rerun_safe: true
+
+- id: UI_WINDOW_NOT_FOUND
+  description: Target application window not found (pop-up, slow app, or app down)
+  match: { exception_type: AutomationException, message_regex: "(?i)couldn'?t find window|window .* not found|element not found" }
+  category: ENVIRONMENT
+  title: The bot could not find the application window
+  message: The bot could not find the application screen it works on. Usually a pop-up was open or the application was slow.
+  user_steps: ["Close any pop-ups in the application", "Make sure the application is open and responding", "Rerun the task and leave the PC alone while it runs"]
+  rerun_safe: true
+  dependency: ICON
+  on_correlation: EXTERNAL_DEPENDENCY
+
+- id: UI_ELEMENT_NOT_AVAILABLE
+  description: A screen element was disabled, hidden or covered (ElementNotAvailableException / ElementNotEnabledException)
+  match: { exception_type: [ElementNotAvailableException, ElementNotEnabledException] }
+  category: ENVIRONMENT
+  title: The bot could not use a button or field
+  message: A button or field the bot needed was hidden, greyed out or covered by another window.
+  user_steps: ["Close any pop-ups and other windows over the application", "Rerun the task and leave the PC alone while it runs"]
+  rerun_safe: true
+
+- id: RUN_INTERRUPTED
+  description: The run was stopped part-way (process killed, ThreadAbortException)
+  match: { exception_type: System.Threading.ThreadAbortException }
+  category: ENVIRONMENT
+  title: The run was stopped part-way
+  message: The bot was stopped before it finished, for example because it was closed or the PC was locked or restarted.
+  user_steps: ["Rerun the task and leave it running until it finishes"]
+  rerun_safe: false
+
+- id: HANG_NO_ERROR
+  description: Bot stopped responding without logging an error
+  match: { failure_type: HANG }
+  category: ENVIRONMENT
+  title: The bot stopped responding
+  message: The bot stopped responding, so GenieGuard closed it. A hidden pop-up or a slow application usually causes this.
+  user_steps: ["Check for pop-ups or messages in the application", "Rerun the task"]
+  rerun_safe: true
+
+# ── the input ───────────────────────────────────────────────────────────────────────────────────────────────
 - id: FILE_NOT_FOUND
-  description: Input file missing
+  description: Input file or folder missing
   match: { exception_type: [System.IO.FileNotFoundException, System.IO.DirectoryNotFoundException] }
   category: DATA
   title: An input file is missing
@@ -75,31 +278,75 @@
   user_steps: ["Check the dates and numbers in the input file", "Fix the file and rerun the task"]
   rerun_safe: false
 
-- id: UI_WINDOW_NOT_FOUND
-  description: Target application window not found (pop-up, slow app, or app down)
-  match: { exception_type: AutomationException, message_regex: "(?i)couldn'?t find window|window .* not found|element not found" }
-  category: ENVIRONMENT
-  title: The bot could not find the application window
-  message: The bot could not find the application screen it works on. Usually a pop-up was open or the application was slow.
-  user_steps: ["Close any pop-ups in the application", "Make sure the application is open and responding", "Rerun the task and leave the PC alone while it runs"]
-  rerun_safe: true
-  dependency: ICON
-  on_correlation: EXTERNAL_DEPENDENCY
+- id: INPUT_EMPTY
+  description: The input has no rows to process
+  match: { text_regex: '(?i)(input|source) (file|sheet|data) (is )?empty|no (rows|records|items) (were )?(found|to process)' }
+  category: DATA
+  title: The input file is empty
+  message: The bot found nothing to work on in the input file.
+  user_steps: ["Check you saved the input file with its rows filled in", "Rerun the task"]
+  rerun_safe: false
 
-- id: HANG_NO_ERROR
-  description: Bot stopped responding without logging an error
-  match: { failure_type: HANG }
-  category: ENVIRONMENT
-  title: The bot stopped responding
-  message: The bot stopped responding, so GenieGuard closed it. A hidden pop-up or a slow application usually causes this.
-  user_steps: ["Check for pop-ups or messages in the application", "Rerun the task"]
-  rerun_safe: true
-
+# ── a bug in the bot (Genie team) ───────────────────────────────────────────────────────────────────────────
 - id: NULL_REFERENCE
   description: Unhandled null reference in bot code
   match: { exception_type: System.NullReferenceException }
   category: BOT_DEFECT
   title: The bot needs a fix
   message: The bot ran into a problem it cannot handle. The Genie team needs to fix the bot.
+  user_steps: ["Nothing to do on your side – the bot needs a fix from Genie support", "Don't run this task again until you get the email saying it is fixed"]
+  rerun_safe: false
+
+- id: ARGUMENT_NULL
+  description: A required value was missing in bot code (ArgumentNullException)
+  match: { exception_type: System.ArgumentNullException }
+  category: BOT_DEFECT
+  title: The bot needs a fix
+  message: The bot ran into a problem it cannot handle. The Genie team needs to fix the bot.
+  user_steps: ["Nothing to do on your side – the bot needs a fix from Genie support", "Don't run this task again until you get the email saying it is fixed"]
+  rerun_safe: false
+
+- id: INDEX_OUT_OF_RANGE
+  description: Index or argument out of range in bot code
+  match: { exception_type: [System.IndexOutOfRangeException, System.ArgumentOutOfRangeException] }
+  category: BOT_DEFECT
+  title: The bot needs a fix
+  message: The bot ran into a problem it cannot handle. The Genie team needs to fix the bot.
+  user_steps: ["Nothing to do on your side – the bot needs a fix from Genie support", "Don't run this task again until you get the email saying it is fixed"]
+  rerun_safe: false
+
+- id: KEY_NOT_FOUND
+  description: A lookup did not find its key (KeyNotFoundException)
+  match: { exception_type: System.Collections.Generic.KeyNotFoundException }
+  category: BOT_DEFECT
+  title: The bot needs a fix
+  message: The bot ran into a problem it cannot handle. The Genie team needs to fix the bot.
+  user_steps: ["Nothing to do on your side – the bot needs a fix from Genie support", "Don't run this task again until you get the email saying it is fixed"]
+  rerun_safe: false
+
+- id: INVALID_OPERATION
+  description: InvalidOperationException in bot code (empty sequence, collection modified, nullable without value)
+  match: { exception_type: System.InvalidOperationException, text_regex: '(?i)sequence contains (no|more than one)|collection was modified|nullable object must have a value' }
+  category: BOT_DEFECT
+  title: The bot needs a fix
+  message: The bot ran into a problem it cannot handle. The Genie team needs to fix the bot.
+  user_steps: ["Nothing to do on your side – the bot needs a fix from Genie support", "Don't run this task again until you get the email saying it is fixed"]
+  rerun_safe: false
+
+- id: CONFIG_MISSING
+  description: A setting is missing from the bot's configuration (ConfigurationErrorsException, appSettings)
+  match: { text_regex: '(?i)ConfigurationErrorsException|configuration (setting|key|section).{0,60}(missing|not found)|appSettings' }
+  category: BOT_DEFECT
+  title: The bot is not set up correctly
+  message: A setting the bot needs is missing. The Genie team needs to fix the bot's setup.
+  user_steps: ["Nothing to do on your side – the bot needs a fix from Genie support", "Don't run this task again until you get the email saying it is fixed"]
+  rerun_safe: false
+
+- id: NOT_IMPLEMENTED
+  description: Code path not implemented or not supported (NotImplementedException / NotSupportedException)
+  match: { exception_type: [System.NotImplementedException, System.NotSupportedException] }
+  category: BOT_DEFECT
+  title: The bot needs a fix
+  message: The bot reached a case it was not built for. The Genie team needs to fix the bot.
   user_steps: ["Nothing to do on your side – the bot needs a fix from Genie support", "Don't run this task again until you get the email saying it is fixed"]
   rerun_safe: false

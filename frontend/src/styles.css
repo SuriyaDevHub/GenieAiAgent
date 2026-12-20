@@ -778,3 +778,5 @@ dl.sugg dt { color: var(--muted); font-weight: 600; } dl.sugg dd { margin: 0; ov
 .note-ok { padding: 6px 8px; border-left: 3px solid var(--colorPaletteGreenBorder2, #107c10);
   background: var(--colorPaletteGreenBackground1, #f1faf1); white-space: pre-wrap; }
 .card.note-err { background: var(--colorPaletteRedBackground1, #fdf3f4); }
+.table-wrap { overflow-x: auto; max-width: 100%; }
+.section-tabs { overflow-x: auto; max-width: 100%; scrollbar-width: thin; }

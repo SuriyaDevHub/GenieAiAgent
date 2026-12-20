@@ -11,7 +11,7 @@ from genie_ai.intake.processor import process_run
 from tests.test_triage import log, rid
 
 ERR = log("[INFO] : Writing workbook;",
-          "[ERROR] : System.Runtime.InteropServices.COMException: Exception from HRESULT: 0x800A03EC;",
+          "[ERROR] : Genie.Common.AllocationException: Allocation could not be written to the workbook;",
           "   at Microsoft.Office.Interop.Excel.Range.PasteSpecial();")
 ANSWER = {"category": "ENVIRONMENT", "title": "Excel issue", "message": "Close all Excel files and rerun.",
           "user_steps": ["Close Excel", "Rerun the bot"], "rerun_safe": False, "technical_summary": ""}

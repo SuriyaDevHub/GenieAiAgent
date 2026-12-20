@@ -12,7 +12,7 @@ from genie_ai.intake.processor import process_run
 from genie_ai.integrations import jira_format as jf
 from tests.test_triage import log, rid
 
-ERR = log("[INFO] : Loading bonds;", "[ERROR] : System.ArgumentOutOfRangeException: Index was out of range. Must be non-negative;")
+ERR = log("[INFO] : Loading bonds;", "[ERROR] : Genie.Common.AllocationException: Index was out of range. Must be non-negative;")
 OTHER = log("[INFO] : Loading bonds;", "[ERROR] : System.IO.FileNotFoundException: Could not find file 'C:\\in\\x.xlsx';")
 WARN_OK = log("[INFO] : Loading bonds;", "[WARNING] : Grid refresh threw NullReferenceException, retried;",
               "[INFO] : Bot Run Completed;")

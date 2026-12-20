@@ -190,10 +190,47 @@ def rules() -> dict:
         rows = [{"id": r.id, "position": r.position, "active": r.active, "version": r.version,
                  "updated_by": r.updated_by, "updated_at": r.updated_at, "data": r.data}
                 for r in s.scalars(select(RuleDef).order_by(RuleDef.position, RuleDef.id))]
-    k = get_knowledge(get_settings())
+    settings = get_settings()
+    k = get_knowledge(settings)
+    from genie_ai.triage.engine import DEFAULT_STEPS, DEFAULT_TEXT
+
+    builtin = {str(r.get("id")) for r in rules_store._yaml(settings.config_dir / "rules.yaml") if r.get("id")}
+    for r in rows:
+        r["builtin"] = r["id"] in builtin
     return {"rules": rows, "systems": [{"id": d.id, "name": d.name} for d in k.dependencies.values()],
             "categories": list(rules_store.CATEGORIES), "failure_types": [f for f in rules_store.FAILURE_TYPES if f],
-            "source": k.source}
+            "source": k.source,
+            "templates": {c: {"title": DEFAULT_TEXT.get(c, ("", ""))[0], "message": DEFAULT_TEXT.get(c, ("", ""))[1],
+                              "steps": list(DEFAULT_STEPS.get(c, []))}
+                          for c in rules_store.CATEGORIES},
+            "common_exceptions": COMMON_EXCEPTIONS}
+
+
+# Exceptions the C# bots commonly throw, with a plain name for the rule editor's picker.
+COMMON_EXCEPTIONS = [
+    ("NullReferenceException", "Something the bot expected was missing (null)"),
+    ("ArgumentNullException", "A required value was not passed"),
+    ("ArgumentOutOfRangeException", "A value was outside the allowed range"),
+    ("IndexOutOfRangeException", "A list or table was shorter than expected"),
+    ("KeyNotFoundException", "A lookup value was not found"),
+    ("InvalidOperationException", "The bot did a step at the wrong time"),
+    ("FormatException", "A value had the wrong format (date, number)"),
+    ("InvalidCastException", "A value was of the wrong type"),
+    ("FileNotFoundException", "A file was not found"),
+    ("DirectoryNotFoundException", "A folder was not found"),
+    ("IOException", "A file was in use or could not be written"),
+    ("UnauthorizedAccessException", "No permission to a file or folder"),
+    ("COMException", "Excel or another Office app refused the action"),
+    ("TimeoutException", "A system took too long to answer"),
+    ("WebException", "A web service call failed"),
+    ("HttpRequestException", "A web service call failed"),
+    ("SqlException", "The bot's database call failed"),
+    ("OutOfMemoryException", "The PC ran out of memory"),
+    ("ThreadAbortException", "The run was stopped"),
+    ("ConfigurationErrorsException", "A bot setting is missing or wrong"),
+    ("NotImplementedException", "The bot reached a step that is not built yet"),
+]
+COMMON_EXCEPTIONS = [{"type": t, "label": label} for t, label in COMMON_EXCEPTIONS]
 
 
 @router.put("/rules/{rid}")
