@@ -79,6 +79,64 @@ class PreparedDoc:
     group_key: str = ""
     sections: dict | None = None  # masked Problem / Cause / Resolution parsed from the description
     review_status: str | None = None
+    links: list = field(default_factory=list)
+    reopened: int = 0
+    updated: str = ""
+    extraction: dict | None = None  # structured, without AI (rules); the AI pass adds to it when asked
+
+
+SYMPTOM_RX = re.compile(r"\b(error|exception|fail(?:s|ed|ure)?|unable|cannot|can't|could not|not (?:found|able|working|"
+                        r"responding|loaded|opening)|time ?out|timed out|stuck|hang(?:s|ing)?|crash(?:ed)?|"
+                        r"freez(?:e|es|ing)|denied|rejected|missing|wrong|incorrect|blank|empty)\b", re.I)
+_NUM = re.compile(r"\b\d+\b")
+
+
+def symptoms_of(text: str, limit: int = 5) -> list[str]:
+    """Sentences that describe what was observed (errors, failures, hangs) – already masked text."""
+    out: list[str] = []
+    for part in re.split(r"(?<=[.!?;])\s+|\n+", text or ""):
+        p = part.strip(" -•*\t")
+        if 12 <= len(p) and SYMPTOM_RX.search(p) and p.lower() not in {o.lower() for o in out}:
+            out.append(_first_sentences(p, 200))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def error_signatures_of(exc_type: str, error_line: str, text: str, limit: int = 5) -> list[str]:
+    """Exception types and the error lines with numbers made generic – the technical fingerprint of a problem."""
+    out: list[str] = []
+    for x in [exc_type, error_line, *re.findall(r"(?:[A-Za-z_][\w`]*\.)+[A-Za-z_]\w*(?:Exception|Error)\b", text or "")]:
+        x = _NUM.sub("<N>", (x or "").strip())[:200]
+        if x and x.lower() not in {o.lower() for o in out}:
+            out.append(x)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def rules_extraction(*, problem: str, symptom_source: str, exc_type: str, error_line: str, root_cause: str,
+                     cause_written: bool, resolution: str, workaround: str, fix_source: str, evidence: list[dict],
+                     reopened: int) -> dict:
+    """What a ticket is about, read without AI. rca_status: 'confirmed' only when the cause was written down as such
+    (root-cause field or section of a resolved ticket); a cause found in a comment is 'unconfirmed'."""
+    where = {"field": "Jira field", "description": "description section", "comment": "comment"}.get(fix_source, "")
+    ev = []
+    if resolution:
+        ns = [e.get("n") for e in evidence if e.get("n")]
+        ev.append({"where": f"comment {ns[0]}" if fix_source == "comment" and ns else where, "type": "RESOLUTION",
+                   "statement": _first_sentences(resolution, 200)})
+    if root_cause:
+        ev.append({"where": where if cause_written else "comment", "type": "CONFIRMED_RCA" if cause_written else
+                   "SUSPECTED_RCA", "statement": _first_sentences(root_cause, 200)})
+    return {"source": "rules", "problem": _first_sentences(problem, 1200), "symptoms": symptoms_of(symptom_source),
+            "error_signatures": error_signatures_of(exc_type, error_line, symptom_source),
+            "confirmed_rca": root_cause if cause_written else "", "suspected_rca": [] if cause_written or not root_cause
+            else [root_cause], "rca_status": "confirmed" if root_cause and cause_written else
+            "unconfirmed" if root_cause else "unknown", "resolution_steps": [resolution] if resolution else [],
+            "workaround": [workaround] if workaround else [], "investigation": [], "validation": [], "prevention": [],
+            "evidence": ev, "reopened": reopened, "confidence": 0.8 if fix_source in ("field", "description") else
+            0.5 if fix_source == "comment" else 0.2}
 
 
 def render_text(symptom: str, root_cause: str, resolution: str, max_chars: int) -> str:
@@ -174,7 +232,8 @@ def prepare_document(
     masked_sections = {"found": [masker.mask(h).text[:60] for h in sections.found[:12]], **{k: _first_sentences(masker.mask(v).text, 1200) if v else ""
                                                         for k, v in (("problem", sections.problem),
                                                                      ("cause", sections.cause),
-                                                                     ("resolution", sections.resolution))}}
+                                                                     ("resolution", sections.resolution),
+                                                                     ("workaround", getattr(sections, "workaround", "")))}}
 
     reasons: list[str] = []
     if include_statuses and status and status.lower() not in {s.lower() for s in include_statuses}:
@@ -188,6 +247,15 @@ def prepare_document(
         reasons.append("blocked by leak gate: " + ", ".join(sorted({f.type for f in leaks})))
 
     signature = compute_signature(exc) if exc else ""
+    reopened = int(fields.get("reopened") or 0) if str(fields.get("reopened") or "0").isdigit() else 0
+    cause_written = bool(root_cause) and (fix.fix_source == "field" or bool(sections.cause and sections.structured))
+    extraction = rules_extraction(
+        problem=masked_sections.get("problem") or masker.mask(_first_sentences(problem or summary, 1200)).text,
+        symptom_source=masker.mask("\n".join([summary, problem or ""])[:4000]).text,
+        exc_type=exc.type if exc else "", error_line=error_line, root_cause=root_cause, cause_written=cause_written,
+        resolution=resolution, workaround=masked_sections.get("workaround", ""), fix_source=fix.fix_source,
+        evidence=fix.evidence, reopened=reopened)
+    links = fields.get("links") if isinstance(fields.get("links"), list) else []
     return PreparedDoc(
         jira_key=key,
         status=status,
@@ -212,4 +280,8 @@ def prepare_document(
         group_key=group_key(signature, masked_summary),
         sections=masked_sections if sections.structured else None,
         review_status="pending" if fix.tier == "B" else None,
+        links=links,
+        reopened=reopened,
+        updated=str(fields.get("updated") or "").strip()[:50],
+        extraction=extraction,
     )

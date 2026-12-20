@@ -50,14 +50,15 @@ def test_end_to_end_kb_flow():
         stats = job["result"]
         assert stats["documents"] == 3 and stats["included"] == 2 and stats["duplicates_in_file"] == 1
 
-        est = c.post("/api/v1/kb/index/estimate", json={}).json()
-        assert est["to_embed"] == 2
+        # Processing groups the tickets into knowledge articles (one per problem) and indexes their cards.
+        assert stats["articles"]["tickets"] >= 3, stats
         job = _wait(c, c.post("/api/v1/kb/index/build", json={}).json()["job_id"])
         assert job["status"] == "succeeded", job
         assert c.post("/api/v1/kb/index/estimate", json={}).json()["to_embed"] == 0  # cached
 
         res = c.post("/api/v1/kb/search", json={"text": "Pricing API 503 Server Unavailable"}).json()
-        assert res["results"][0]["jira_key"] == "GEN-2"
+        top = res["results"][0]
+        assert top["jira_key"].startswith("KB-") and "GEN-2" in top["group_members"]
 
         lab = c.post("/api/v1/lab/analyse", json={"text": c.get("/api/v1/lab/sample").json()["text"]}).json()
         assert lab["runs"][0]["groups"][0]["occurrences"] == 2

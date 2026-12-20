@@ -602,6 +602,18 @@ ANSWERED_BY = {"dependency": "System outage", "known_issue": "Known issue (L2)",
 def answered_by(source: str, kb_key: str = "") -> str:
     """One readable label for who answered an incident (stored in the status document, shown everywhere)."""
     if source in ("kb", "history"):
+        if kb_key.startswith("KB-"):  # a knowledge article: say how many Jira tickets back it
+            try:
+                from sqlalchemy import func as _f
+                from sqlalchemy import select as _sel
+
+                from genie_ai.db import KbMember
+
+                with session_scope() as s:
+                    n = s.scalar(_sel(_f.count(KbMember.jira_key)).where(KbMember.article_id == int(kb_key[3:]))) or 0
+                return f"Knowledge base – {kb_key} (from {n} Jira ticket{'s' if n != 1 else ''})"
+            except Exception:  # noqa: BLE001 – a label only
+                return f"Knowledge base – {kb_key}"
         return f"KB – {kb_key}" if kb_key else "KB"
     if source == "ai" and kb_key:
         return "AI + KB"

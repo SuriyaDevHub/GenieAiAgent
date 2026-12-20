@@ -10,6 +10,7 @@ import time
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC
 from pathlib import Path
 
 import numpy as np
@@ -278,7 +279,19 @@ def _process(import_id: int, user: str, job_id: int, settings: Settings) -> dict
 
 def process_import(import_id: int, user: str) -> int:
     settings = get_settings()
-    return submit_job("kb.process_import", user, lambda job_id: _process(import_id, user, job_id, settings))
+
+    def work(job_id: int) -> dict:
+        stats = _process(import_id, user, job_id, settings)
+        _update_job(job_id, progress=0.9, message="grouping into knowledge articles")
+        from genie_ai.kb import articles
+
+        try:
+            stats["articles"] = articles.regroup(user)
+        except Exception as e:  # noqa: BLE001 – the tickets are in; grouping can be re-run from the console
+            stats["articles"] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
+        return stats
+
+    return submit_job("kb.process_import", user, work)
 
 
 # ── Import straight from Jira epics ──────────────────────────────────────────────────
@@ -323,9 +336,130 @@ def jira_import(body: dict, user: str) -> int:
                   scanned=res.scanned)
         _update_job(job_id, progress=0.5, message=f"{res.kept} tickets read – preprocessing")
         stats = _process(import_id, user, job_id, settings)
+        with session_scope() as s:
+            imp = _get_import(s, import_id)
+            j = dict((imp.stats or {}).get("jira") or {})
+            j["last_sync"] = utcnow().isoformat()
+            j["own"] = res.own
+            imp.stats = {**(imp.stats or {}), "jira": j}
+        _update_job(job_id, progress=0.9, message="grouping into knowledge articles")
+        from genie_ai.kb import articles
+
+        try:
+            stats["articles"] = articles.regroup(user)
+        except Exception as e:  # noqa: BLE001 – the import is stored; grouping can be run again from Overview
+            stats["articles"] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
         return {"import_id": import_id, **stats}
 
     return submit_job("kb.jira_import", user, work)
+
+
+def _upsert(import_id: int, rows: list[dict], user: str, settings: Settings) -> dict:
+    """Incremental sync: replace only the tickets that changed; every other ticket of the source stays as it is."""
+    with session_scope() as s:
+        imp = _get_import(s, import_id)
+        docs = {d.jira_key: d for d in (_prepare([r], imp, settings)[0] for r in rows) if d.jira_key}
+        if docs:
+            s.execute(delete(KbDocument).where(KbDocument.import_id == import_id, KbDocument.jira_key.in_(list(docs))))
+        new = changed = 0
+        for d in docs.values():
+            prev = s.scalar(select(KbDocument).where(KbDocument.jira_key == d.jira_key).order_by(KbDocument.id.desc()))
+            if prev is None:
+                new += 1
+            elif prev.text_hash != d.text_hash:
+                changed += 1
+            row = KbDocument(import_id=import_id, **d.__dict__)
+            carried = _carry_over(s, import_id, d)
+            if carried:
+                apply_fix(row, settings, **carried)
+            s.add(row)
+        s.flush()
+        total = s.scalar(select(func.count(KbDocument.id)).where(KbDocument.import_id == import_id)) or 0
+        imp.status = "processed"
+        imp.row_count = int(total)
+        audit(s, user, "kb.import.synced", "kb_import", import_id, read=len(rows), new=new, changed=changed)
+    return {"read": len(rows), "new": new, "changed": changed}
+
+
+SYNC_OVERLAP_H = 24  # Jira reads "updated >=" in the user's time zone – a day of overlap never misses a change
+
+
+def jira_sync(import_id: int, user: str, full: bool = False, then_pipeline: bool = True) -> int:
+    """Read what changed in Jira since the last sync (or everything with full=True) into the same source."""
+    from datetime import datetime, timedelta
+
+    settings = get_settings()
+    with session_scope() as s:
+        imp = _get_import(s, import_id)
+        if imp.source != "jira":
+            raise KbError("Only Jira sources can be synced – upload the CSV again")
+        query = dict((imp.filters or {}).get("jira") or {})
+        last = ((imp.stats or {}).get("jira") or {}).get("last_sync", "")
+    q = jira_source.JiraQuery.from_settings(settings, query)
+
+    def work(job_id: int) -> dict:
+        started = datetime.now(UTC)
+        since = ""
+        if last and not full:
+            try:
+                since = (datetime.fromisoformat(last) - timedelta(hours=SYNC_OVERLAP_H)).strftime("%Y-%m-%d %H:%M")
+            except ValueError:
+                since = ""
+        try:
+            res = jira_source.fetch(q, settings, lambda m: _update_job(job_id, progress=0.2, message=m), since=since)
+        except IntegrationError as e:
+            raise KbError(str(e)) from None
+        _update_job(job_id, progress=0.5, message=f"{res.kept} changed ticket(s) read – preprocessing")
+        out = _upsert(import_id, res.rows, user, settings)
+        with session_scope() as s:
+            imp = _get_import(s, import_id)
+            j = dict((imp.stats or {}).get("jira") or {})
+            hist = list(j.get("history") or [])[-19:] + [{"at": started.isoformat(), "since": since or "full",
+                                                          "read": res.kept, "own": res.own, **out}]
+            j.update(last_sync=started.isoformat(), jql=res.jql, history=hist)
+            imp.stats = {**(imp.stats or {}), "jira": j, "documents": s.scalar(
+                select(func.count(KbDocument.id)).where(KbDocument.import_id == import_id)) or 0}
+        if then_pipeline and (out["new"] or out["changed"]):
+            _update_job(job_id, progress=0.7, message="grouping into knowledge articles")
+            from genie_ai.kb import articles
+
+            out["articles"] = articles.regroup(user)
+        return {"import_id": import_id, "since": since or "full", "own": res.own, **out}
+
+    return submit_job("kb.jira_sync", user, work)
+
+
+def due_syncs() -> list[int]:
+    """Jira sources whose schedule says a sync is due (Sources → schedule, stored in the database)."""
+    from datetime import datetime, timedelta
+
+    from genie_ai.kb import articles
+
+    every = int(articles.settings().get("sync_every_hours") or 0)
+    if every <= 0:
+        return []
+    now = datetime.now(UTC)
+    out = []
+    with session_scope() as s:
+        for imp in s.scalars(select(KbImport).where(KbImport.source == "jira", KbImport.status == "processed")):
+            last = ((imp.stats or {}).get("jira") or {}).get("last_sync", "")
+            try:
+                ok = not last or datetime.fromisoformat(last) <= now - timedelta(hours=every)
+            except ValueError:
+                ok = True
+            if ok:
+                out.append(imp.id)
+    return out
+
+
+def start_due_syncs() -> list[int]:
+    """Start the scheduled syncs that are due – none while a sync is still queued or running."""
+    with session_scope() as s:
+        busy = s.scalar(select(func.count(Job.id)).where(Job.kind == "kb.jira_sync",
+                                                         Job.status.in_(["queued", "running"])))
+    if busy:
+        return []
+    return [jira_sync(i, "genie-ai (schedule)") for i in due_syncs()[:1]]
 
 
 def jira_refresh(import_id: int, user: str) -> int:
@@ -419,13 +553,17 @@ def _docs_for_index(s: Session, import_ids: list[int] | None) -> list[KbDocument
     latest: dict[str, KbDocument] = {}
     for d in s.scalars(q.order_by(KbDocument.import_id)):
         latest[d.jira_key] = d  # same ticket in several imports → newest import wins
-    from genie_ai.kb.groups import approved_member_ids
+    from genie_ai.kb.articles import member_keys
 
-    grouped = approved_member_ids(s)  # their approved group card stands for them
+    sources = dict(s.execute(select(KbImport.id, KbImport.source)).all())
+    in_article = member_keys(s)  # their article card stands for them
     seen_hash: set[str] = set()
     out: list[KbDocument] = []
     for d in latest.values():
-        if d.id in grouped:
+        src = sources.get(d.import_id)
+        if src == "group":
+            continue  # old group cards: replaced by knowledge articles
+        if src in ("csv", "jira", None) and d.jira_key in in_article:
             continue
         if d.text_hash in seen_hash:
             continue

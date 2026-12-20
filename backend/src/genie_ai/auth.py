@@ -46,10 +46,13 @@ POLICY: list[tuple[set[str], re.Pattern[str], str]] = [
     ({"POST"}, re.compile(r"^/kb/search$"), "admin"),
     ({"GET"}, re.compile(r"^/kb/review$"), "admin"),  # L2 reviews fixes too (Tier B is visible to L2 only)
     ({"POST"}, re.compile(r"^/kb/documents/\d+/review$"), "admin"),
-    ({"GET"}, re.compile(r"^/kb/groups$"), "admin"),
+    ({"GET"}, re.compile(r"^/kb/(overview|articles|articles/\d+|pairs|pairs/metrics)$"), "admin"),
+    ({"PUT"}, re.compile(r"^/kb/articles/\d+$"), "admin"),
+    ({"POST"}, re.compile(r"^/kb/articles/(\d+/(publish|status|grouping-ok|restore|merge|split)|move)$"), "admin"),
+    ({"POST"}, re.compile(r"^/kb/(pairs/label|ask|ask/explain|ask/explain/estimate)$"), "admin"),
+    ({"POST"}, re.compile(r"^/kb/documents/\d+/extract(/estimate)?$"), "admin"),  # one ticket, on click
     ({"POST"}, re.compile(r"^/incidents/\d+/l2-suggestion$"), "admin"),
     ({"GET"}, re.compile(r"^/incidents/\d+/l2-suggestion/estimate$"), "admin"),
-    ({"POST"}, re.compile(r"^/kb/groups/(rebuild|\d+/(approve|reject|merge)|split/\d+)$"), "admin"),
     ({"GET", "POST"}, re.compile(r"^/lab/"), "admin"),
     ({"GET"}, re.compile(r"^/incidents/\d+/ticket-preview$"), "admin"),
     ({"POST"}, re.compile(r"^/incidents/(replay|\d+/(verify|review|close|decide))$"), "admin"),

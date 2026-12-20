@@ -406,7 +406,7 @@ def platform() -> dict:
     from genie_ai.triage import llm
 
     known = {"diagnosis": llm.SYSTEM_PROMPT, l2_suggest.PURPOSE: l2_suggest.SYSTEM, fix_extract.PURPOSE: fix_extract.SYSTEM,
-             fix_extract.PURPOSE + " (root cause only)": fix_extract.CAUSE_SYSTEM, **ai_log.PROMPTS}
+             **ai_log.PROMPTS}
     prompts = [{"purpose": p, "version": ai_log.prompt_version(text), "text": text} for p, text in sorted(known.items())]
     return {"env": s.env, "version": s.app_version,
             "models": {"llm": s.llm_model, "embeddings": s.embedding_model,

@@ -6,7 +6,15 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy import func, or_, select
 
 from genie_ai.api.deps import User, current_user
-from genie_ai.api.schemas import DocumentPatch, IndexRequest, JiraQueryIn, MappingIn, ReviewIn, SearchIn
+from genie_ai.api.schemas import (
+    DocumentPatch,
+    ExtractIn,
+    IndexRequest,
+    JiraQueryIn,
+    MappingIn,
+    ReviewIn,
+    SearchIn,
+)
 from genie_ai.config import get_settings
 from genie_ai.db import IndexVersion, KbDocument, KbImport, audit, session_scope
 from genie_ai.kb import fix_extract, service, snapshot
@@ -162,7 +170,7 @@ def review_list(tier: str = "", review: str = "", q: str = "", import_id: int | 
     """The newest version of each ticket, most frequent problem first (known-issue groups)."""
     with session_scope() as s:
         stmt = select(KbDocument).join(KbImport, KbImport.id == KbDocument.import_id).where(
-            KbImport.status == "processed", or_(KbImport.source.is_(None), KbImport.source != "group"))
+            KbImport.status == "processed", or_(KbImport.source.is_(None), KbImport.source.not_in(["group", "article"])))
         if import_id is not None:
             stmt = stmt.where(KbDocument.import_id == import_id)
         latest: dict[str, KbDocument] = {}
@@ -206,17 +214,34 @@ def review_doc(doc_id: int, body: ReviewIn, user: User = Depends(current_user)) 
 
 
 @router.post("/ai-extract/estimate")
-def ai_extract_estimate(body: IndexRequest) -> dict:
-    return fix_extract.estimate(body.import_ids)
+def ai_extract_estimate(body: ExtractIn) -> dict:
+    """Bulk (managers) or, with doc_ids, the chosen tickets. force: read again even if nothing changed."""
+    return fix_extract.estimate(body.import_ids, doc_ids=body.doc_ids, force=body.force)
 
 
-@router.post("/ai-extract")
-def ai_extract(body: IndexRequest, user: User = Depends(current_user)) -> dict:
+def _extract_job(body: ExtractIn, user: User) -> dict:
     def work(job_id: int) -> dict:
         return fix_extract.run(body.import_ids, user.id,
                                lambda i, n: service._update_job(job_id, progress=i / max(1, n),
-                                                                message=f"{i}/{n} tickets"))
+                                                                message=f"{i}/{n} tickets"),
+                               doc_ids=body.doc_ids, force=body.force)
     return {"job_id": service.submit_job("kb.ai_extract", user.id, work)}
+
+
+@router.post("/ai-extract")
+def ai_extract(body: ExtractIn, user: User = Depends(current_user)) -> dict:
+    return _extract_job(body, user)
+
+
+@router.post("/documents/{doc_id}/extract/estimate")
+def doc_extract_estimate(doc_id: int, force: bool = True) -> dict:
+    return fix_extract.estimate(None, doc_ids=[doc_id], force=force)
+
+
+@router.post("/documents/{doc_id}/extract")
+def doc_extract(doc_id: int, force: bool = True, user: User = Depends(current_user)) -> dict:
+    """L2: one ticket, on click (cost shown first)."""
+    return _extract_job(ExtractIn(doc_ids=[doc_id], force=force), user)
 
 
 @router.post("/embedding/test")
@@ -279,75 +304,3 @@ def search(body: SearchIn, _: User = Depends(current_user)) -> dict:
 
         out["results"] = rank_by_task(out["results"], body.bot, body.task, get_settings().task_match_boost)
     return out
-
-
-# ── Problem groups: similar tickets decided once, one card per group in the index ───────────
-from pydantic import BaseModel as _Model  # noqa: E402
-
-from genie_ai.kb import groups  # noqa: E402
-
-
-def _g(fn, *a, **kw):
-    try:
-        return fn(*a, **kw)
-    except groups.GroupError as e:
-        raise HTTPException(400, str(e)) from e
-
-
-@router.get("/groups")
-def group_list(status: str = "") -> dict:
-    return groups.listing(status)
-
-
-class RegroupIn(_Model):
-    similarity: str = "normal"
-
-
-@router.post("/groups/rebuild")
-def group_rebuild(body: RegroupIn, user: User = Depends(current_user)) -> dict:
-    if body.similarity not in groups.THRESHOLDS:
-        raise HTTPException(400, "similarity must be strict, normal or loose")
-    return {"job_id": service.submit_job("kb.groups", user.id, lambda _job: groups.regroup(user.id, body.similarity))}
-
-
-class Solution(_Model):
-    kind: str = "fix"
-    text: str = ""
-    source: str = "reviewer"
-
-
-class GroupApproveIn(_Model):
-    title: str = ""
-    root_cause: str = ""
-    solutions: list[Solution] = []
-    user_message: str | None = None
-    user_steps: list[str] | None = None
-
-
-@router.post("/groups/{gid}/approve")
-def group_approve(gid: int, body: GroupApproveIn, user: User = Depends(current_user)) -> dict:
-    return _g(groups.approve, gid, user.id, title=body.title, root_cause=body.root_cause,
-              solutions=[x.model_dump() for x in body.solutions], user_message=body.user_message,
-              user_steps=body.user_steps)
-
-
-@router.post("/groups/{gid}/reject")
-def group_reject(gid: int, user: User = Depends(current_user)) -> dict:
-    _g(groups.reject, gid, user.id)
-    return {"rejected": gid}
-
-
-class MergeIn(_Model):
-    into: int
-
-
-@router.post("/groups/{gid}/merge")
-def group_merge(gid: int, body: MergeIn, user: User = Depends(current_user)) -> dict:
-    _g(groups.merge, gid, body.into, user.id)
-    return {"merged": gid, "into": body.into}
-
-
-@router.post("/groups/split/{doc_id}")
-def group_split(doc_id: int, user: User = Depends(current_user)) -> dict:
-    _g(groups.split, doc_id, user.id)
-    return {"split": doc_id}

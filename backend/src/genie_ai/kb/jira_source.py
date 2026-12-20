@@ -11,6 +11,7 @@ Reporter / assignee are only compared in memory to mark who wrote a comment; nam
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -18,9 +19,12 @@ from dataclasses import dataclass, field
 from genie_ai.config import Settings
 from genie_ai.contracts import IntegrationError
 
+log = logging.getLogger(__name__)
+
 EPIC_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]+-\d+$")
-BASE_FIELDS = ["summary", "description", "status", "resolution", "resolutiondate", "created", "components",
-               "comment", "assignee", "reporter", "issuetype"]
+BASE_FIELDS = ["summary", "description", "status", "resolution", "resolutiondate", "created", "updated", "components",
+               "comment", "assignee", "reporter", "issuetype", "issuelinks"]
+DONE_NAMES = {"done", "closed", "resolved", "completed"}
 
 
 @dataclass
@@ -30,6 +34,7 @@ class JiraQuery:
     extra_jql: str = ""
     max_comments: int = 0
     project_key: str = ""  # the project holding the prod-issue epics (may differ from GENIE_JIRA_PROJECT_KEY); "" = any
+    include_own: bool = True  # also Genie Pulse's own tickets once Done (they carry L2 RCA / L2 Resolution)
 
     @classmethod
     def from_settings(cls, s: Settings, body: dict | None = None) -> JiraQuery:
@@ -44,11 +49,12 @@ class JiraQuery:
             max_comments=int(b.get("max_comments") if b.get("max_comments") is not None else s.kb_jira_max_comments),
             project_key=((b.get("project_key") if b.get("project_key") is not None else s.kb_jira_project_key)
                          or "").strip().upper(),
+            include_own=bool(b.get("include_own", True)),
         )
 
     def as_dict(self) -> dict:
         return {"epic_names": self.epic_names, "summary_text": self.summary_text, "extra_jql": self.extra_jql,
-                "max_comments": self.max_comments, "project_key": self.project_key}
+                "max_comments": self.max_comments, "project_key": self.project_key, "include_own": self.include_own}
 
 
 @dataclass
@@ -68,6 +74,8 @@ class FetchResult:
     kept: int = 0  # after the summary filter
     comments: int = 0
     truncated: bool = False
+    own: int = 0  # Genie Pulse's own Done tickets added
+    since: str = ""  # incremental: only tickets updated since this time (Jira "yyyy-MM-dd HH:mm")
 
 
 def _quote(v: str) -> str:
@@ -104,11 +112,14 @@ def summary_matcher(text: str) -> Callable[[str], bool]:
     return lambda s: bool(rx.search(s or ""))
 
 
-def _page_all(client, jql: str, fields: str, page: int, cap: int, progress=None):
+def _page_all(client, jql: str, fields: str, page: int, cap: int, progress=None, expand: str = ""):
     start = 0
     total = None
     while True:
-        data = client.search_page(jql, fields=fields, start_at=start, max_results=page)
+        try:
+            data = client.search_page(jql, fields=fields, start_at=start, max_results=page, expand=expand)
+        except TypeError:  # an older search_page() without expand: no change history, everything else works
+            data = client.search_page(jql, fields=fields, start_at=start, max_results=page)
         issues = data.get("issues", []) or []
         total = int(data.get("total", total if total is not None else len(issues)))
         yield from issues
@@ -185,6 +196,29 @@ def _comments(client, issue: dict, limit: int) -> list[dict]:
     return items
 
 
+def links_of(issue: dict) -> list[dict]:
+    """Issue links as [{"type": "Duplicate", "dir": "out"|"in", "key"}] – a Duplicate link keeps two tickets together."""
+    out = []
+    for ln in (issue.get("fields", {}) or {}).get("issuelinks") or []:
+        t = (ln.get("type") or {}).get("name", "") if isinstance(ln, dict) else ""
+        for direction, side in (("out", "outwardIssue"), ("in", "inwardIssue")):
+            other = ln.get(side) if isinstance(ln, dict) else None
+            if isinstance(other, dict) and other.get("key"):
+                out.append({"type": str(t)[:40], "dir": direction, "key": str(other["key"])[:50]})
+    return out[:30]
+
+
+def reopened_of(issue: dict) -> int:
+    """How often the ticket left Done again (change history) – a fix that did not hold."""
+    n = 0
+    for h in ((issue.get("changelog") or {}).get("histories") or []):
+        for it in h.get("items") or []:
+            if (it.get("field") or "").lower() == "status" and \
+                    (it.get("fromString") or "").lower() in DONE_NAMES and (it.get("toString") or "").lower() not in DONE_NAMES:
+                n += 1
+    return n
+
+
 def to_row(issue: dict, comments: list[dict], s: Settings) -> dict:
     f = issue.get("fields", {}) or {}
     assignee, reporter = _person(f.get("assignee")), _person(f.get("reporter"))
@@ -209,7 +243,10 @@ def to_row(issue: dict, comments: list[dict], s: Settings) -> dict:
         "status": text(f.get("status")),
         "resolution": text(f.get("resolution")),
         "created": f.get("created") or "",
+        "updated": f.get("updated") or "",
         "resolved": f.get("resolutiondate") or "",
+        "links": links_of(issue),
+        "reopened": reopened_of(issue),
         "components": text(f.get("components")),
         "root_cause": text(f.get(s.kb_jira_root_cause_field)) if s.kb_jira_root_cause_field else "",
         "resolution_text": text(f.get(s.kb_jira_resolution_field)) if s.kb_jira_resolution_field else "",
@@ -244,7 +281,18 @@ def check(q: JiraQuery, s: Settings) -> dict:
             "summary_filter": q.summary_text or "(none)"}
 
 
-def fetch(q: JiraQuery, s: Settings, progress: Callable[[str], None] | None = None) -> FetchResult:
+def own_done_keys() -> list[str]:
+    """Genie Pulse's own tickets that reached Done – their L2 RCA / L2 Resolution become knowledge too."""
+    from sqlalchemy import select
+
+    from genie_ai.db import JiraTicket, session_scope
+
+    with session_scope() as db:
+        return list(db.scalars(select(JiraTicket.key).where(JiraTicket.status_category == "done")))[:500]
+
+
+def fetch(q: JiraQuery, s: Settings, progress: Callable[[str], None] | None = None, since: str = "") -> FetchResult:
+    """since = "yyyy-MM-dd HH:mm": only tickets updated since then (incremental sync, the caller adds an overlap)."""
     if not q.epic_names:
         raise IntegrationError("Enter at least one epic name or epic key")
     client = _client()
@@ -253,6 +301,10 @@ def fetch(q: JiraQuery, s: Settings, progress: Callable[[str], None] | None = No
     if not keys:
         raise IntegrationError("None of the epics was found in Jira – check the names (Epic Name field) or use keys")
     jql = children_jql(keys, s, q.extra_jql, q.project_key)
+    if since:
+        jql = jql.replace(" ORDER BY", f' AND updated >= "{since}" ORDER BY') if " ORDER BY" in jql \
+            else f'{jql} AND updated >= "{since}"'
+
     fields = ",".join(BASE_FIELDS + [f for f in (s.kb_jira_root_cause_field, s.kb_jira_resolution_field) if f])
     keep = summary_matcher(q.summary_text)
     res = FetchResult(epics=epics, jql=jql)
@@ -261,8 +313,9 @@ def fetch(q: JiraQuery, s: Settings, progress: Callable[[str], None] | None = No
         if progress:
             progress(f"read {min(done, total)}/{total} tickets from Jira")
 
+    res.since = since
     for issue in _page_all(client, jql, fields, max(1, min(s.kb_jira_page_size, 100)), s.kb_jira_max_issues,
-                           page_progress):
+                           page_progress, expand="changelog"):
         res.scanned += 1
         if res.scanned > s.kb_jira_max_issues:
             res.truncated = True
@@ -272,5 +325,22 @@ def fetch(q: JiraQuery, s: Settings, progress: Callable[[str], None] | None = No
         comments = _comments(client, issue, q.max_comments)
         res.comments += len(comments)
         res.rows.append(to_row(issue, comments, s))
+    own = own_done_keys() if q.include_own else []
+    seen = {r["key"] for r in res.rows}
+    own = [k for k in own if k not in seen]
+    for start in range(0, len(own), 50):  # by key, in small batches
+        chunk = own[start:start + 50]
+        ojql = "key in (" + ", ".join(_quote(k) for k in chunk) + ")"
+        if since:
+            ojql += f' AND updated >= "{since}"'
+        try:
+            for issue in _page_all(client, ojql, fields, 50, 50, expand="changelog"):
+                comments = _comments(client, issue, q.max_comments)
+                res.comments += len(comments)
+                res.rows.append(to_row(issue, comments, s))
+                res.own += 1
+        except Exception as e:  # noqa: BLE001 – a deleted or moved ticket must not stop the sync
+            log.warning("own Genie Pulse tickets not read: %s", type(e).__name__)
+            continue
     res.kept = len(res.rows)
     return res

@@ -131,7 +131,7 @@ def test_jira_epic_import_review_and_ai(jira, monkeypatch):
         starts = [s for (q, s, n) in FakeJira.calls if q.startswith('project = GIAT AND "Epic Link"') and n == 2]
         assert starts == [0, 2]  # read in batches of 2
 
-        rv = c.get("/api/v1/kb/review").json()
+        rv = c.get("/api/v1/kb/review?q=GIAT&limit=100").json()
         by_key = {d["jira_key"]: d for d in rv["items"]}
         g10 = by_key["GIAT-10"]
         assert g10["tier"] == "B" and g10["review_status"] == "pending" and g10["fix_source"] == "comment"
@@ -155,22 +155,26 @@ def test_jira_epic_import_review_and_ai(jira, monkeypatch):
         assert c.post(f"/api/v1/kb/documents/{by_key['GIAT-12']['id']}/review",
                       json={"action": "approve"}).status_code == 400  # nothing to approve yet
 
-        # AI extraction for the Tier C ticket (fake model): cites comment 3
+        # AI extraction (fake model): structured answer; the Tier C ticket cites comment 3
         class FakeChat:
             def __init__(self, settings):
                 pass
 
             def complete(self, system, user, *, max_tokens, temperature, json_mode):
-                assert FAKE_ISIN not in user
-                if system == fix_extract.CAUSE_SYSTEM:  # a fix is known, the root cause was never written
-                    assert "How it was fixed:" in user
-                    return ChatReply(json.dumps({"root_cause": "Selector out of date", "confidence": 0.7}), 200, 20)
-                assert "[3]" in user
-                return ChatReply(json.dumps({"resolved": True, "root_cause": "Window title changed after upgrade",
-                                             "resolution": "Update the window selector", "confidence": 0.8,
-                                             "evidence": [3]}), 300, 40)
+                assert FAKE_ISIN not in user and system == fix_extract.SYSTEM and "[D]" in user
+                if "window title is different" in user:
+                    return ChatReply(json.dumps({
+                        "problem": "IM bot cannot find the ICON window", "symptoms": ["Window not found"],
+                        "confirmed_rca": "Window title changed after the app upgrade", "rca_status": "confirmed",
+                        "suspected_rca": ["ICON slow to open"], "resolution_steps": ["Update the window selector"],
+                        "evidence": [{"ref": 3, "type": "CONFIRMED_RCA", "statement": "window title is different"},
+                                     {"ref": 99, "type": "RESOLUTION", "statement": "made up"}],
+                        "confidence": 0.8}), 300, 40)
+                return ChatReply(json.dumps({"problem": "something", "rca_status": "confirmed",
+                                             "confirmed_rca": "a guess without evidence", "confidence": 0.4}), 200, 20)
 
         monkeypatch.setenv("GENIE_LLM_PROVIDER", "openai")
+        monkeypatch.setenv("GENIE_KB_AI_EXTRACT_MAX_DOCS", "200")
         from genie_ai.config import get_settings
         get_settings.cache_clear()
         monkeypatch.setattr(fix_extract, "ChatClient", FakeChat)
@@ -179,20 +183,33 @@ def test_jira_epic_import_review_and_ai(jira, monkeypatch):
         job = _wait(c, c.post("/api/v1/kb/ai-extract", json={}).json()["job_id"])
         assert job["status"] == "succeeded", job
         assert job["result"]["fix_found"] >= 1
-        g12 = {x["jira_key"]: x for x in c.get("/api/v1/kb/review").json()["items"]}["GIAT-12"]
+        g12 = {x["jira_key"]: x for x in c.get("/api/v1/kb/review?q=GIAT&limit=100").json()["items"]}["GIAT-12"]
         assert g12["tier"] == "B" and g12["fix_source"] == "ai" and g12["included"] is True
+        from genie_ai.db import KbDocument, session_scope
+        with session_scope() as s:
+            ex = s.get(KbDocument, g12["id"]).extraction
+            other = s.get(KbDocument, by_key["GIAT-11"]["id"]).extraction
+        assert ex["source"] == "ai" and ex["rca_status"] == "confirmed"
+        assert [e["where"] for e in ex["evidence"]] == ["comment 3"]  # evidence that does not exist is dropped
+        assert other["rca_status"] != "confirmed"  # "confirmed" without a cited statement is not trusted
         assert c.post("/api/v1/kb/ai-extract/estimate", json={}).json()["tickets"] == 0  # never paid twice
-        assert job["result"]["cause_suggested"] >= 1
-        assert any((x.get("ai") or {}).get("suggested_root_cause") == "Selector out of date"
-                   for x in c.get("/api/v1/kb/review").json()["items"])
+        one = c.post("/api/v1/kb/ai-extract/estimate", json={"doc_ids": [g12["id"]], "force": True}).json()
+        assert one["tickets"] == 1  # per ticket, forced: re-read on purpose
 
         # refresh from Jira keeps the approval and the AI result
         imp_id = r["import_id"]
         job = _wait(c, c.post(f"/api/v1/kb/imports/{imp_id}/refresh").json()["job_id"])
         assert job["status"] == "succeeded", job
-        again = {x["jira_key"]: x for x in c.get("/api/v1/kb/review").json()["items"]}
+        again = {x["jira_key"]: x for x in c.get("/api/v1/kb/review?q=GIAT&limit=100").json()["items"]}
         assert again["GIAT-10"]["review_status"] == "approved" and again["GIAT-10"]["tier"] == "A"
         assert again["GIAT-12"]["fix_source"] == "ai"
+
+        # incremental sync: only what changed since the last sync (with a day of overlap)
+        FakeJira.calls = []
+        job = _wait(c, c.post(f"/api/v1/kb/imports/{imp_id}/sync", json={}).json()["job_id"])
+        assert job["status"] == "succeeded", job
+        assert any("updated >=" in q for (q, _, _) in FakeJira.calls)
+        assert "articles" in job["result"] or job["result"]["new"] == 0
 
         # reject removes it from the index
         rej = c.post(f"/api/v1/kb/documents/{again['GIAT-12']['id']}/review", json={"action": "reject"}).json()

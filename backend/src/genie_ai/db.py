@@ -95,6 +95,13 @@ class KbDocument(Base):
     user_text: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # L2's "What to tell the user": {message, steps}
     problem_group: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)  # KbGroup.id (2+ similar tickets)
     group_locked: Mapped[bool | None] = mapped_column(Boolean, nullable=True)  # set by L2 split / merge: regroup keeps it
+    # Knowledge articles (Dec 2026): what the ticket is about, read without AI (and with AI when asked)
+    bot: Mapped[str | None] = mapped_column(String(100), nullable=True)  # from the summary "IM - Task - …" when known
+    task: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    links: Mapped[list | None] = mapped_column(JSON, nullable=True)  # [{"type": "Duplicate", "dir": "out", "key": "X-1"}]
+    reopened: Mapped[int | None] = mapped_column(Integer, nullable=True)  # times moved back out of Done (change history)
+    updated: Mapped[str | None] = mapped_column(String(50), nullable=True)  # Jira "updated" – incremental sync
+    extraction: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # structured: problem, symptoms, errors, rca …
 
 
 class KbGroup(Base):
@@ -115,6 +122,78 @@ class KbGroup(Base):
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class KbArticle(Base):
+    """One knowledge article per problem and root cause, backed by its Jira tickets (members).
+
+    draft (no fix yet – a knowledge gap) → review → published → revalidate (a new ticket joined / one reopened) →
+    published again; retired / rejected never answer. Only published articles with a root cause that is not merely
+    suspected answer users; everything else is L2-only context."""
+
+    __tablename__ = "kb_articles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    bot: Mapped[str] = mapped_column(String(100), default="", index=True)
+    title: Mapped[str] = mapped_column(String(300), default="")  # all text masked
+    status: Mapped[str] = mapped_column(String(20), default="review", index=True)
+    problem: Mapped[str] = mapped_column(Text, default="")
+    symptoms: Mapped[list] = mapped_column(JSON, default=list)
+    error_signatures: Mapped[list] = mapped_column(JSON, default=list)
+    root_cause: Mapped[str] = mapped_column(Text, default="")
+    rca_status: Mapped[str] = mapped_column(String(20), default="unknown")  # confirmed | unconfirmed | unknown
+    other_causes: Mapped[list] = mapped_column(JSON, default=list)  # suspected / disproved causes, kept for L2
+    investigation: Mapped[list] = mapped_column(JSON, default=list)
+    solutions: Mapped[list] = mapped_column(JSON, default=list)  # [{"kind": "fix"|"workaround", "text", "source"}]
+    validation: Mapped[list] = mapped_column(JSON, default=list)
+    prevention: Mapped[list] = mapped_column(JSON, default=list)
+    user_text: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # L2's "What to tell the user"
+    evidence: Mapped[list] = mapped_column(JSON, default=list)  # [{"jira_key", "where", "type", "statement"}]
+    conflicts: Mapped[list] = mapped_column(JSON, default=list)  # differing fixes / causes worth a look
+    related: Mapped[list] = mapped_column(JSON, default=list)  # [{"id", "score"}] 0.70–0.85: related, not merged
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    needs_check: Mapped[bool] = mapped_column(Boolean, default=False)  # grouped by similarity, not identical
+    check_reason: Mapped[str] = mapped_column(String(300), default="")
+    revalidate_reason: Mapped[str] = mapped_column(String(300), default="")
+    auto_published: Mapped[bool] = mapped_column(Boolean, default=False)  # fix from Jira's Resolution description
+    edited: Mapped[bool] = mapped_column(Boolean, default=False)  # L2 changed the text: regroup keeps it
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    card_doc_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    published_by: Mapped[str] = mapped_column(String(100), default="")
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class KbMember(Base):
+    """Which article a Jira ticket belongs to (by key, so re-imports keep it). locked = L2 put it there."""
+
+    __tablename__ = "kb_article_members"
+
+    jira_key: Mapped[str] = mapped_column(String(50), primary_key=True)
+    article_id: Mapped[int] = mapped_column(Integer, index=True)
+    locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    how: Mapped[str] = mapped_column(String(200), default="")  # "Jira duplicate link", "similar 0.91 (problem 0.94 …)"
+    score: Mapped[float] = mapped_column(Float, default=0.0)
+    added_by: Mapped[str] = mapped_column(String(100), default="genie-ai")
+    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class KbPairLabel(Base):
+    """L2's answer to "same problem?" for two tickets – a grouping rule (same = keep together, different = never
+    together) and the yardstick for how good the automatic grouping is."""
+
+    __tablename__ = "kb_pair_labels"
+    __table_args__ = (UniqueConstraint("a_key", "b_key"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    a_key: Mapped[str] = mapped_column(String(50), index=True)
+    b_key: Mapped[str] = mapped_column(String(50), index=True)
+    label: Mapped[str] = mapped_column(String(10))  # same | different
+    source: Mapped[str] = mapped_column(String(20), default="l2")  # l2 | split | merge
+    by: Mapped[str] = mapped_column(String(100), default="")
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class EmbeddingCache(Base):

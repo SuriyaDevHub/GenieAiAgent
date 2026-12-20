@@ -45,6 +45,12 @@ class IntegrationWorker:
             from genie_ai import known_issues as _ki
 
             result["known_issue_fix_check"] = _ki.finalize()  # fix released + everyone reran → resolved
+            try:  # knowledge base: Jira sources on their schedule (Knowledge → Sources), one sync at a time
+                from genie_ai.kb import service as kb_service
+
+                result["kb_sync"] = kb_service.start_due_syncs()
+            except Exception as e:  # noqa: BLE001 – never stop the worker for this
+                result["kb_sync"] = {"error": type(e).__name__}
             if s.jira_enabled:  # Users Affected / Log File Path(s) of our tickets, at most once a minute each
                 try:
                     result["jira_descriptions"] = jira.refresh_descriptions()
