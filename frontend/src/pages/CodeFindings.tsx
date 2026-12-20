@@ -179,11 +179,18 @@ function FindingPage({ id, kind }: { id: number; kind: Kind }) {
         {f.updated_by && <p className="muted small">Last changed by {f.updated_by}{f.updated_at ? ` · ${when(f.updated_at)}` : ""}</p>}
         {jira.data?.jira_key && <MessageBar intent="success"><MessageBarBody>Raised <JiraLink k={jira.data.jira_key} /> (counts only, no user IDs).</MessageBarBody></MessageBar>}
       </div>
+      {kind === "data" ? (
+        <div className="card">
+          <h3 style={{ marginTop: 0 }}>Evidence for L2</h3>
+          <p className="muted small">Data warnings are not problems to fix – the run carried on. Keep this as evidence: when a
+            user says the output is wrong, the runs below show which input rows the bot skipped or changed, and when. No AI
+            suggestion is needed here.</p>
+        </div>
+      ) : (
       <div className="card">
         <div className="card-head"><h3 style={{ margin: 0 }}>AI suggestion</h3><Badge appearance="tint" color="warning">advice only – not verified</Badge></div>
         <p className="muted small">
-          {kind === "data" ? "Ask the AI how to explain this input problem to the user, what they should correct, and an input check the bot team could add."
-            : "Ask the AI for the likely cause, a workaround Prod Support can use now, and a fix for the bot team."}
+          Ask the AI for the likely cause, a workaround Prod Support can use now, and a fix for the bot team.
           {" "}Only the masked warning, sample lines, counts and approved past fixes are sent – no user IDs. Nothing is kept until you save it in L2 notes.
         </p>
         <ErrorBar error={ask.error} />
@@ -191,14 +198,14 @@ function FindingPage({ id, kind }: { id: number; kind: Kind }) {
           <>
             <dl className="sugg">
               <dt>Likely cause</dt><dd><Masked text={f.ai_suggestion.likely_root_cause} /></dd>
-              <dt>{kind === "data" ? "Guidance for the user" : "Workaround (Prod Support, now)"}</dt><dd><Masked text={f.ai_suggestion.workaround || "–"} /></dd>
-              <dt>{kind === "data" ? "Input check the bot could add" : "Permanent fix (bot team)"}</dt><dd><Masked text={f.ai_suggestion.permanent_fix || "–"} /></dd>
+              <dt>Workaround (Prod Support, now)</dt><dd><Masked text={f.ai_suggestion.workaround || "–"} /></dd>
+              <dt>Permanent fix (bot team)</dt><dd><Masked text={f.ai_suggestion.permanent_fix || "–"} /></dd>
               {f.ai_suggestion.checks.length > 0 && <><dt>Check first</dt><dd><ul style={{ margin: 0, paddingLeft: 18 }}>{f.ai_suggestion.checks.map((c, x) => <li key={x}><Masked text={c} /></li>)}</ul></dd></>}
             </dl>
             <p className="muted small">Confidence {Math.round(f.ai_suggestion.confidence * 100)}% · {f.ai_suggestion.model} · {f.ai_suggestion.tokens} tokens · ${f.ai_suggestion.cost_usd.toFixed(4)} · {when(f.ai_suggestion.at)}</p>
             <div className="row">
               <Button appearance="primary" onClick={() => setDraft({ ...v, l2_cause: f.ai_suggestion!.likely_root_cause,
-                l2_fix: kind === "data" ? f.ai_suggestion!.workaround : [f.ai_suggestion!.workaround, f.ai_suggestion!.permanent_fix].filter(Boolean).join("\n\nPermanent fix: ") })}>
+                l2_fix: [f.ai_suggestion!.workaround, f.ai_suggestion!.permanent_fix].filter(Boolean).join("\n\nPermanent fix: ") })}>
                 Use as draft in L2 notes</Button>
               <Button disabled={ask.isPending} onClick={() => ask.mutate(true)}>{ask.isPending ? "Asking…" : "Ask again"}</Button>
             </div>
@@ -211,6 +218,7 @@ function FindingPage({ id, kind }: { id: number; kind: Kind }) {
           </div>
         )}
       </div>
+      )}
       {kind === "code" && <CodeFixCard id={id} saved={f.code_fix ?? null} aiOn={f.ai_available}
         onDraft={(c) => setDraft({ ...v, l2_cause: c.likely_cause_in_code, l2_fix: c.proposed_change.slice(0, 3900) })} />}
       <div className="card">

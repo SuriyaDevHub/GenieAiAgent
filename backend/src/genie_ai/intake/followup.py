@@ -137,6 +137,20 @@ def create_ticket_request(run_id: str, *, source: str, user_id: str = "", commen
         s.flush()
         audit(s, actor, "ticket.requested", "incident", inc.id, source=source, urgency=tr.urgency)
         tr_id, inc_id = tr.id, inc.id
+        di_id = _open_outage(s, inc)
+        if di_id:  # a system is down: one alert for everyone already went to the team – never one ticket per run
+            tr.status, tr.handled_by = "handled", "outage"
+            tr.note = f"No ticket – outage #{di_id} is open; the user is emailed when the system is back."
+            if inc.state == "TICKET_REQUESTED":
+                inc.state = "DIAGNOSED"
+    if di_id:
+        from genie_ai.intake.processor import update_status_for_outage
+
+        try:
+            update_status_for_outage(di_id, asked=inc_id)
+        except Exception:  # noqa: BLE001
+            log.warning("GenieGuard status not updated for outage %s", di_id)
+        return tr_id
     # Known issues: a request for a confirmed issue adds the user to its ticket; otherwise it proposes the issue to L2.
     from genie_ai import known_issues
     from genie_ai.db import KnownIssue
@@ -179,6 +193,16 @@ def create_ticket_request(run_id: str, *, source: str, user_id: str = "", commen
     except Exception:  # noqa: BLE001 – the request itself is stored; L2 handles it from the Review queue
         pass
     return tr_id
+
+
+def _open_outage(s, inc: Incident) -> int | None:
+    """The open (declared or detected) outage this incident belongs to, if any."""
+    from genie_ai.db import DependencyIncident
+
+    if not inc.dependency_incident_id:
+        return None
+    di = s.get(DependencyIncident, inc.dependency_incident_id)
+    return di.id if di is not None and di.state in ("OPEN", "SUSPECTED") else None
 
 
 def _after_link(inc_id: int, key: str) -> None:

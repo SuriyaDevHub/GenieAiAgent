@@ -267,7 +267,8 @@ class Run(Base):
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
-DEMO_RESET_REASON = "Live demo reset"  # closed by Admin → Live demo → Reset; never counted as real history
+SIM_CLEARED_REASON = "Simulated test data cleared"  # closed by the workbench's Clear; never counted as real history
+DEMO_RESET_REASON = "Live demo reset"  # older rows (the Live demo was removed in Dec 2026); also never counted
 
 
 class Incident(Base):

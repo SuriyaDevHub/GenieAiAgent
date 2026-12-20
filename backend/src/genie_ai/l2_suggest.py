@@ -194,6 +194,8 @@ def suggest_finding(fid: int, actor: str, force: bool = False) -> dict:
         if f.ai_suggestion and not force:
             return f.ai_suggestion
         kind = f.kind or "code"
+        if kind == "data":  # evidence for L2 only (the run carried on) – no AI advice is asked for
+            raise SuggestError("No AI suggestion for data warnings – they are evidence for L2")
         hits = list(s.execute(select(CodeFindingHit.task, CodeFindingHit.user_id).where(CodeFindingHit.finding_id == fid)))
         ctx = {"bot": f.bot, "kind": "input data warning" if kind == "data" else "code warning",
                "warning": f.message, "sample_lines": f.sample.splitlines()[:6], "times_logged": f.occurrences,

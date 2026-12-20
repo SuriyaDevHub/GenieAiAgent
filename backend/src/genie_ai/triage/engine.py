@@ -22,6 +22,7 @@ from sqlalchemy import select
 from genie_ai.config import Settings
 from genie_ai.db import (
     DEMO_RESET_REASON,
+    SIM_CLEARED_REASON,
     DependencyIncident,
     Incident,
     Run,
@@ -47,6 +48,17 @@ DEFAULT_TEXT = {
     "UNKNOWN": ("We could not find the cause", "The bot stopped and we could not find the cause automatically."),
 }
 # plain steps per category – used when an answer's own wording is too technical for a Business Ops user
+def outage_message(dep, di=None) -> str:
+    """What users are told while a system is down. Most specific wins: what L2 / the outage contact wrote when declaring
+    it → the system's own text → the default. The ETA is added when there is one, and changes reach users who already
+    failed (processor.update_status_for_outage)."""
+    message = (getattr(di, "user_message", "") or getattr(dep, "user_message", "")
+               or (f"The bot stopped because {dep.name} is not working at the moment. This is not a problem with "
+                   f"the bot or your PC. {dep.owner_team or 'The owning team'} is informed."))
+    eta = getattr(di, "eta", None)
+    return message + (f" Expected back: {eta}." if eta else "")
+
+
 DEFAULT_STEPS = {
     "EXTERNAL_DEPENDENCY": ["Wait about 15 minutes", "Rerun the task"],
     "ENVIRONMENT": ["Close any pop-ups and the files this task uses", "Rerun the task and leave the PC alone while it runs"],
@@ -279,13 +291,7 @@ class TriageEngine:
 
     def _dep_decision(self, dep: Dependency, di_id: int | None, rule: Rule | None, why: str,
                       di: DependencyIncident | None = None) -> Decision:
-        # most specific message wins: what L2 / the outage contact wrote when declaring it → the system's own text
-        message = (getattr(di, "user_message", "") or dep.user_message
-                   or (f"The bot stopped because {dep.name} is not working at the moment. This is not a problem with "
-                       f"the bot or your PC. {dep.owner_team or 'The owning team'} is informed."))
-        eta = getattr(di, "eta", None)
-        if eta:
-            message += f" Expected back: {eta}."
+        message = outage_message(dep, di)
         return Decision(
             category="EXTERNAL_DEPENDENCY", source="dependency", verified=True, confidence=1.0,
             title=f"{dep.name} is not available – not a bot problem",
@@ -324,7 +330,7 @@ class TriageEngine:
 
     def _correlation(self, inp: TriageInput) -> tuple[int, int]:
         """Failures with the same bot + signature in the window, counting this run. Simulated (demo) runs only count
-        with simulated runs and real runs with real runs, and runs closed by a Live demo reset never count – a demo
+        with simulated runs and real runs with real runs, and runs closed by clearing simulated data never count – a test
         must never make a real user's run look like an outage."""
         if not inp.signature:
             return 1, 1
@@ -334,7 +340,7 @@ class TriageEngine:
                              .join(Run, Run.run_id == Incident.run_id)
                              .where(Incident.bot == inp.bot, Incident.signature == inp.signature,
                                     Incident.created_at >= since, Run.origin != "replay")).all()
-        rows = [r for r in rows if r.closed_reason != DEMO_RESET_REASON
+        rows = [r for r in rows if r.closed_reason not in (DEMO_RESET_REASON, SIM_CLEARED_REASON)
                 and bool((r.evidence or {}).get("simulated")) == inp.simulated]
         users = {r.user_id for r in rows if r.user_id}
         return len(rows) + 1, len(users) + (0 if not inp.user_id or inp.user_id in users else 1)

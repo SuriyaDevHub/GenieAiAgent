@@ -630,3 +630,41 @@ def test_add_me_tells_the_team_once_combined_and_a_fixed_ticket_answers_fix_read
     tr = ticket(d)
     assert tr.status == "handled" and tr.handled_by == "fix-ready" and tr.jira_key == key
     assert _status(d)["state"] == "FIX_READY"
+
+
+def test_outage_runs_never_get_a_ticket_each_and_eta_reaches_users(services):
+    """Several users hit a declared outage and click Raise ticket: no Jira ticket at all (the team already has one alert),
+    the window says why. A new ETA reaches the users who already failed – window and one email each."""
+    import json as _json
+
+    from genie_ai.api.main import create_app
+
+    api = log("[INFO] : Calling Pricing API;",
+              "[ERROR] : System.Net.WebException: The remote server returned an error: (503) Service Unavailable. "
+              "Pricing API did not respond.;")
+    with TestClient(create_app()) as c:
+        di = c.post("/api/v1/dependencies/PRICING_API/declare", json={"note": "down"}).json()["id"]
+        runs = []
+        for u, t in (("u1", "Prices"), ("u2", "Curves"), ("u1", "Curves")):
+            r = rid()
+            process_run(r, {"bot": "BOT_OUT", "task": t, "user_id": u}, api, origin="guard")
+            create_ticket_request(r, source="user", user_id=u)
+            runs.append(r)
+        for r in runs:
+            tr = ticket(r)
+            assert tr.status == "handled" and tr.handled_by == "outage" and not tr.jira_key
+        from genie_ai.integrations import jira as jira_mod
+
+        assert jira_mod.process_pending()["raised"] == 0
+        store = get_store(get_settings())
+        doc = _json.loads(store.get(f"incidents/status/{runs[0]}.json"))
+        assert doc["ticket"]["state"] == "outage" and "No ticket needed" in doc["ticket"]["message"]
+
+        r2 = c.post("/api/v1/dependencies/PRICING_API/declare", json={"eta": "15:30"}).json()
+        assert r2["updated_users"] is True
+        doc = _json.loads(store.get(f"incidents/status/{runs[1]}.json"))
+        assert "Expected back: 15:30." in doc["message"] and doc["outage"]["eta"] == "15:30"
+        mails = notes(kind="outage_updated", ref=f"outage:{di}")
+        assert len(mails) == 2  # one per user and bot (u1 failed twice: still one email)
+        c.post("/api/v1/dependencies/PRICING_API/declare", json={"eta": "15:30"})  # same ETA again: no new email
+        assert len(notes(kind="outage_updated", ref=f"outage:{di}")) == 2

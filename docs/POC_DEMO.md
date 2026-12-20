@@ -1,136 +1,76 @@
-# Genie Pulse POC – live end-to-end demo
+# Genie Pulse POC – demo script (GenieGuard workbench)
 
-The demo runs in the console: **Admin → Live demo** (managers, DEV or UAT only). Three users' PCs are played in
-real time against this Genie Pulse:
+A real-time, end-to-end demo: test users run bot tasks on "PCs" in the **GenieGuard workbench**, and the audience
+watches Genie Pulse answer them, group them, raise one Jira ticket and tell the users. Everything is real – the S3
+mailbox, Genie Pulse, Jira (gojira) and the e-mail previews. Only the PCs are simulated.
 
-- each PC writes a bot log, and its GenieGuard uploads the failure to the S3 mailbox (`incidents/incoming/…`);
-- Genie Pulse's poller picks it up, diagnoses it and writes the answer back (`incidents/status/…`);
-- the PC window shows that answer, the user's choice (Rerun / Raise ticket / Close) goes back through S3;
-- Jira and e-mail are the real ones. **You move the Jira ticket in gojira yourself** – Genie Pulse never changes a
-  ticket's status.
+> The console's Live demo page was removed in Dec 2026. The workbench (`tools/genieguard_sim/workbench.py`) does
+> everything it did, for any user and any task, and is what the Genie team will compare the real GenieGuard against.
 
-Nothing is faked on the Genie Pulse side: the incidents, known issues, outages, tickets and e-mails are created by the
-normal code. Every simulated incident carries a **Simulated** badge and never counts as proof that an answer works.
+**Screen layout (projector):** left half the workbench with two or three PC windows; right half the Genie Pulse
+console (Incidents, Known issues, Systems & outages, Notifications).
 
-| User | Employee no. (fake) | Task |
+## Before the demo (10 min)
+
+1. DEV or UAT only. `git pull`, `npm run build` in `frontend`, restart the backend.
+2. **Admin → Pilot control → Live** (in shadow mode the PCs show nothing). Jira on, create mode **auto**.
+3. Start the workbench:
+   ```powershell
+   cd backend
+   .venv\Scripts\python ..\tools\genieguard_sim\workbench.py
+   ```
+4. Click **Clear simulated test data** (bottom right) to start from a clean slate. It closes what earlier simulated runs
+   left open and deletes the simulator's S3 files – real incidents are never touched, nothing is deleted from the
+   database.
+5. Make sure three test users exist (employee numbers **452xxxx** only), e.g. 4520001 Asha, 4520002 Ben,
+   4520003 Chen, all with the same two tasks of one bot. **Open PC** for each.
+
+## Act 1 · "I can fix it myself" – 3 min
+
+| Click | What the audience sees | Say |
 |---|---|---|
-| Asha | 90000101 | DMDS Bond Set-up |
-| Ben | 90000102 | DMDS Bond Set-up |
-| Chen | 90000103 | Warrants Recon |
+| Asha: task 1, **Input file left open in Excel**, **Run** | Log lines stream; in seconds the window says *Close the Excel files used by this task · Rerun the task* | "A rule answered in seconds – no ticket, no wait, in plain words." |
+| Asha: **Rerun – it works** | The incident closes as resolved in the console | "Genie Pulse learns this answer worked." |
 
-Allow 25–30 minutes for all four acts.
+## Act 2 · "It's not the bot" – 5 min
 
-## Before the demo
+| Click | What the audience sees | Say |
+|---|---|---|
+| Ben and Chen: **A system is down → Pricing API**, **Run** within a few minutes | Both windows: *Pricing API is not available – not a bot problem. Nothing to do… Don't run this task again until the system is back.* Console: one outage on **Systems & outages**, one team e-mail | "Two users, one alert – Prod Support didn't get two calls." |
+| Ben: **Raise ticket…** anyway | Window: *No ticket needed – Genie support already knows Pricing API is down.* No Jira ticket is created | "Users can't flood Jira during an outage." |
+| Console: **Update message / ETA → 15:30 → Save – tell affected users** | Within 30 s both windows show *Expected back: 15:30*; each user gets one *Update* e-mail (Notifications) | "The ETA reaches people who already failed – not only the next run." |
+| Chen: run the task again | Pre-flight: *Pricing API is down – expected back 15:30* (**Wait** / **Run anyway**) | "GenieGuard checks before it starts." |
+| Console: **Mark recovered** | Windows: *Pricing API is back – run the task again*; "back" e-mails | |
 
-1. **DEV or UAT.** The page refuses PROD and the pilot.
-2. **Admin → Pilot control → Live.** In shadow mode the PCs get no answer (the page warns you).
-3. **The service bucket keys can write `incidents/` and `status/`.** Play Act 1 once beforehand: if it can't write,
-   Asha's window shows the error.
-4. **Jira connected** with the test project (needed for Act 3 and the regression in Act 4).
-5. **Reading the mailbox:** if the background poller is off (`GENIE_INTAKE_ENABLED=false`), the page hands each upload
-   over by itself – the status bar says "Poller off – the demo hands files over". Nothing to set.
-6. Click **Reset demo** to start from a clean session (see *Start again*).
+## Act 3 · "One problem, one ticket" – 10 min
 
-Put the browser full screen. The page has three columns: the act card on top, the three PC windows, and on the right
-**What Genie Pulse did** (live checks, each linked to the console page) and **Follow a user**.
+| Click | What the audience sees | Say |
+|---|---|---|
+| Asha: task 1, **Bot defect**, **Run** | *Click Raise ticket so Genie support fixes the bot and emails you when it is done · Don't run this task again…* | "Honest: nobody is told until there is a ticket." |
+| Asha: **Raise ticket…** | Ben's and Chen's windows will say *A ticket is being raised…*, then Asha's: *Ticket raised – GIAT-xx* | |
+| Ben: task 2, **Bot defect**, **Run** | *Ticket already raised – GIAT-xx* with **Add me to GIAT-xx** | "Same root cause, other task – grouped automatically into one known issue." |
+| Ben: **Add me** | gojira: Ben's employee number appears in **Users Affected** straight away; one team e-mail | |
+| gojira: L2 fills **L2 RCA / L2 Resolution**, moves the ticket to **In Testing**; console: **Check Jira now** | Asha's and Ben's windows: *A fix is ready – run the task again*; one e-mail each | |
+| Asha and Ben: **Rerun – it works** | Known issue: *All reruns passed – move to Done*; team e-mail with the rerun numbers | "L2 closes it – Genie Pulse never changes a ticket's status." |
 
-## The four acts
+## Act 4 · Safety nets – 5 min (pick two)
 
-### Act 1 · I can fix it myself (Asha) – 3 min
-
-**Click** *Start – Asha*. Her window shows the log lines, then "Checking the problem…", then the answer.
-
-**Say:** "No IT ticket: Asha gets a plain answer on her own PC within seconds – close the file in Excel and run it
-again."
-
-**Click** *Rerun*. The clean run goes back through S3 and the incident resolves itself.
-
-**Point at:** the checklist (answered by a rule, rerun worked, incident resolved) and **Follow a user → Asha**:
-upload → incident → answer → rerun → resolved, with her employee number all the way through.
-
-### Act 2 · It's not the bot (all three) – 5 min
-
-**Click** *Start – Asha, Ben, Chen*. The three users fail with HTTP 503 from the Pricing API, a few seconds apart.
-
-**Say:** "Three failures, one cause. Genie Pulse opens one outage instead of three bot tickets, and tells the users
-it's not a bot problem."
-
-**Click** *Start the task* on Asha's window: GenieGuard checks the systems first and holds the run back ("Pricing API
-is down – wait or run anyway").
-
-**Then** open the outage from the checklist link and click **Mark recovered**. Within a few seconds
-each window changes to **"Pricing API is back"** with a Rerun button.
-
-### Act 3 · One problem, one ticket (all three) – 10 min
-
-The outage from Act 2 must be closed first, or GenieGuard holds these runs back.
-
-**Click** *Start – Asha, Ben, Chen*. The same bot defect hits all three users in two tasks.
-
-**Say:** "Genie Pulse groups the three failures into one known issue. The users are told there's nothing for them to
-do – support already knows."
-
-1. **Click** the checklist link *Grouped into one known issue* → **Confirm and raise ticket**. One ticket, with the
-   users counted per bot and task (no names or IDs in Jira).
-2. **In gojira:** fill in *L2 RCA* and *L2 Resolution* and move the ticket to **In Testing**.
-3. Back on the Live demo, **click** *Check Jira now* in the checklist (otherwise it's picked up at the next Jira check).
-4. Each window changes to **"A fix is ready – please run the task again"**. The users' e-mails appear under
-   *E-mails* (preview only in DEV).
-5. **Click** *Rerun* on each window. When all three pass, the team gets the e-mail **"All reruns OK – move the ticket
-   to Done"** with the rerun numbers.
-6. **In gojira:** move the ticket to **Done**, then *Check Jira now*.
-
-**Say:** "One ticket for three users, tested by the people who had the problem. Genie Pulse asks the team to close
-it – it never moves the ticket itself."
-
-### Act 4 · Safety nets – 5 min
-
-**Click** *Start – Ben, Asha, Chen*. Three things happen at once:
-
-- **Ben – hang:** his bot writes nothing for 30 seconds (countdown in the window). GenieGuard stops it and it's
-  reported as **HANG**.
-- **Asha – unattended:** an overnight run, nobody at the PC. No window; a ticket request is created automatically.
-- **Chen – regression:** the defect from Act 3 comes back. It's flagged as a **regression** and the Genie team is
-  e-mailed. L2 decides on the known issue: *Reopen* (comment only) or *New linked ticket*.
-
-### Extras (optional)
-
-- **Asha – bad input data:** the run finishes, one bond fails with `[WARNING] [DATA]` lines – marked **Partly
-  completed** with input data warnings.
-- **Ben – unknown error:** no rule knows it; the **AI** suggests an answer (if the AI platform is connected), labelled
-  "AI suggestion – not checked yet" for L2.
-
-End on the **Command Centre**: KPIs, pipeline and Recommended actions now reflect the demo.
+- **Bot hangs** (30 s): GenieGuard stops the bot and reports a hang – the window never stays frozen.
+- **Overnight run** ticked + **Bot defect**: the ticket is raised automatically; the window says *Nothing to do – a
+  ticket has been raised*.
+- **Same error as my open ticket**: *you are already on GIAT-xx* – no second ticket, no Add me.
+- **Close bot & GenieGuard**, then run any task: GenieGuard checks every open failure first (FR-23).
+- **Regression**: run the defect again after the ticket is Done → the team is alerted once; users are not asked to
+  raise a ticket.
 
 ## Start again
 
-**Reset demo** (top of the page, waits until every PC is idle):
-
-- closes the open simulated incidents, dismisses known issues made only of simulated runs, and closes outages
-  caused only by simulated runs;
-- deletes the simulator's S3 files and starts a new session, so the checklist starts from zero;
-- never touches real incidents, known issues or outages, and deletes nothing from the database (it's audited);
-- Jira tickets raised during the demo stay in gojira – close them there.
-
-Runs closed by a reset never count as history, and simulated runs are never counted together with real runs when
-Genie Pulse looks for an outage – a demo can't make a real user's failure look like an outage.
+**Clear simulated test data** in the workbench. Simulated runs never count toward a real outage or as proof that an
+answer works, before or after clearing.
 
 ## Tips
 
-- **A step looks stuck:** check the status bar – Pilot must be *Live*; Jira and Mail show their connection state.
-- **Answers come slowly:** with the background poller on, Genie Pulse checks the mailbox every few seconds; that's
-  the real speed.
-- **Showing GenieGuard on a real PC:** the command-line simulator with the Windows popup is still there –
-  `.venv\Scripts\python ..\tools\genieguard_sim\sim.py run file-locked` (see `tools/genieguard_sim/README.md`).
-- **Free testing as any user:** the **GenieGuard workbench** (Windows app) runs any test user (452xxxx) on any task
-  from Bots & tasks with the outcome you choose – `.venv\Scripts\python ..\tools\genieguard_sim\workbench.py`
-- **Two users, one ticket (workbench):** set **Admin → Pilot control → Live** with *Create Jira tickets automatically*
-  on. Open two PCs and run **Bot defect** on both – different tasks of the same bot are fine. Both windows now say
-  "Other users have hit this problem too" (known issue KI-n, grouped automatically). User A clicks **Raise ticket…** →
-  B's window says "A ticket is being raised for this problem"; within ~15 s A sees "Ticket raised – GIAT-xx" and B's
-  window changes by itself to "Ticket already raised – GIAT-xx" with **Add me to GIAT-xx**. If no number appears, the
-  window says why (Jira off, shadow mode, manual create mode, Jira error). B clicks it → open the ticket in gojira: Users Affected now lists both
-  employee numbers. A and B click **Close bot & GenieGuard**; L2 moves the ticket to In Testing; the Mailbox tab shows
-  the "fixed" e-mail; **Start GenieGuard** → "A fix is ready" → **Rerun – it works**. The main window's timeline tells
-  the whole story.
-  (see `tools/genieguard_sim/README.md`).
+- The workbench's **Test checklist** tab has the same scenarios with Pass / Fail boxes for a UAT sign-off.
+- **Timeline – every PC** in the main window is the best thing to leave on the projector between acts.
+- If a window says nothing in Act 3, check **Admin → Pilot control** (Live), Jira create mode (auto) and
+  **Admin → Integrations → Jira**.

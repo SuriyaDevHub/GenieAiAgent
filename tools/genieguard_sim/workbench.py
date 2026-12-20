@@ -125,7 +125,7 @@ class App:
         foot.pack(fill="x", side="bottom")
         how = info.get("error") or ("Genie Pulse's poller is off – this app hands each file over itself"
                                     if info.get("polls_here") else "Genie Pulse's poller reads the mailbox")
-        ttk.Button(foot, text="Delete simulator files", command=self.cleanup).pack(side="right")
+        ttk.Button(foot, text="Clear simulated test data", command=self.cleanup).pack(side="right")
         try:
             db = engine.database_label()
         except Exception:  # noqa: BLE001
@@ -220,15 +220,20 @@ class App:
     def cleanup(self) -> None:
         from tkinter import messagebox
 
-        if not messagebox.askyesno("Delete simulator files", "Delete the files the simulator wrote to S3?\n"
-                                   "Incidents in Genie Pulse are not changed (use Reset on Admin → Live demo).",
-                                   parent=self.root):
+        if not messagebox.askyesno("Clear simulated test data",
+                                   "Start again?\n\nSimulated incidents still open in Genie Pulse are closed, known "
+                                   "issues and outages made only of simulated runs are closed, and the files the "
+                                   "simulator wrote to S3 are deleted.\n\nReal incidents are never touched and nothing "
+                                   "is deleted from the database.", parent=self.root):
             return
         try:
             out = self.bench.cleanup()
         except self.e.WorkbenchError as ex:
             return self.error(ex)
-        messagebox.showinfo("Delete simulator files", f"Deleted {out.get('deleted', 0)} file(s).", parent=self.root)
+        messagebox.showinfo("Clear simulated test data",
+                            f"Closed {out.get('closed', 0)} incident(s), {out.get('dismissed', 0)} known issue(s) and "
+                            f"{out.get('recovered', 0)} outage(s). Deleted {out.get('files', {}).get('deleted', 0)} "
+                            "file(s).", parent=self.root)
         return None
 
 

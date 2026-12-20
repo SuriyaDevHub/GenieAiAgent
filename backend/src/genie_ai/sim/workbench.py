@@ -311,6 +311,58 @@ def guard():
         return _guard
 
 
+def clear_simulated(actor: str) -> dict:
+    """Close simulated incidents, dismiss known issues and recover outages made only of simulated runs, and mark
+    their Jira tickets so they are never seen as an earlier fix of a new simulated run."""
+    from sqlalchemy import select
+
+    from genie_ai import known_issues
+    from genie_ai.db import (
+        SIM_CLEARED_REASON,
+        DependencyIncident,
+        Incident,
+        JiraTicket,
+        KnownIssue,
+        TicketRequest,
+        audit,
+        session_scope,
+        utcnow,
+    )
+    from genie_ai.intake.processor import publish_dependencies
+
+    now = utcnow()
+    closed = dismissed = recovered = 0
+    with session_scope() as db:
+        sims = [i for i in db.scalars(select(Incident)) if (i.evidence or {}).get("simulated")]
+        sim_ids = {i.id for i in sims}
+        for i in sims:
+            if i.state not in ("RESOLVED", "CLOSED"):
+                i.state, i.closed_reason, i.closed_at = "CLOSED", SIM_CLEARED_REASON, now
+                closed += 1
+        for ki in db.scalars(select(KnownIssue).where(KnownIssue.status != "dismissed")):
+            ids = set(db.scalars(select(Incident.id).where(Incident.known_issue_id == ki.id)))
+            if ids and ids <= sim_ids:
+                ki.status = "dismissed"
+                dismissed += 1
+        for d in db.scalars(select(DependencyIncident).where(DependencyIncident.state.in_(("OPEN", "SUSPECTED")))):
+            ids = set(db.scalars(select(Incident.id).where(Incident.dependency_incident_id == d.id)))
+            if ids and ids <= sim_ids:
+                d.state, d.recovered_at = "RECOVERED", now
+                d.note = (d.note + " · closed when simulated test data was cleared").strip(" ·")
+                recovered += 1
+        for jt in db.scalars(select(JiraTicket).join(TicketRequest, TicketRequest.jira_key == JiraTicket.key)
+                             .where(TicketRequest.incident_id.in_(sim_ids or {-1}))):
+            if jt.signature and not jt.signature.startswith("demo:"):
+                jt.signature = f"demo:{jt.signature}"[:40]
+        audit(db, actor, "simulated.cleared", "simulator", "", closed=closed, dismissed=dismissed, recovered=recovered)
+    known_issues.reset_condition_cache()
+    try:
+        publish_dependencies()
+    except Exception:  # noqa: BLE001 – the database part is done
+        pass
+    return {"closed": closed, "dismissed": dismissed, "recovered": recovered}
+
+
 def _public(doc: dict | None) -> dict | None:
     if not doc:
         return None
@@ -492,6 +544,10 @@ def _status_line(d: dict | None) -> str:
                 "linked": f"{t['key']} – you were added, Genie support is working on it",
                 "already_raised": f"{t['key']} already raised – you can ask to be added"}.get(
             t.get("state", ""), f"{t['key']} – Genie support is working on it")
+    if t.get("state") == "outage":
+        o = d.get("outage") or {}
+        return (f"No ticket needed – {o.get('system') or 'the system'} is down"
+                + (f", expected back {o['eta']}" if o.get("eta") else "") + " – you get an email when it is back")
     if t.get("state") == "requested":
         return "Ticket requested – waiting for the number"
     return d.get("title") or "Waiting for Genie Pulse's answer"
@@ -929,6 +985,11 @@ class Workbench:
         return {"env": s.env.upper(), "polls_here": bool(g.poll_here), "started": datetime.now(UTC).isoformat()}
 
     def cleanup(self) -> dict:
+        """Start again: close what earlier simulated runs left open in Genie Pulse, then delete the simulator's files.
+        Only simulated items are touched – real incidents, known issues and outages never are, and nothing is
+        deleted from the database."""
         if any(p.busy for p in self.pcs.values()):
             raise WorkbenchError("wait until every PC is idle")
-        return guard().cleanup()
+        out = clear_simulated("workbench")
+        out["files"] = guard().cleanup()
+        return out

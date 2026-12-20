@@ -68,7 +68,8 @@ def test_l2_suggestion_is_masked_advice(monkeypatch, client):
     assert "AI suggestion" not in preview["description"] and "AI-RCA" not in preview["description"]
 
 
-def test_ai_suggestion_for_a_data_warning_only_on_request(monkeypatch, client):
+def test_no_ai_suggestion_for_a_data_warning(monkeypatch, client):
+    """Data warnings are evidence for L2 (the run carried on): the AI is never asked about them."""
     from genie_ai import code_findings, l2_suggest
     from genie_ai.connectors import llm
     from genie_ai.intake.log_outcome import classify
@@ -80,26 +81,12 @@ def test_ai_suggestion_for_a_data_warning_only_on_request(monkeypatch, client):
     base = get_settings()
     monkeypatch.setattr(l2_suggest, "get_settings", lambda: Settings(
         llm_provider="openai", llm_base_url="https://ai.example/v1", data_dir=base.data_dir, database_url=base.database_url))
-    calls: list[tuple[str, str]] = []
 
     class FakeChat:
         def __init__(self, *_a, **_k):
-            pass
-
-        def complete(self, system, user, *, max_tokens, temperature, json_mode):
-            calls.append((system, user))
-            return ChatReply(json.dumps({"likely_root_cause": "The input sheet was pasted twice",
-                                         "workaround": "Remove the duplicate ISIN rows from the input file, then rerun",
-                                         "permanent_fix": "Check for duplicate ISINs before the run starts",
-                                         "checks": [], "confidence": 0.7, "based_on": []}), 200, 50)
+            raise AssertionError("the AI must not be called for a data warning")
 
     monkeypatch.setattr(llm, "ChatClient", FakeChat)
-    assert client.get(f"/api/v1/code-findings/{fid}").json()["ai_suggestion"] is None  # nothing until someone asks
     r = client.post(f"/api/v1/code-findings/{fid}/ai-suggestion")
-    assert r.status_code == 200, r.text
-    assert r.json()["workaround"].startswith("Remove the duplicate")
-    assert "input" in calls[0][0] and "Duplicate ISINs present" in calls[0][1] and "90000001" not in calls[0][1]
-    client.post(f"/api/v1/code-findings/{fid}/ai-suggestion")  # stored – no second call
-    assert len(calls) == 1
-    d = client.get(f"/api/v1/code-findings/{fid}").json()
-    assert d["ai_suggestion"]["permanent_fix"] and not d["l2_fix"]  # advice only – L2 decides what to save
+    assert r.status_code == 409 and "evidence for L2" in r.json()["detail"]
+

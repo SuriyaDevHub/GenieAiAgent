@@ -20,7 +20,14 @@ from genie_ai.db import DependencyIncident, Incident, Run, TicketRequest, audit,
 from genie_ai.intake.log_text import decode_log
 from genie_ai.masking.masker import get_masker
 from genie_ai.parsing.log_parser import parse_log
-from genie_ai.triage.engine import Decision, KbUnavailable, TriageEngine, TriageInput, record_usage
+from genie_ai.triage.engine import (
+    Decision,
+    KbUnavailable,
+    TriageEngine,
+    TriageInput,
+    outage_message,
+    record_usage,
+)
 from genie_ai.triage.knowledge import get_knowledge
 
 log = logging.getLogger(__name__)
@@ -560,6 +567,52 @@ def update_status_for_ticket(incident_id: int, key: str, linked: bool) -> int:
         doc["ticket"] = t
         doc["updated_at"] = datetime.now(UTC).isoformat()
         plain_language.ticket_aware(doc)
+        store.put(skey, json.dumps(doc, indent=1).encode())
+        n += 1
+    return n
+
+
+OUTAGE_TICKET_MSG = ("No ticket needed – Genie support already knows {name} is down. You will get an email when it is "
+                     "back, then run the task again.")
+
+
+def update_status_for_outage(di_id: int, *, asked: int | None = None) -> int:
+    """An outage's message or ETA changed, or a user asked for a ticket during it: every open run of that outage sees
+    the current message (with the ETA) in its GenieGuard window. A Raise ticket click never creates a ticket for an
+    outage – the team already has one alert for everyone and users are emailed when the system is back."""
+    from genie_ai.connectors.storage import get_store
+
+    with session_scope() as s:
+        di = s.get(DependencyIncident, di_id)
+        if di is None:
+            return 0
+        s.expunge(di)
+        rows = s.execute(select(Incident.id, Incident.run_id).join(Run, Run.run_id == Incident.run_id).where(
+            Incident.dependency_incident_id == di_id, Run.origin == "guard", Incident.status_written.is_(True),
+            Incident.state.notin_(["RESOLVED", "CLOSED"]))).all()
+    dep = get_knowledge(get_settings()).dependencies.get(di.dependency_id)
+    name = dep.name if dep else di.dependency_id
+    message = outage_message(dep or SimpleNamespace(name=name, owner_team="", user_message=""), di)
+    store = get_store(get_settings())
+    n = 0
+    for inc_id, run_id in rows:
+        skey = f"incidents/status/{run_id}.json"
+        try:
+            doc = json.loads(store.get(skey))
+        except Exception:  # noqa: BLE001 – no status file: nothing to update
+            continue
+        doc["message"] = message
+        if isinstance(doc.get("user_view"), dict):
+            doc["user_view"]["what"] = message
+        doc["outage"] = {"id": di_id, "system": name, "eta": di.eta or None, "state": di.state}
+        t = dict(doc.get("ticket") or {})
+        if t.get("state") in ("requested", "outage") or inc_id == asked:
+            t.update(state="outage", recommended=False, auto_submit=False, action="none",
+                     message=OUTAGE_TICKET_MSG.format(name=name))
+        else:
+            t.update(recommended=False, auto_submit=False)
+        doc["ticket"] = t
+        doc["updated_at"] = datetime.now(UTC).isoformat()
         store.put(skey, json.dumps(doc, indent=1).encode())
         n += 1
     return n

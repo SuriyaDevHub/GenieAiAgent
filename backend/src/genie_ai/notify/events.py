@@ -191,6 +191,30 @@ def outage_opened(di_id: int) -> None:
 
 
 @_safe
+def outage_updated(di_id: int) -> None:
+    """L2 changed the ETA or the message of an open outage: one email per affected user per change (not the team)."""
+    import hashlib
+
+    from genie_ai.triage.engine import outage_message
+
+    di, dep = _dep(di_id)
+    if di.state not in ("OPEN", "SUSPECTED"):
+        return
+    name = dep.name if dep else di.dependency_id
+    message = outage_message(dep, di) if dep else (di.user_message or "")
+    version = hashlib.sha1(f"{di.eta}|{di.user_message}".encode()).hexdigest()[:10]
+    with session_scope() as db:
+        rows = db.execute(select(Run.user_id, Run.bot).join(Incident, Incident.run_id == Run.run_id)
+                          .where(Incident.dependency_incident_id == di_id, Run.origin != "replay",
+                                 Incident.state.notin_(["RESOLVED", "CLOSED"]))).all()
+    for uid, bot in dict.fromkeys((u, b) for u, b in rows if u):
+        subject, html = em.outage_updated_user(system=name, bot=bot, message=message, eta=di.eta or "",
+                                               ref=f"Outage #{di_id}")
+        enqueue("outage_updated", f"outage_updated:{di_id}:{version}:{uid}:{bot}", [f"user:{uid}"], subject, html,
+                ref=f"outage:{di_id}")
+
+
+@_safe
 def outage_recovered(di_id: int) -> None:
     di, dep = _dep(di_id)
     name = dep.name if dep else di.dependency_id

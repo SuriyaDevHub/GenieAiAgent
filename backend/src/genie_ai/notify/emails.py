@@ -146,6 +146,19 @@ def outage_recovered_user(*, system: str, bot: str, ref: str) -> Mail:
     return subject, e.html()
 
 
+def outage_updated_user(*, system: str, bot: str, message: str, eta: str, ref: str) -> Mail:
+    subject = f"Update: {system}" + (f" – expected back {eta}" if eta else "")
+    e = Email("user", "info", "Update", f"{system} is still not working" + (f" – expected back {eta}" if eta else ""),
+              preheader=f"Your {bot} run failed because {system} is down.",
+              intro=[f"Your {bot} run failed because {system} is not working at the moment. This is not a problem "
+                     "with the bot or your PC.", message],
+              steps_title="What to do",
+              steps=["Nothing to do now – there is no need to raise a ticket.",
+                     f"Don't run {bot} again until you get the email saying {system} is back."],
+              facts={"Expected back": eta} if eta else None, ref=ref)
+    return subject, e.html()
+
+
 def unattended_result_user(*, bot: str, task: str, title: str, message: str, steps: list[str], rerun: str,
                            write_step: bool, ticket_auto: bool, ref: str, who: str = "") -> Mail:
     subject = f"Your unattended {_bt(bot, task)} run failed: {title}"

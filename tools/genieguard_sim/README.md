@@ -79,6 +79,14 @@ cd backend
    `incidents/users/<employee no.>/open.json` (FR-23). If the PC forgot a failure (window closed, PC replaced) the
    pre-flight still says "Your last run … failed. This run will count as your rerun", and the run reports on it.
 10. **Timeline – every PC** in the main window shows what happened on all PCs in order – handy on a projector.
+11. **Clear simulated test data** (bottom right) starts again: simulated incidents still open are closed, known issues
+    and outages made only of simulated runs are closed, and the simulator's S3 files are deleted. Real incidents are
+    never touched and nothing is deleted from the database. (This replaces the Reset of the removed Live demo page.)
+12. **During an outage** a Raise ticket click creates no Jira ticket – the window says "No ticket needed – Genie support
+    already knows <system> is down". When L2 changes the ETA on **Systems & outages**, open windows show it within
+    30 seconds.
+
+The demo script for management is `docs/POC_DEMO.md`.
 
 Logs are always written by the simulator from the chosen outcome – there is no way to paste a log.
 The **system is down** list only offers systems whose error text Genie Pulse recognises, so the run really points at
@@ -142,5 +150,5 @@ cd backend
 | 10 | rerun-fails | The rerun fails again → back to L2 |
 | 11 | unattended | No window; a ticket is requested automatically |
 
-The management demo now runs in the browser: **Admin → Live demo** (see `docs/POC_DEMO.md`). It uses the same simulator
-code (`backend/src/genie_ai/sim`); this command line stays for showing the Windows popup on a real PC.
+The management demo uses the workbench (see `docs/POC_DEMO.md`). This command line stays for showing the Windows popup
+on a real PC; to close what its runs left open in Genie Pulse, use **Clear simulated test data** in the workbench.

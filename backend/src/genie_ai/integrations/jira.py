@@ -265,6 +265,18 @@ def process_request(tr_id: int, actor: str = "system") -> dict:
             if o is not None:
                 db.expunge(o)
     assert inc is not None
+    if inc.dependency_incident_id:  # requests from before the outage rule: an open outage never gets a ticket per run
+        from genie_ai.intake.followup import _open_outage
+
+        with session_scope() as db:
+            di_id = _open_outage(db, inc)
+            if di_id:
+                t = db.get(TicketRequest, tr_id)
+                t.status, t.handled_by = "handled", "outage"
+                t.note = f"No ticket – outage #{di_id} is open; the user is emailed when the system is back."
+                audit(db, actor, "ticket.outage", "ticket_request", tr_id, outage=di_id)
+        if di_id:
+            return {"status": "handled", "jira_key": ""}
     ki_key = ""
     if inc.known_issue_id:  # one ticket per known issue: a confirmed issue's ticket is reused, no comment per run
         with session_scope() as db:

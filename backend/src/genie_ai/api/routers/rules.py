@@ -114,6 +114,7 @@ def declare_outage(sid: str, body: DeclareIn, user: User) -> dict:
         di = s.scalar(select(DependencyIncident).where(DependencyIncident.dependency_id == sid,
                                                        DependencyIncident.state.in_(["OPEN", "SUSPECTED"])))
         new = di is None
+        before = (di.eta, di.user_message) if di is not None else ("", "")
         if di is None:
             di = DependencyIncident(dependency_id=sid, state="OPEN", source="manual", opened_by=user.id)
             s.add(di)
@@ -125,12 +126,18 @@ def declare_outage(sid: str, body: DeclareIn, user: User) -> dict:
         audit(s, user.id, "dependency.declared" if new else "dependency.updated", "dependency_incident", di.id,
               dependency=sid, eta=di.eta)
         di_id = di.id
+        changed = not new and (di.eta, di.user_message) != before
     _publish()
-    if new:
-        from genie_ai.notify import events
+    from genie_ai.notify import events
 
+    if new:
         events.outage_opened(di_id)
-    return {"id": di_id, "new": new}
+    elif changed:  # new ETA or message: users who already failed see it in their window and get one email
+        from genie_ai.intake.processor import update_status_for_outage
+
+        update_status_for_outage(di_id)
+        events.outage_updated(di_id)
+    return {"id": di_id, "new": new, "updated_users": changed}
 
 
 def recover_outage(di_id: int, user: User) -> dict:
