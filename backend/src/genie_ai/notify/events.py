@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 import logging
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from genie_ai import plain_language
 from genie_ai.config import get_settings
@@ -32,7 +32,9 @@ def _users_for_key(key: str) -> list[tuple[str, str]]:
     """(user_id, bot) of everyone whose ticket request points at this Jira key."""
     with session_scope() as s:
         rows = s.execute(select(TicketRequest.user_id, Incident.bot).join(Incident, Incident.id == TicketRequest.incident_id)
-                         .where(TicketRequest.jira_key == key)).all()
+                         .join(Run, Run.run_id == Incident.run_id)
+                         .where(TicketRequest.jira_key == key,  # on the ticket: asked, or an overnight run
+                                or_(TicketRequest.source == "user", Run.mode == "unattended"))).all()
     return list(dict.fromkeys((u, b) for u, b in rows if u))
 
 
@@ -59,6 +61,61 @@ def ticket_raised(tr_id: int, linked: bool = False) -> None:
                                            console_path=f"/incidents/{iid}", urgent=urgency == "urgent",
                                            requested_by="unattended run" if auto else "user")
         enqueue("ticket_l2", f"ticket_l2:{key}", ["prod_support"], subject, html, incident_id=iid, ref=key)
+
+
+ADD_ME_WAIT_MIN = 10  # Add me clicks on one ticket within this window go out as one team e-mail
+
+
+def add_me_digest(now=None) -> int:
+    """Team e-mail when users click Add me: one per ticket per window, each user once per ticket."""
+    from datetime import timedelta
+
+    from genie_ai.db import utcnow
+    from genie_ai.integrations import jira_format as jf
+    from genie_ai.integrations.jira import members_for
+
+    now = now or utcnow()
+    with session_scope() as db:
+        rows = db.execute(select(TicketRequest, Incident).join(Incident, Incident.id == TicketRequest.incident_id)
+                          .where(TicketRequest.source == "user", TicketRequest.status == "linked",
+                                 TicketRequest.jira_key != "", TicketRequest.team_told_at.is_(None))).all()
+        by_key: dict[str, list] = {}
+        for tr, inc in rows:
+            by_key.setdefault(tr.jira_key, []).append((tr, inc))
+        due = {}
+        for key, items in by_key.items():
+            first = min(_aware(tr.updated_at or tr.submitted_at) for tr, _ in items)
+            if now - first < timedelta(minutes=ADD_ME_WAIT_MIN):
+                continue
+            told = set(db.scalars(select(TicketRequest.user_id).where(TicketRequest.jira_key == key,
+                                                                       TicketRequest.team_told_at.is_not(None))))
+            fresh, seen = [], set(told)
+            for tr, inc in items:
+                tr.team_told_at = now
+                if tr.user_id and tr.user_id not in seen:
+                    seen.add(tr.user_id)
+                    fresh.append((inc.id, inc.task or "", inc.bot, inc.known_issue_id))
+            if fresh:
+                due[key] = fresh
+    sent = 0
+    for key, fresh in due.items():
+        ki_id = fresh[0][3]
+        members = members_for(ki_id=ki_id) if ki_id else members_for(jira_key=key)
+        on, others = jf.listed(members)
+        subject, html = em.users_added_team(
+            key=key, bot=fresh[0][2], added=[(i, t) for i, t, _, _ in fresh],
+            listed=len({m.user_id for m in on if m.user_id}), counted=len({m.user_id for m in others if m.user_id}),
+            runs=len(members), console_path=f"/incidents/known/{ki_id}" if ki_id else f"/incidents/{fresh[0][0]}")
+        if enqueue("ticket_users_added", f"ticket_add:{key}:{min(i for i, _, _, _ in fresh)}", ["prod_support"],
+                   subject, html, ref=key):
+            sent += 1
+    return sent
+
+
+def _aware(t):
+    from datetime import UTC
+
+    return t.replace(tzinfo=UTC) if t is not None and t.tzinfo is None else t
 
 
 @_safe
@@ -202,6 +259,18 @@ def known_issue_ticket_raised(ki_id: int, key: str, regression_of: str = "", rec
     enqueue("ticket_l2", f"ticket_l2:{key}", ["prod_support"], subject, html, ref=key)
 
 
+def on_ticket(ki_id: int) -> set[str]:
+    """Users on a known issue's ticket = Users Affected: clicked Raise ticket / Add me, or ran overnight.
+    Only they get the ticket's e-mails; everyone else sees the news in GenieGuard when they next run the task."""
+    with session_scope() as db:
+        asked = set(db.scalars(select(TicketRequest.user_id).join(Incident, Incident.id == TicketRequest.incident_id)
+                               .where(Incident.known_issue_id == ki_id, TicketRequest.source == "user",
+                                      TicketRequest.status.in_(("pending", "raised", "linked", "handled")))))
+        night = set(db.scalars(select(Run.user_id).join(Incident, Incident.run_id == Run.run_id)
+                               .where(Incident.known_issue_id == ki_id, Run.mode == "unattended")))
+    return {u for u in asked | night if u}
+
+
 def _known_issue_users(ki_id: int) -> tuple[KnownIssue | None, list[str]]:
     with session_scope() as db:
         ki = db.get(KnownIssue, ki_id)
@@ -228,7 +297,10 @@ def known_issue_resolved(ki_id: int, resolution: str = "") -> None:
         db.expunge(ki)
     ref = ki.jira_key or f"known issue {ki.id}"
     stamp = f"{(ki.resolved_at or ki.last_seen):%Y%m%d%H%M}"
+    listed = on_ticket(ki_id)
     for uid, tasks in per_user.items():
+        if uid not in listed:
+            continue  # not on the ticket: GenieGuard shows "fixed – run again" at their next run
         subject, html = em.fixed_please_rerun_user(key=ref, bot=ki.bot, tasks=sorted(tasks), fix_text=ki.fix_text or "",
                                                    resolution=resolution, ref=ref)
         enqueue("known_issue_resolved", f"known_issue_resolved:{ki_id}:{stamp}:{uid}", [f"user:{uid}"], subject, html,
@@ -336,7 +408,10 @@ def known_issue_testing(ki_id: int) -> None:
     if ki is None:
         return
     ref, rnd = ki.jira_key or f"KI-{ki.id}", p["round"]
+    listed = on_ticket(ki_id)
     for r in p["rows"]:
+        if r["user_id"] not in listed:
+            continue  # not on the ticket: GenieGuard shows "a fix is ready" at their next run
         subject, html = em.testing_ready_user(key=ref, bot=ki.bot, tasks=r["tasks"], fix_text=ki.fix_text or "", ref=ref)
         enqueue("ki_testing", f"ki_testing:{ki_id}:{rnd}:{r['user_id']}", [f"user:{r['user_id']}"], subject, html,
                 ref=ref)
@@ -353,7 +428,7 @@ def known_issue_testing_failed(ki_id: int, user_id: str) -> None:
     ref, rnd = ki.jira_key or f"KI-{ki.id}", p["round"]
     row = next((r for r in p["rows"] if r["user_id"] == user_id), None)
     task = (row or {}).get("tasks", [""])[0] if row and row["tasks"] else ""
-    if user_id:
+    if user_id and user_id in on_ticket(ki_id):
         subject, html = em.testing_failed_user(key=ref, bot=ki.bot, task=task, ref=ref)
         enqueue("ki_testing_failed_user", f"ki_testing_failed_user:{ki_id}:{rnd}:{user_id}", [f"user:{user_id}"],
                 subject, html, ref=ref)
@@ -385,7 +460,8 @@ def known_issue_testing_reminder(ki_id: int, user_ids: list[str], manual: bool =
     ref = ki.jira_key or f"KI-{ki.id}"
     tasks = {r["user_id"]: r["tasks"] for r in p["rows"]}
     tag = f"manual{utcnow():%Y%m%d}" if manual else "auto"
-    for uid in user_ids:
+    listed = on_ticket(ki_id)
+    for uid in [u for u in user_ids if u in listed]:
         subject, html = em.testing_reminder_user(key=ref, bot=ki.bot, tasks=tasks.get(uid, []), ref=ref)
         enqueue("ki_testing_reminder", f"ki_testing_reminder:{ki_id}:{p['round']}:{tag}:{uid}", [f"user:{uid}"],
                 subject, html, ref=ref)

@@ -41,7 +41,7 @@ export default function CostDaily() {
               {pts.map((p, i) => {
                 const x = L + i * slot + (slot - bw) / 2, h = Math.max(0, y(0) - y(p.cost_usd));
                 return <g key={p.date}>
-                  <rect x={L + i * slot} y={T} width={slot} height={H - T - B} fill={hover === i ? "#f5f5f5" : "transparent"} onMouseEnter={() => setHover(i)} />
+                  <rect x={L + i * slot} y={T} width={slot} height={H - T - B} fill={hover === i ? "var(--colorNeutralBackground3, #f5f5f5)" : "transparent"} onMouseEnter={() => setHover(i)} />
                   {h > 0 && <path d={`M${x},${y(0)} V${y(0) - h + Math.min(4, h)} Q${x},${y(0) - h} ${x + Math.min(4, h)},${y(0) - h} H${x + bw - Math.min(4, h)} Q${x + bw},${y(0) - h} ${x + bw},${y(0) - h + Math.min(4, h)} V${y(0)} Z`} fill={BAR} pointerEvents="none" />}
                   {i % every === 0 && <text x={x + bw / 2} y={H - 6} textAnchor="middle" fontSize="11" fill="#666">{lbl(p.date)}</text>}
                 </g>;

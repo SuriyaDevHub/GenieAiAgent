@@ -149,7 +149,7 @@ export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { 
               {i.review.verdict && <li><b>{fmt(i.review.at)}</b> L2 ({i.review.by}) marked the answer {i.review.verdict}{i.review.note ? ` – ${i.review.note}` : ""}</li>}
               {i.ticket_request && <li><b>{fmt(i.ticket_request.submitted_at)}</b> Ticket {TICKET_STATUS[i.ticket_request.status] ?? i.ticket_request.status}{i.ticket_request.jira_key ? <> · <JiraLink k={i.ticket_request.jira_key} /></> : ""}</li>}
               {i.outcome && <li><b>{fmt(i.outcome.at)}</b> {OUTCOME[i.outcome.result] ?? i.outcome.result}</li>}
-              {i.closed_at && <li><b>{fmt(i.closed_at)}</b> Closed{i.closed_reason ? ` – ${i.closed_reason}` : ""}</li>}
+              {i.closed_at && <li><b>{fmt(i.closed_at)}</b> Closed{i.closed_reason ? <> – <Reason text={i.closed_reason} /></> : ""}</li>}
             </ol>
           </div>}
 
@@ -275,7 +275,7 @@ function FollowUp({ detail }: { detail: Detail }) {
               {t.jira_error && <div style={{ color: "#a4262c" }}>Jira: {t.jira_error} (attempt {t.jira_attempts})</div>}
               {t.comments && <div className="muted">User comments: <Masked text={t.comments} /></div>}</>
           : <span className="muted">None – the user has not asked for a ticket.</span>}</td></tr>
-        {detail.state === "CLOSED" && <tr><th>Closed</th><td>{detail.closed_reason}{detail.closed_at ? <span className="muted"> · {new Date(detail.closed_at).toLocaleString()}</span> : null}</td></tr>}
+        {detail.state === "CLOSED" && <tr><th>Closed</th><td><Reason text={detail.closed_reason} />{detail.closed_at ? <span className="muted"> · {new Date(detail.closed_at).toLocaleString()}</span> : null}</td></tr>}
       </tbody></table>
       {t && t.jira_enabled && ["pending", "failed"].includes(t.status) && (
         <div className="row" style={{ marginTop: 8 }}>
@@ -513,4 +513,11 @@ function RerunUpload({ detail }: { detail: Detail }) {
       )}
     </div>
   );
+}
+
+/** A closed reason; "(#12)" links to the incident that superseded this one. */
+function Reason({ text }: { text: string }) {
+  const m = /^(.*)\(#(\d+)\)\s*$/.exec(text || "");
+  if (!m) return <>{text}</>;
+  return <>{m[1]}(<Link to={`/incidents/${m[2]}`}>superseded by #{m[2]}</Link>)</>;
 }

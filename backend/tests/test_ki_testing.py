@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from genie_ai import ki_testing, known_issues
 from genie_ai.auth import allowed
 from genie_ai.db import Incident, KnownIssue, Notification, session_scope, utcnow
-from genie_ai.intake.followup import apply_outcome
+from genie_ai.intake.followup import apply_outcome, create_ticket_request
 from tests.test_known_issues import DEFECT, LOCKED, _run
 
 DESC = "*Problem statement:* index error\n*L2 RCA:* split used a negative index\n*L2 Resolution:* Bot 2.4.2 fixed it."
@@ -25,6 +25,8 @@ def _issue(bot: str, key: str):
     with session_scope() as s:
         ki_id = s.get(Incident, b.id).known_issue_id
     known_issues.confirm(ki_id, "l2", jira_key=key)
+    for inc, user in ((a2, "t1"), (b, "t2")):  # both clicked Add me: they are on the ticket and get its e-mails
+        create_ticket_request(inc.run_id, source="user", user_id=user)
     return ki_id, a1, a2, b
 
 

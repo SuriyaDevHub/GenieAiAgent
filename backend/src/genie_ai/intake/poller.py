@@ -156,6 +156,8 @@ def process_log(store: ObjectStore, obj, lk, base: str | None = None, simulated:
             note = f"completed with {len(outcome.data_warnings)} data warning(s)" if outcome.data_warnings else ""
             _mark(obj.key, "log", "skipped", obj.etag, run_id, note)
             lifecycle.settle_from_next_log(lk.bot, lk.task, lk.user_id, run_id, lk.started_at, None, obj.key)  # rerun worked
+            lifecycle.supersede_older(lk.bot, lk.task, lk.user_id, run_id, lk.started_at, obj.key,
+                                      why="a later run of the task worked")
             return "skipped"
         meta = {"bot": lk.bot, "task": lk.task, "user_id": lk.user_id, "started_at": lk.started_at, "mode": "unknown",
                 "simulated": simulated}
@@ -163,6 +165,8 @@ def process_log(store: ObjectStore, obj, lk, base: str | None = None, simulated:
         _mark(obj.key, "log", "done", obj.etag, run_id)
         lifecycle.settle_from_next_log(lk.bot, lk.task, lk.user_id, run_id, lk.started_at, getattr(inc, "signature", None)
                                        or "unknown", obj.key)
+        lifecycle.supersede_older(lk.bot, lk.task, lk.user_id, run_id, lk.started_at, obj.key,
+                                  why="the task ran again")
         return "done"
     except Exception as e:  # noqa: BLE001 – one bad log must not stop the others
         log.warning("log %s failed: %s", run_id, type(e).__name__)

@@ -101,12 +101,14 @@ def members_for(incident_ids: list[int] | None = None, ki_id: int | None = None,
         from genie_ai.intake.lifecycle import RECOVERED
 
         rows = db.execute(select(Incident.id, Incident.created_at, Run.user_id, Incident.task, Incident.bot,
-                                 Incident.closed_reason)
+                                 Incident.closed_reason, Run.mode)
                           .join(Run, Run.run_id == Incident.run_id).where(or_(*conds))).all()
         asked = set(db.scalars(select(TicketRequest.incident_id).where(
             TicketRequest.incident_id.in_([r[0] for r in rows]), TicketRequest.source == "user",
             TicketRequest.status.in_(("pending", "raised", "linked", "handled"))))) if rows else set()
-    return [jf.Member(i, c, u or "", t or "", b or "", i in asked, cr == RECOVERED) for i, c, u, t, b, cr in rows]
+    # listed in Users Affected: the user clicked Raise ticket / Add me, or the run was overnight (nobody could click)
+    return [jf.Member(i, c, u or "", t or "", b or "", i in asked, cr == RECOVERED, (md or "") == "unattended")
+            for i, c, u, t, b, cr, md in rows]
 
 
 CATEGORY_NAMES = {"EXTERNAL_DEPENDENCY": "System / API down", "ENVIRONMENT": "User's PC", "ACCESS": "Access",
@@ -499,7 +501,7 @@ def known_issue_sections(ki_id: int) -> tuple[dict, dict, Incident, Run | None]:
         _row("Error", f"{err} {_inline(info['error_message'], 800)}".strip()),
         "", "*Most recent run:*", _problem(ex, run, real, "", unmask, False, heading=False)])
     sections = {"problem": problem, "l1": _l1(ex, workaround),
-                "users": jf.users_section(members), "logs": jf.logs_section(members)}
+                "users": jf.users_section(members, f"KI-{ki_id}"), "logs": jf.logs_section(members)}
     return sections, info, ex, run
 
 
@@ -621,6 +623,7 @@ def refresh_descriptions(force_key: str = "") -> dict:
             elif merged is None or not hasattr(client, "update"):  # L2 changed the layout / connector cannot edit
                 client.comment(key, "Genie AI Support – ticket updated:\n" + sections["users"])
                 commented += 1
+            _layout_note_once(client, key)
             with session_scope() as db:
                 t = db.get(JiraTicket, key)
                 t.desc_dirty, t.desc_updated_at = False, utcnow()
@@ -629,7 +632,10 @@ def refresh_descriptions(force_key: str = "") -> dict:
     return {"updated": updated, "commented": commented}
 
 
-USERS_LAYOUT_KEY = "jira_users_by_task_v1"
+USERS_LAYOUT_KEY = "jira_users_asked_only_v2"  # Dec 2026: only users who asked are listed; the rest are counted
+USERS_NOTE = ("Genie AI Support – Users Affected now lists only users who clicked Raise ticket or Add me in GenieGuard "
+              "(or whose run was overnight). Everyone else who hit the problem is shown as a count. Listed users get "
+              "the e-mails about this ticket.")
 
 
 def _mark_all_once() -> int:
@@ -646,9 +652,28 @@ def _mark_all_once() -> int:
                 continue
             t.desc_dirty, t.desc_updated_at = True, None
             n += 1
-        db.add(ControlSetting(key=USERS_LAYOUT_KEY, value={"tickets": n}, updated_by="system"))
+        keys = [t.key for t in db.scalars(select(JiraTicket).where(JiraTicket.desc_dirty.is_(True),
+                                                                   JiraTicket.desc_updated_at.is_(None)))]
+        db.add(ControlSetting(key=USERS_LAYOUT_KEY, value={"tickets": n, "note_pending": keys}, updated_by="system"))
         audit(db, "system", "jira.users_layout_refresh", "jira", "users-affected", tickets=n)
         return n
+
+
+def _layout_note_once(client, key: str) -> None:
+    """One explanatory comment on each existing ticket whose Users Affected was rewritten (Dec 2026)."""
+    from genie_ai.db import ControlSetting
+
+    with session_scope() as db:
+        row = db.get(ControlSetting, USERS_LAYOUT_KEY)
+        pending = list(((row.value or {}) if row else {}).get("note_pending") or [])
+        if key not in pending:
+            return
+    client.comment(key, USERS_NOTE)
+    with session_scope() as db:
+        row = db.get(ControlSetting, USERS_LAYOUT_KEY)
+        v = dict(row.value or {})
+        v["note_pending"] = [k for k in v.get("note_pending") or [] if k != key]
+        row.value = v
 
 
 def _aware(dt):

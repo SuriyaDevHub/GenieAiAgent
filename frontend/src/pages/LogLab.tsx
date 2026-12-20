@@ -81,7 +81,7 @@ export default function LogLab() {
               </div>
 
               {run.groups.map((g) => (
-                <div key={g.signature} className="card" style={{ marginTop: 12, background: "#fdf3f4" }}>
+                <div key={g.signature} className="card note-err" style={{ marginTop: 12 }}>
                   <div className="row">
                     <strong>{g.exception_type || "Error without exception"}</strong>
                     <Badge>{g.occurrences}×</Badge>

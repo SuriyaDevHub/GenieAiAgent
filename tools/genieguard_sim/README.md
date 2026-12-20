@@ -72,10 +72,13 @@ cd backend
      issue suggests "Run the task once more" as the users' workaround for L2 to approve.
    - **My open issues** lists one line per task with **Check for update**, **Show**, **Rerun – it works** and
      **Rerun – fails again**.
-8. **Test checklist** (tab) lists eight end-to-end scenarios with how to test each and what should happen; mark
+8. **Test checklist** (tab) lists nine end-to-end scenarios with how to test each and what should happen; mark
    them Pass or Fail (saved in `<data dir>/genieguard_sim/checklist.json`). The same scenarios are automated in
    `backend/tests/test_workbench.py`.
-9. **Timeline – every PC** in the main window shows what happened on all PCs in order – handy on a projector.
+9. **Pending failures come from Genie Pulse too.** Before a task starts, the workbench also reads the user's
+   `incidents/users/<employee no.>/open.json` (FR-23). If the PC forgot a failure (window closed, PC replaced) the
+   pre-flight still says "Your last run … failed. This run will count as your rerun", and the run reports on it.
+10. **Timeline – every PC** in the main window shows what happened on all PCs in order – handy on a projector.
 
 Logs are always written by the simulator from the chosen outcome – there is no way to paste a log.
 The **system is down** list only offers systems whose error text Genie Pulse recognises, so the run really points at

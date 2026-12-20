@@ -247,7 +247,11 @@ function WorkaroundField({ k, value, onChange, source }:
       <RewriteButton text={source.trim() || value} category={k.category} refKey={`KI-${k.id}`}
         onResult={(m, st) => onChange(st.length ? st.join(". ").replace(/\.\./g, ".") : m)} />
       <UserPreview view={{ what: "This is a known problem. Genie support is already working on it.", who: ownerText(k.category),
-        steps: value.trim() ? [value.trim()] : [], next: "You will get an email when it is fixed." }} />
+        steps: value.trim() ? [value.trim()]
+          : ["ENVIRONMENT", "ACCESS", "DATA"].includes(k.category)
+            ? ["(no workaround yet – each user sees the steps of their own answer, e.g. close the file and run again)"]
+            : ["Nothing to do – Genie support has already been told. You can keep running your tasks."],
+        next: "You will get an email when it is fixed." }} />
     </div>
   );
 }
@@ -273,11 +277,12 @@ function Actions({ k, jiraEnabled, others, onDone, onMerged }:
       <h3 style={{ marginTop: 0 }}>L2 actions</h3>
       <ErrorBar error={err} />
       {(k.status === "proposed" || (k.status === "confirmed" && !k.jira_key)) && (
-        <div className="card" style={{ background: "#fafafa" }}>
-          <b>Confirm this known issue</b>
+        <div className="card card-sub">
+          <h4 style={{ margin: 0 }}>Confirm this known issue</h4>
           <p className="muted">
-            Confirming links all {k.runs} runs to one ticket, marks their open ticket requests as linked and emails the
-            affected users the ticket key. New runs with the same error are told about it straight away.
+            Confirming links all {k.runs} runs to one ticket and marks their open ticket requests as linked. Users who asked
+            (Raise ticket / Add me) or ran overnight are emailed the ticket key; everyone else sees it in GenieGuard at their
+            next run. New runs with the same error are told about it straight away.
           </p>
           <div className="row">
             <Switch checked={raise && !key} disabled={!jiraEnabled || !!key} onChange={(_, d) => setRaise(d.checked)}
@@ -400,7 +405,7 @@ function FixPanel({ k, canAct, onDone }: { k: KnownIssueDetail; canAct: boolean;
             {k.status === "closed_not_fixed" && " Users were NOT told it is fixed."}
           </p>
           {k.status !== "closed_not_fixed" && (
-            <div className="mono" style={{ padding: "6px 8px", borderLeft: "3px solid #107c10", background: "#f1faf1", marginBottom: 8 }}>
+            <div className="mono note-ok" style={{ marginBottom: 8 }}>
               <span className="muted">Sent to users</span>{"\n"}
               {k.fix_text ? <>Resolution: <Masked text={k.fix_text} />{"\n"}</> : <span className="muted">(no Resolution description in the ticket){"\n"}</span>}
               Fixed – please run the task again.
@@ -500,7 +505,7 @@ function TestingPanel({ k, canAct, onDone }: { k: KnownIssueDetail; canAct: bool
         {t.active ? "In testing" : "Tested"} since {t.started_at ? ago(t.started_at) : "–"}. Each affected user got one email:
         “a fix is ready – please run the task again”. A clean rerun counts as passed; the same error again counts as failed.
       </p>
-      <div aria-label="Rerun progress" style={{ display: "flex", height: 10, borderRadius: 5, overflow: "hidden", background: "#e6e6e6", margin: "6px 0 10px" }}>
+      <div aria-label="Rerun progress" style={{ display: "flex", height: 10, borderRadius: 5, overflow: "hidden", background: "var(--colorNeutralBackground5, #e6e6e6)", margin: "6px 0 10px" }}>
         <div style={{ width: pct(t.passed), background: "#107c10" }} title={`${t.passed} passed`} />
         <div style={{ width: pct(t.failed), background: "#c50f1f", marginLeft: t.passed && t.failed ? 2 : 0 }} title={`${t.failed} failed`} />
       </div>

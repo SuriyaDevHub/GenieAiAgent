@@ -205,6 +205,24 @@ def new_ticket_team(*, key: str, bot: str, tasks: list[str], title: str, diagnos
     return subject, e.html()
 
 
+def users_added_team(*, key: str, bot: str, added: list[tuple[int, str]], listed: int, counted: int,
+                     runs: int, console_path: str) -> Mail:
+    """Users clicked "Add me" on an open ticket (combined: one e-mail per ticket per 10 minutes). Counts only."""
+    n = len(added)
+    tasks = sorted({t for _, t in added if t})
+    subject = f"{n} user(s) added to {key} – {bot}" + (f" · {tasks[0]}" if len(tasks) == 1 else "")
+    e = Email("team", "info", "Users added", f"{n} more user(s) on {key}",
+              preheader=f"{listed} user(s) on the ticket · {counted} more hit it without asking",
+              intro=[f"{n} user(s) clicked Add me in GenieGuard. They are now listed in Users Affected and get the "
+                     "e-mails about this ticket."],
+              tiles=[("Added now", str(n)), ("On the ticket", str(listed)), ("Also hit it", str(counted)),
+                     ("Failed runs", str(runs))],
+              facts={"Ticket": key, "Bot": bot, "Tasks": ", ".join(tasks[:5]) or "–",
+                     "Added (incidents)": _incidents([i for i, _ in added])},
+              buttons=_team_buttons(key, console_path), ref=key)
+    return subject, e.html()
+
+
 def ticket_fixed_team(*, key: str, bot: str, title: str, resolution: str, fix_text: str, users: int,
                       console_path: str) -> Mail:
     subject = f"Fixed {key} – {users} user(s) asked to rerun" + (f": {bot}: {title}" if title else "")

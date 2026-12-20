@@ -770,3 +770,11 @@ dl.sugg dt { color: var(--muted); font-weight: 600; } dl.sugg dd { margin: 0; ov
 .kb-steps li { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
 .kb-steps .l { min-width: 110px; }
 .kpi .v a { color: var(--brand); text-decoration: none; } .kpi .v a:hover { text-decoration: underline; }
+
+/* sub-cards and notes that follow the light/dark theme */
+.card.card-sub { background: var(--colorNeutralBackground3, #fafafa); color: var(--colorNeutralForeground1, #242424);
+  border: 1px solid var(--colorNeutralStroke2, #e0e0e0); }
+.card.card-sub .muted { color: var(--colorNeutralForeground3, #616161); }
+.note-ok { padding: 6px 8px; border-left: 3px solid var(--colorPaletteGreenBorder2, #107c10);
+  background: var(--colorPaletteGreenBackground1, #f1faf1); white-space: pre-wrap; }
+.card.note-err { background: var(--colorPaletteRedBackground1, #fdf3f4); }

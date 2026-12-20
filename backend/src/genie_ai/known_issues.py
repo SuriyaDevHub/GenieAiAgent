@@ -816,6 +816,7 @@ def move_incident(inc_id: int, ki_id: int | None, actor: str, reason: str = "") 
     issue, it is handled on its own: it gets back its own L2 decision, and the old issue's Jira ticket is refreshed.
     """
     reason = (reason or "").strip()[:300]
+    removed_from_key = ""
     with session_scope() as db:
         inc = db.get(Incident, inc_id)
         if inc is None:
@@ -835,6 +836,7 @@ def move_incident(inc_id: int, ki_id: int | None, actor: str, reason: str = "") 
                 jt = db.get(JiraTicket, okie.jira_key)
                 if jt is not None:
                     jt.desc_dirty = True  # Users Affected / Log File Path(s) without this run
+                removed_from_key = okie.jira_key
             if not inc.reviewed_by:  # the group's verdict no longer applies – L2 decides this run on its own
                 inc.review_verdict = ""
             tr = db.scalar(select(TicketRequest).where(TicketRequest.incident_id == inc_id))
@@ -842,6 +844,9 @@ def move_incident(inc_id: int, ki_id: int | None, actor: str, reason: str = "") 
                 tr.status, tr.jira_key, tr.handled_by = "pending", "", ""  # the user's ticket request is open again
         audit(db, actor, "known_issue.incident_removed" if ki_id is None else "known_issue.incident_moved",
               "incident", inc_id, old=old, new=ki_id, reason=reason)
+    if removed_from_key:  # counts only: no employee number, no reason text typed by L2
+        _jira_comment(removed_from_key, f"Genie AI Support – INC-{inc_id} was taken out of this ticket by L2 (different "
+                      "cause). Users Affected and Log File Path(s) are updated without it.")
     if ki_id is not None:
         attach(inc_id, ki_id, actor)
     return {"incident_id": inc_id, "removed_from": old, "known_issue_id": ki_id}

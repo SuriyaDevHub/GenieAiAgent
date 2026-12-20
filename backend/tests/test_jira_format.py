@@ -9,7 +9,8 @@ from genie_ai.kb.preprocess import clean_jira_markup
 
 def _members(n: int, users: int) -> list[jf.Member]:
     t = datetime(2026, 12, 14, 9, 0, tzinfo=UTC)
-    return [jf.Member(i + 1, t + timedelta(minutes=i), f"9000000{i % users}", "DMDS Bond Set-up") for i in range(n)]
+    return [jf.Member(i + 1, t + timedelta(minutes=i), f"9000000{i % users}", "DMDS Bond Set-up", asked=True)
+            for i in range(n)]
 
 
 def test_summary_and_labels():
@@ -57,8 +58,8 @@ def test_changed_layout_is_never_overwritten():
 
 def test_users_affected_split_by_bot_and_task():
     t = datetime(2026, 12, 14, 9, 0, tzinfo=UTC)
-    m = [jf.Member(1, t, "90000001", "DMDS Bond Set-up", "IM"), jf.Member(2, t, "90000002", "DMDS Bond Set-up", "IM"),
-         jf.Member(3, t, "90000001", "DMDS Bond Set-up", "IM"), jf.Member(4, t, "90000001", "MF Task", "IM")]
+    m = [jf.Member(1, t, "90000001", "DMDS Bond Set-up", "IM", True), jf.Member(2, t, "90000002", "DMDS Bond Set-up", "IM", True),
+         jf.Member(3, t, "90000001", "DMDS Bond Set-up", "IM", True), jf.Member(4, t, "90000001", "MF Task", "IM", True)]
     u = jf.users_section(m)
     lines = u.splitlines()
     assert lines[0] == "||Bot||Task||Users||Employee numbers||Failed runs||First seen||Last seen||"
@@ -71,7 +72,7 @@ def test_users_affected_split_by_bot_and_task():
 def test_users_affected_shows_employee_numbers_only():
     t = datetime(2026, 12, 14, 9, 0, tzinfo=UTC)
     ids = [f"452{n:04d}" for n in range(45)] + ["john.roe@example.com"]
-    u = jf.users_section([jf.Member(i + 1, t, x, "T", "IM") for i, x in enumerate(ids)])
+    u = jf.users_section([jf.Member(i + 1, t, x, "T", "IM", True) for i, x in enumerate(ids)])
     assert "4520000" in u and "+6 more" in u and "@" not in u
 
 
@@ -90,3 +91,16 @@ def test_open_tickets_get_the_task_table_once():
         t1, t2 = s.get(JiraTicket, "GIAT-T1"), s.get(JiraTicket, "GIAT-T2")
         assert t1.desc_dirty and t1.desc_updated_at is None and not t2.desc_dirty  # closed tickets untouched
     assert jira._mark_all_once() == 0  # once only
+
+
+def test_users_affected_lists_only_users_who_asked_or_ran_overnight():
+    t = datetime(2026, 12, 14, 9, 0, tzinfo=UTC)
+    m = [jf.Member(1, t, "90000001", "T", "IM", asked=True), jf.Member(2, t, "90000002", "T", "IM", auto=True),
+         jf.Member(3, t, "90000003", "T", "IM"), jf.Member(4, t, "90000004", "T", "IM"),
+         jf.Member(5, t, "90000004", "T", "IM")]
+    u = jf.users_section(m, "KI-3")
+    assert "90000001" in u and "90000002 (overnight run)" in u
+    assert "90000003" not in u and "90000004" not in u  # hit it but did not ask: counted only
+    assert "without asking to be added: *2 user(s), 3 run(s)* – see KI-3 in Genie Pulse" in u
+    nobody = jf.users_section([jf.Member(1, t, "90000003", "T", "IM")], "KI-4")
+    assert nobody.startswith("_No user has asked to be added yet") and "90000003" not in nobody

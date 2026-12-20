@@ -305,3 +305,24 @@ def test_running_a_task_starts_genieguard_like_the_wrapper(wb):
     snap = pc.snapshot()
     assert snap["guard_on"] and snap["phase"] == "done"
     assert any("GenieGuard started" in n for n in snap["notes"])
+
+
+def test_preflight_finds_a_pending_failure_on_the_server_when_the_pc_forgot_it(wb):
+    from genie_ai.intake import user_open
+
+    wb.save_user("4520031", "New PC", ["OPS/Cash Recon"])
+    pc = wb.Workbench().pc("4520031")
+    pc.run("OPS/Cash Recon", "file-locked")
+    pc.join()
+    rid = pc.failed["run_id"]
+    pc.open.clear()  # the window was closed / the PC replaced: nothing known locally
+    user_open.publish(wb.guard().store)
+    pc.run("OPS/Cash Recon", "clean")
+    pc.join()
+    snap = pc.snapshot()
+    assert snap["phase"] == "notice" and snap["notice"]["server"] and "count as your rerun" in snap["notice"]["status"]
+    pc.run_anyway()
+    pc.join()
+    with session_scope() as s:  # the clean run was reported as the rerun of the failure the server knew about
+        inc = s.query(Incident).filter_by(run_id=rid).one()
+        assert inc.state in ("RESOLVED", "CLOSED") and (inc.outcome or {}).get("rerun_run_id")

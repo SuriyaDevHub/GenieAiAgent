@@ -149,6 +149,17 @@ class Guard:
             return None
         return json.loads(self.store.get(key))
 
+    def open_on_server(self, user_id: str) -> list[dict]:
+        """FR-23: the user's open incidents per task, as Genie Pulse publishes them (incidents/users/<id>/open.json)."""
+        from genie_ai.intake.user_open import key_for
+
+        try:
+            if self.store.exists(key_for(user_id)):
+                return list(json.loads(self.store.get(key_for(user_id))).get("tasks") or [])
+        except Exception:  # noqa: BLE001 – no file / unreadable: nothing known on the server
+            pass
+        return []
+
     def wait_status(self, run_id: str) -> dict | None:
         say("  … waiting for Genie Pulse's answer" + (" (polling from the simulator)" if self.poll_here else ""))
         t0 = time.time()

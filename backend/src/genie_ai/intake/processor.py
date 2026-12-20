@@ -286,6 +286,14 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
                 log.warning("known-issue status update failed: %s", type(e).__name__)
         if inp.parent_run_id:
             mark_parent_failed(inp.parent_run_id)
+        if origin == "guard" and inp.user_id:  # bot-folder logs do this after the rerun check (poller)
+            try:  # the task ran again: older pending incidents of this user + task are settled, not left waiting
+                from genie_ai.intake import lifecycle as _lc
+
+                _lc.supersede_older(inp.bot, inp.task, inp.user_id, run_id, _str(meta, "started_at", 40), source_key,
+                                    keep=(inp.parent_run_id,) if inp.parent_run_id else (), why="the task ran again")
+            except Exception as e:  # noqa: BLE001
+                log.warning("supersede failed: %s", type(e).__name__)
         t_now = status_doc.get("ticket") or {}
         if t_now.get("key") and t_now.get("action") == "add_me" and origin != "replay" and inp.user_id:
             try:  # the same error again for a user who is already on the open ticket: nothing to report (FR-21)

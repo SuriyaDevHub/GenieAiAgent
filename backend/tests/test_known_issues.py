@@ -153,6 +153,10 @@ def test_jira_done_fixed_waits_for_reruns_then_verifies():
     from genie_ai.intake.followup import apply_outcome
 
     ki_id, a, b = _confirmed_issue("KI_FIX", "GIAT-77")
+    from genie_ai.intake.followup import create_ticket_request
+
+    for inc, user in ((a, "w1"), (b, "w2")):  # both on the ticket (Add me): only they get "fixed – please rerun"
+        create_ticket_request(inc.run_id, source="user", user_id=user)
     known_issues.on_jira_done("GIAT-77", "Done", "*Problem statement:* index error\n"
                                                  "*Resolution description:* Bot 2.4.1 deployed with the split fix.")
     with session_scope() as s:

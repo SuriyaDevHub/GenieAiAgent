@@ -173,6 +173,9 @@ def test_all_reruns_ok_proposed_issue_l2_closes_or_raises_jira(client, monkeypat
 
     ki_id, a, b = proposed("RROK3")
     known_issues.confirm(ki_id, "l2", jira_key="GIAT-961")
+    from genie_ai.intake.followup import create_ticket_request
+
+    create_ticket_request(a.run_id, source="user", user_id="p1")  # p1 clicked Add me: listed in Users Affected
     for i in (a, b):
         client.post(f"/api/v1/incidents/{i.id}/rerun-log", files={"file": ("ok.log", CLEAN, "text/plain")})
     with session_scope() as s:

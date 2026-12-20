@@ -283,10 +283,15 @@ For a known issue ticket, **Users Affected** is a table with one row per bot and
 | IM | DMDS Bond Set-up | 2 | 90000001, 90000004 | 2 | … | … |
 | **Total** | **2 tasks** | **4** | | **5** | … | … |
 
-- Each row lists the employee numbers of that task's users (up to 40, then "+N more"); names and e-mail addresses stay in the console. A user who clicks **Add me to GIAT-xx** in GenieGuard is added straight away.
+- **Only users on the ticket are listed** (Dec 2026): users who clicked **Raise ticket** or **Add me** in GenieGuard, and users whose run was overnight (nobody could click; marked "(overnight run)"). Everyone else who hit the problem is one counts line: "Also hit this problem without asking to be added: N user(s), N run(s) – see KI-n in Genie Pulse." A ticket Genie Pulse raised by itself lists nobody until someone asks.
+- Up to 40 employee numbers per row, then "+N more"; names and e-mail addresses stay in the console.
+- **Add me** lists the user straight away and tells the team: one "user(s) added to GIAT-n" e-mail per ticket, combining every Add me within 10 minutes, each user once per ticket (incident numbers and counts only).
+- **Add me when the fix is already out** (In Testing / Done): the user is not added; GenieGuard answers "A fix is ready – run the task again".
+- **Only listed users get the ticket's e-mails** (in progress, In Testing, fixed – please rerun, reminders, still not fixed). Everyone else sees the news in GenieGuard at their next run.
+- **L2 takes a run out of the group**: it leaves Users Affected at the next refresh and the ticket gets a comment naming the INC number only.
 - A user who failed in two tasks is counted in each task row but once in the total; a note under the table says so.
 - The table is refreshed with the rest of the description (at most every 15 minutes per ticket).
-- Open tickets created before this change were refreshed once (`jira_users_by_task_v1`); closed tickets are not touched.
+- Open tickets created before Dec 2026 are rewritten once to this layout (`jira_users_asked_only_v2`), with one comment explaining the change; closed tickets are not touched.
 - The "new ticket" email to the team lists the tasks with their user and run counts.
 
 ## Known issues group themselves (Dec 2026)
@@ -307,3 +312,15 @@ GenieGuard checks per bot **and task** and never blocks a run: a task with an op
 | Every affected user recovered and no new failure for **2 business days** | L2 gets one e-mail "Looks intermittent – GIAT-n" and the known issue shows **Close as intermittent** (adds a Jira comment; L2 moves the ticket to Done) or **Keep open** (asked again only if it fails again and everyone recovers again). Single-incident tickets get the same e-mail. Genie Pulse never changes the ticket status. |
 | 3 or more recoveries on one known issue | The known issue suggests the workaround "Run the task once more – this problem often clears on a second run." L2 clicks **Add as workaround for users**; the next users see it first. |
 | A fix was released (In Testing / Done) | Unchanged: a clean run proves L2's fix; a failure counts against it. |
+
+## One pending incident per user and task (Dec 2026)
+
+- **The next run of a task settles every older pending incident of that user and task** (Diagnosed / Waiting for rerun), not only the latest:
+  - works → the latest is "rerun worked" (or "ran cleanly" in DEV / shadow); older ones are closed **Superseded – a later run of the task worked (#n)**;
+  - same error → the latest is "rerun failed"; older ones are **Superseded (#n)**;
+  - different error → all older ones are **Superseded – the task ran again (#n)**.
+- Superseded never counts as proof of an answer and never feeds AI learning. The incident page links "superseded by #n".
+- Incidents on an open L2 ticket or known issue are left to the ticket flow.
+- **Rerun window: 2 days** for every incident (a released fix restarts the clock). After that the incident has closed itself ("No rerun within 2 days") and the next run is a new run. Only a known issue whose fix is In Testing keeps waiting.
+- **GenieGuard checks with Genie Pulse**: `incidents/users/<employee no.>/open.json` lists each user's open incident per bot + task (FR-23). It is refreshed by the background worker (about every minute, only when something changed). GenieGuard shows it before the task starts – "Your last run of … failed. This run will count as your rerun." – and never blocks.
+- **Startup clean-up**: existing users + tasks with several pending incidents keep only the latest; the rest are superseded and audited.

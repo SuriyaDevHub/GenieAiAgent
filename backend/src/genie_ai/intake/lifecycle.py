@@ -25,6 +25,7 @@ WAITING = ("AWAITING_RERUN", "TICKET_RESOLVED")
 CHECKABLE = ("DIAGNOSED", "AWAITING_RERUN", "TICKET_RESOLVED", "CLOSED")  # states the next run can still settle
 NO_RERUN = f"No rerun within {WAIT_DAYS} days"
 CLEAN_RUN = "Clean run – the user had not seen the advice"  # DEV / shadow: not proof that the advice worked
+SUPERSEDED = "Superseded"  # an older pending incident of the same user + task
 RECOVERED = "Worked on rerun – no fix released"  # ran OK while an L2 ticket is open: the user is recovered
 QUIET_BUSINESS_DAYS = 2  # every affected user recovered and no new failure for this long → "looks intermittent"
 STATUS_BUCKETS = {
@@ -66,7 +67,7 @@ def _aware(t: datetime | None) -> datetime | None:
 
 def reopen_allowed(inc: Incident, now: datetime | None = None) -> bool:
     """A hand-closed incident still takes a failed rerun within WAIT_DAYS (automatic 'no rerun' closes are final)."""
-    if inc.state != "CLOSED" or inc.closed_reason == NO_RERUN:
+    if inc.state != "CLOSED" or inc.closed_reason == NO_RERUN or (inc.outcome or {}).get("result") == "superseded":
         return False
     closed = _aware(inc.closed_at) or _aware(inc.updated_at)
     return closed is not None and (now or utcnow()) - closed <= timedelta(days=WAIT_DAYS)
@@ -157,6 +158,75 @@ def expire_waiting(now: datetime | None = None) -> int:
                 i.state, i.closed_reason, i.closed_at = "CLOSED", NO_RERUN, now
                 i.outcome = {**(i.outcome or {}), "result": "not_rerun", "trigger": "timeout", "at": now.isoformat()}
                 n += 1
+    return n
+
+
+def repair_stale_pending() -> int:
+    """Startup: a user + task with several pending incidents keeps only the latest; older ones are superseded."""
+    with session_scope() as s:
+        rows = s.execute(select(Incident.bot, Incident.task, Run.user_id, Run.run_id, Run.started_at, Run.source_key,
+                                Incident.id).join(Run, Run.run_id == Incident.run_id)
+                         .where(Incident.state.in_(PENDING), Run.origin != "replay")).all()
+    latest: dict[tuple, tuple] = {}
+    for bot, task, uid, rid, st, key, iid in rows:
+        if not uid:
+            continue
+        k = (bot, task or "", uid)
+        t = run_time(st, key or "")
+        if k not in latest or (t or datetime.min.replace(tzinfo=UTC), iid) > latest[k][0]:
+            latest[k] = ((t or datetime.min.replace(tzinfo=UTC), iid), rid, st, key)
+    n = 0
+    for (bot, task, uid), (_, rid, st, key) in latest.items():
+        n += supersede_older(bot, task, uid, rid, st, key or "", why="a later failure of the same task is open")
+    if n:
+        log.info("startup: %d stale pending incident(s) superseded", n)
+    return n
+
+
+def _in_testing(s, inc: Incident) -> bool:
+    if not inc.known_issue_id:
+        return False
+    from genie_ai.db import KnownIssue
+    from genie_ai.ki_testing import TESTING
+
+    ki = s.get(KnownIssue, inc.known_issue_id)
+    return ki is not None and ki.status in TESTING
+
+
+PENDING = ("DIAGNOSED", "AWAITING_RERUN")
+
+
+def supersede_older(bot: str, task: str, user_id: str, run_id: str, started_at: str | datetime | None,
+                    key: str = "", *, keep: tuple[str, ...] = (), why: str = "") -> int:
+    """The task ran again: every OLDER pending incident of this user + task is settled, not left waiting.
+
+    The latest one was already settled by the normal rerun check (or is `keep`, e.g. the parent GenieGuard is
+    about to report on). Incidents on an open L2 ticket / known issue follow the ticket flow and are left alone.
+    Never counts as proof of an answer."""
+    started = run_time(started_at, key) or utcnow()
+    if not (bot and user_id):
+        return 0
+    now, n = utcnow(), 0
+    with session_scope() as s:
+        new_inc = s.scalar(select(Incident.id).where(Incident.run_id == run_id))
+        rows = s.execute(select(Incident, Run).join(Run, Run.run_id == Incident.run_id).where(
+            Incident.bot == bot, Incident.task == (task or ""), Run.user_id == user_id, Run.run_id != run_id,
+            Incident.state.in_(PENDING))).all()
+        for i, r in rows:
+            if r.run_id in keep or (i.outcome or {}).get("result"):
+                continue
+            st = run_time(r.started_at, r.source_key or "") or _aware(i.created_at)
+            if st and st >= started:
+                continue  # a later run (logs can arrive out of order)
+            if _with_l2(s, i) or _in_testing(s, i):
+                continue  # the ticket decides
+            ref = f" (#{new_inc})" if new_inc else ""
+            i.state, i.closed_at = "CLOSED", now
+            i.closed_reason = f"{SUPERSEDED}{(' – ' + why) if why else ''}{ref}"[:200]
+            i.outcome = {**(i.outcome or {}), "result": "superseded", "rerun_run_id": run_id,
+                         "by_incident": new_inc, "trigger": "next run", "at": now.isoformat()}
+            audit(s, "system", "incident.superseded", "incident", i.id, by_run=run_id, by_incident=new_inc)
+            n += 1
     return n
 
 
@@ -277,7 +347,9 @@ def settle_from_next_log(bot: str, task: str, user_id: str, run_id: str, started
             anchor = max(st, _aware(i.wait_from)) if i.wait_from else st  # a released fix restarts the clock
             if not by_file_time and i.wait_from and started_at < _aware(i.wait_from):
                 break  # this run happened before the fix – it says nothing about the fix
-            limit = timedelta(days=14 if i.state == "TICKET_RESOLVED" else WAIT_DAYS)  # a fix in testing waits longer
+            # WAIT_DAYS for every rerun (a released fix restarts the clock); after that the run is a new run.
+            # Only a known issue whose fix is In Testing keeps waiting (it has its own reminders).
+            limit = timedelta(days=14 if _in_testing(s, i) else WAIT_DAYS)
             if started_at - anchor <= limit and not (i.outcome or {}).get("result") \
                     and (i.state != "CLOSED" or reopen_allowed(i)):
                 prev = (i.run_id, i.signature, i.state)

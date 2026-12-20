@@ -43,7 +43,7 @@ GenieGuard only watches, uploads and shows; every decision is made by Genie Puls
 
 ## Functional requirements
 
-Twenty-three requirements; FR-1 to FR-13, FR-20, FR-21 and FR-22 are needed for the pilot.
+Twenty-four requirements; FR-1 to FR-13, FR-20, FR-21, FR-22 and FR-23 are needed for the pilot.
 
 ![GenieGuard in every scenario](images/genieguard-scenarios.png)
 
@@ -67,6 +67,7 @@ Every run passes through these five stages; a clean exit stops after stage 2, an
 | FR-20 | Fix ready: when the wrapper starts (and at least every 30 minutes while it runs), re-read `status/<run_id>.json` for this user's failed runs of the last 14 days that were not rerun successfully. When `state` is `FIX_READY` (L2 moved the ticket to In Testing or Done), show a notice with the new `title`, `message` and a Rerun button, then rerun and report the outcome as in FR-11 and FR-12. Show each notice once per run. | MUST |
 | FR-21 | Ticket already raised: after the user raises a ticket, keep re-reading `status/<run_id>.json` until `ticket.key` appears and show `ticket.message` ("Ticket raised – GIAT-xx …"). When the answer's `ticket.action` is `add_me` (another user's ticket for the same problem is already open), show `ticket.message` ("Ticket already raised – GIAT-xx …") and an **Add me to GIAT-xx** button instead of Raise ticket; clicking it sends the normal ticket request (FR-10) and Genie Pulse adds the user's employee number to the ticket's Users Affected. The open answer window picks this up by itself (same re-read as FR-20). | MUST |
 | FR-22 | Per task, never blocking: keep open failures per bot **and task** (a bot with several tasks has one per task; an outage applies to every task that uses the system). Starting a task that has an open ticket shows a notice only (`ticket.message`, **Run anyway**, **Check for update**) – never block it, and never block other tasks. **Check for update** re-reads `status/<run_id>.json` of every open failure at once. A clean run of that task is its rerun (outcome `success`); a failed run is uploaded with `parent_run_id` = the open failure. When `ticket.state` is `already_on`, show `ticket.message` with no Raise ticket / Add me button. | MUST |
+| FR-23 | Pending failures from Genie Pulse: at start-up and just before each task, read `incidents/users/<employee no.>/open.json` (one entry per bot + task: `run_id`, `phase` = `waiting_rerun` / `ticket` / `fix_ready` / `with_support`, `ticket`, `message`). If the task about to start has an entry, show `message` (info only, never block) and treat this run as the rerun of that `run_id`: a clean run → outcome `success` for it; a failure → upload with `parent_run_id` = it. Works even when the PC has no local record (window closed, PC replaced). | MUST |
 | FR-14 | Before starting a task, read the shared status file; when a system the bot uses is down, warn the user and let them choose to wait or run anyway. | SHOULD |
 | FR-15 | Report a clean run that follows a failed one (no error) as an outcome, so Genie Pulse can close the incident. | SHOULD |
 | FR-16 | Unattended runs: no window; the failure is uploaded and a ticket is requested automatically when the answer says so. | SHOULD |
@@ -108,13 +109,14 @@ GenieGuard writes three kinds of file and reads two; Genie Pulse does the revers
 | `incidents/status/<run_id>.json` | Genie Pulse | 15–60 s after the upload | The answer to show the user (below) |
 | `incidents/submitted/<run_id>.json` | GenieGuard | User clicks "Raise ticket" | Ticket request (below) |
 | `incidents/outcome/<run_id>.json` | GenieGuard | After a rerun, or when the user declines | Rerun result for the failed run (below) |
+| `incidents/users/<employee no.>/open.json` | Genie Pulse | Within about a minute of any change | The user's open failures per bot + task (FR-23) |
 | `status/dependencies.json` | Genie Pulse | On every change | Systems that are down, pilot mode, rerun kill switch |
 
 Rules for every file:
 
 - JSON files are UTF-8, at most 64 KB, and `run_id` inside must match the file or folder name. A file that breaks these rules is rejected and logged by Genie Pulse.
 - Files are written once and never changed; a new attempt uses a new run ID.
-- GenieGuard needs write access to `incidents/incoming/`, `incidents/submitted/`, `incidents/outcome/` and read access to `incidents/status/` and `status/`. Nothing else.
+- GenieGuard needs write access to `incidents/incoming/`, `incidents/submitted/`, `incidents/outcome/` and read access to `incidents/status/`, `incidents/users/` and `status/`. Nothing else.
 
 ### meta.json (GenieGuard → Genie Pulse)
 

@@ -127,6 +127,13 @@ class Member:
     bot: str = ""
     asked: bool = False  # the user clicked Raise ticket / Add me in GenieGuard: they get the e-mails
     recovered: bool = False  # the user's run worked on rerun while the ticket was open (no fix released)
+    auto: bool = False  # an overnight run: nobody could click Add me, so the user is added automatically
+
+
+def listed(members: list[Member]) -> tuple[list[Member], list[Member]]:
+    """Users Affected lists only users who asked (Raise ticket / Add me) or ran overnight; the rest are counted."""
+    on = {m.user_id for m in members if m.user_id and (m.asked or m.auto)}
+    return [m for m in members if m.user_id in on], [m for m in members if m.user_id not in on]
 
 
 def _recovered(ms: list[Member]) -> set[str]:
@@ -146,34 +153,44 @@ def by_task(members: list[Member]) -> list[dict]:
     rows = [{"bot": b, "task": t, "users": len({m.user_id for m in ms if m.user_id}), "runs": len(ms),
              "ids": sorted({m.user_id for m in ms if m.user_id}),
              "asked": sorted({m.user_id for m in ms if m.user_id and m.asked}),
+             "auto": sorted({m.user_id for m in ms if m.user_id and m.auto and not m.asked}),
              "recovered": sorted(_recovered(ms)),
              "first": min(m.created_at for m in ms), "last": max(m.created_at for m in ms)}
             for (b, t), ms in groups.items()]
     return sorted(rows, key=lambda r: (-r["runs"], -r["users"], r["bot"], r["task"]))
 
 
-def users_section(members: list[Member]) -> str:
+def users_section(members: list[Member], ki_ref: str = "") -> str:
     if not members:
         return "–"
-    users = {m.user_id for m in members if m.user_id}
-    first, last = min(m.created_at for m in members), max(m.created_at for m in members)
-    rows = by_task(members)
+    on, others = listed(members)
     link = get_settings().console_base_url.rstrip("/")
-    lines = ["||Bot||Task||Users||Employee numbers||Failed runs||First seen||Last seen||"]
-    lines += [f"|{r['bot'] or '–'}|{r['task'] or '–'}|{r['users']}|{_ids(r['ids'], r.get('asked'), r.get('recovered'))}|{r['runs']}|"
-              f"{r['first']:%d %b %Y %H:%M}|{r['last']:%d %b %Y %H:%M}|" for r in rows]
-    n_tasks = len({(r["bot"], r["task"]) for r in rows})
-    lines.append(f"|*Total*|*{n_tasks} task{'s' if n_tasks != 1 else ''}*|*{len(users)}*| |*{len(members)}*|"
-                 f"{first:%d %b %Y %H:%M}|{last:%d %b %Y %H:%M}|")
-    rec = _recovered(members)
-    if rec:
-        lines.append(f"_{len(rec)} of {len(users)} user(s) recovered = their task ran successfully again while this "
-                     "ticket was open, without a fix. They stay listed._")
-    if any(r.get("asked") for r in rows):
-        lines.append("_(asked to be updated) = the user clicked Raise ticket or Add me in GenieGuard. Everyone who hit "
-                     "the problem is listed._")
-    if sum(r["users"] for r in rows) > len(users):
-        lines.append("_A user who failed in more than one task is counted in each task row but once in the total._")
+    lines: list[str] = []
+    if on:
+        users = {m.user_id for m in on if m.user_id}
+        first, last = min(m.created_at for m in on), max(m.created_at for m in on)
+        rows = by_task(on)
+        lines.append("||Bot||Task||Users||Employee numbers||Failed runs||First seen||Last seen||")
+        lines += [f"|{r['bot'] or '–'}|{r['task'] or '–'}|{r['users']}|"
+                  f"{_ids(r['ids'], recovered=r.get('recovered'), auto=r.get('auto'))}|{r['runs']}|"
+                  f"{r['first']:%d %b %Y %H:%M}|{r['last']:%d %b %Y %H:%M}|" for r in rows]
+        n_tasks = len({(r["bot"], r["task"]) for r in rows})
+        lines.append(f"|*Total*|*{n_tasks} task{'s' if n_tasks != 1 else ''}*|*{len(users)}*| |*{len(on)}*|"
+                     f"{first:%d %b %Y %H:%M}|{last:%d %b %Y %H:%M}|")
+        lines.append("_Listed = the user clicked Raise ticket or Add me in GenieGuard, or the run was overnight. "
+                     "Listed users get the e-mails about this ticket._")
+        rec = _recovered(on)
+        if rec:
+            lines.append(f"_{len(rec)} of {len(users)} listed user(s) recovered = their task ran successfully again "
+                         "while this ticket was open, without a fix. They stay listed._")
+        if sum(r["users"] for r in rows) > len(users):
+            lines.append("_A user who failed in more than one task is counted in each task row but once in the total._")
+    else:
+        lines.append("_No user has asked to be added yet (Raise ticket / Add me in GenieGuard)._")
+    if others:
+        ou = len({m.user_id for m in others if m.user_id})
+        lines.append(f"Also hit this problem without asking to be added: *{ou} user(s), {len(others)} run(s)*"
+                     + (f" – see {ki_ref} in Genie Pulse" if ki_ref else " – see Genie Pulse") + ".")
     lines.append("_Employee numbers only – names and e-mail addresses stay in the Genie Pulse console"
                  + (f": {link}/incidents" if link else "") + "._")
     return "\n".join(lines)
@@ -182,10 +199,12 @@ def users_section(members: list[Member]) -> str:
 MAX_IDS = 40
 
 
-def _ids(ids: list[str], asked: list[str] | None = None, recovered: list[str] | None = None) -> str:
+def _ids(ids: list[str], asked: list[str] | None = None, recovered: list[str] | None = None,
+         auto: list[str] | None = None) -> str:
     """Employee numbers of one row (digits and letters only – never names or e-mail addresses)."""
-    marked, rec = set(asked or []), set(recovered or [])
-    clean = [i + (" (asked to be updated)" if x in marked else "") + (" (recovered)" if x in rec else "")
+    marked, rec, night = set(asked or []), set(recovered or []), set(auto or [])
+    clean = [i + (" (asked to be updated)" if x in marked else "") + (" (overnight run)" if x in night else "")
+             + (" (recovered)" if x in rec else "")
              for x, i in ((x, re.sub(r"[^A-Za-z0-9]", "", x)[:20]) for x in ids) if i]
     shown = ", ".join(clean[:MAX_IDS])
     return (shown + (f" … +{len(clean) - MAX_IDS} more" if len(clean) > MAX_IDS else "")) or "–"

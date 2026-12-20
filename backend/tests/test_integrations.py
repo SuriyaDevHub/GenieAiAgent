@@ -156,7 +156,7 @@ def test_ticket_created_linked_synced_and_users_told(services, monkeypatch):
     for h in ("Problem statement", "L1 Resolution Provided", "Users Affected", "Log File Path(s)",
               "L2 RCA", "L2 Resolution"):
         assert f"h3. {h}:" in f["description"]
-    assert "|1|u1 (asked to be updated)|1|" in f["description"]  # Users Affected: count, employee number, asked
+    assert "|1|u1|1|" in f["description"]  # Users Affected: count, employee number, asked
     # D-16: the failed item's ISIN is real in Jira (log + comments); other personal data stays masked
     assert f["description"].count("US0378331005") >= 1 and "Log excerpt" not in f["description"]  # error line only
     assert "jane.doe@example.com" not in f["description"] and "john.roe@example.com" not in f["description"]
@@ -188,7 +188,7 @@ def test_ticket_created_linked_synced_and_users_told(services, monkeypatch):
     assert any(m == "PUT" and p == "/rest/api/2/issue/GEN-1" for m, p, _ in services.calls)  # done by the worker
     jira_mod.refresh_descriptions(force_key="GEN-1")  # again, after L2 edited: nothing of L2's is lost
     d1 = services.issues["GEN-1"]["description"]
-    assert "|2|u1 (asked to be updated), u2 (asked to be updated)|2|" in d1 and "Locked file on share" in d1  # both employee numbers listed
+    assert "|2|u1, u2|2|" in d1 and "Locked file on share" in d1  # both employee numbers listed
     from genie_ai import known_issues
 
     kis = [k for k in known_issues.listing() if k["jira_key"] == "GEN-1"]
@@ -476,8 +476,8 @@ def test_ticket_already_raised_is_shown_and_add_me_puts_the_user_into_users_affe
     sb = _status(b)["ticket"]
     assert sb["state"] == "linked" and sb["action"] == "none" and "You have been added" in sb["message"]
     desc = services.issues[key]["description"]
-    assert "4520101 (asked to be updated)" in desc and "4520102 (asked to be updated)" in desc
-    assert "4520103" in desc and "4520103 (asked" not in desc  # C hit it too but has not asked to be added
+    assert "4520101" in desc and "4520102" in desc
+    assert "4520103" not in desc and "without asking to be added: *1 user(s)" in desc  # C: counted, not listed
 
 
 def _ki_of(run_id: str):
@@ -494,7 +494,7 @@ def _ki_of(run_id: str):
 def test_known_problem_is_grouped_automatically_and_has_one_ticket_for_everyone(services, monkeypatch):
     """No L2 confirmation: two users with the same defect (different tasks) are one known problem straight away;
     A raises the ticket → B's window says it is being raised, then 'already raised – KEY' with Add me; C who
-    hits it later is told at once; Users Affected lists everyone, with (asked to be updated) for A and B."""
+    hits it later is told at once; Users Affected lists A and B, and counts C."""
     as_uat(monkeypatch)
     services.next_key = 22000
     bot = "BOT_AUTO1"
@@ -530,8 +530,8 @@ def test_known_problem_is_grouped_automatically_and_has_one_ticket_for_everyone(
     assert _status(b)["ticket"]["state"] == "linked"
     worker.run_once()
     desc = services.issues[key]["description"]
-    assert "4520201 (asked to be updated)" in desc and "4520202 (asked to be updated)" in desc
-    assert "4520203" in desc and "4520203 (asked" not in desc  # everyone who hit it is listed
+    assert "4520201" in desc and "4520202" in desc  # A raised it, B clicked Add me
+    assert "4520203" not in desc and "without asking to be added: *1 user(s), 1 run(s)*" in desc  # C is counted only
     assert "Task Three" in desc  # one row per task
 
 
@@ -555,7 +555,8 @@ def test_high_confidence_defect_raises_its_own_ticket_at_three_users(services, m
     key = _ki_of(runs[0]).jira_key
     assert key and _status(runs[1])["ticket"]["action"] == "add_me"
     desc = services.issues[key]["description"]
-    assert all(u in desc for u in ("4520300", "4520301", "4520302")) and "(asked to be updated)" not in desc
+    assert not any(u in desc for u in ("4520300", "4520301", "4520302"))  # raised by Genie Pulse: nobody asked yet
+    assert "without asking to be added: *3 user(s), 3 run(s)*" in desc
 
 
 def shared_log(frame: str) -> bytes:
@@ -586,3 +587,46 @@ def test_same_error_in_shared_code_groups_across_bots_otherwise_only_suggested(s
     with session_scope() as s:
         inc = s.scalar(select(Incident).where(Incident.run_id == z1))
         assert inc.known_issue_id is None and inc.ki_suggest["ki_id"] == ki.id and "not in the same" in inc.ki_suggest["why"]
+
+
+def test_add_me_tells_the_team_once_combined_and_a_fixed_ticket_answers_fix_ready(services, monkeypatch):
+    from datetime import timedelta
+
+    from genie_ai.db import KnownIssue, Notification, utcnow
+    from genie_ai.notify import events
+
+    as_uat(monkeypatch)
+    services.next_key = 24000
+    bot = "BOT_ADDME"
+    a, b, c, d = rid(), rid(), rid(), rid()
+    for r, u in ((a, "4520401"), (b, "4520402"), (c, "4520403")):
+        process_run(r, {"bot": bot, "user_id": u, "task": "Cash Recon"}, defect_log("addme"))
+    create_ticket_request(a, source="user", user_id="4520401")
+    worker.run_once()
+    key = ticket(a).jira_key
+    create_ticket_request(b, source="user", user_id="4520402")  # Add me
+    create_ticket_request(c, source="user", user_id="4520403")  # Add me, a minute later
+
+    def team_mails():
+        with session_scope() as s:
+            return list(s.scalars(select(Notification).where(Notification.kind == "ticket_users_added",
+                                                             Notification.ref == key)))
+
+    events.add_me_digest()
+    assert not team_mails()  # waits up to 10 minutes to combine
+    events.add_me_digest(utcnow() + timedelta(minutes=11))
+    m = team_mails()
+    assert len(m) == 1 and "2 user(s) added" in m[0].subject
+    assert "4520402" not in m[0].body_html and "4520403" not in m[0].body_html  # counts and incident numbers only
+    events.add_me_digest(utcnow() + timedelta(minutes=30))
+    assert len(team_mails()) == 1  # never twice
+
+    # gap A: the fix is already in testing – a new Add me is not added; GenieGuard says "a fix is ready"
+    with session_scope() as s:
+        ki = s.scalar(select(KnownIssue).where(KnownIssue.jira_key == key))
+        ki.status = "in_testing"
+    process_run(d, {"bot": bot, "user_id": "4520404", "task": "Cash Recon"}, defect_log("addme"))
+    create_ticket_request(d, source="user", user_id="4520404")
+    tr = ticket(d)
+    assert tr.status == "handled" and tr.handled_by == "fix-ready" and tr.jira_key == key
+    assert _status(d)["state"] == "FIX_READY"

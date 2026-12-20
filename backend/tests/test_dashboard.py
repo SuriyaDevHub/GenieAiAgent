@@ -32,8 +32,8 @@ def test_dashboard_measures_and_lists():
     a = process_run(rid(), {"bot": bot, "user_id": "d1", "ended_at": ended}, SAMPLE, origin="guard")
     process_run(rid(), {"bot": bot, "user_id": "d2", "ended_at": ended}, SAMPLE, origin="guard")
     out = process_run(rid(), {"bot": bot, "user_id": "d3"}, HTTP_503, origin="guard")
-    unk = process_run(rid(), {"bot": bot, "user_id": "d1"}, NULL_REF, origin="guard")
-    create_ticket_request(unk.run_id, source="user", user_id="d1")
+    unk = process_run(rid(), {"bot": bot, "user_id": "d4"}, NULL_REF, origin="guard")
+    create_ticket_request(unk.run_id, source="user", user_id="d4")
     create_ticket_request(out.run_id, source="user", user_id="d3")  # an outage that still became a ticket
     apply_outcome({"run_id": a.run_id, "result": "success"})
     with session_scope() as s:

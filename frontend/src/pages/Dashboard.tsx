@@ -186,7 +186,7 @@ function StackedBars({ days }: { days: Day[] }) {
               });
               return (
                 <g key={d.date}>
-                  <rect x={L + i * slot} y={T} width={slot} height={H - T - B} fill={hover === i ? "#f5f5f5" : "transparent"}
+                  <rect x={L + i * slot} y={T} width={slot} height={H - T - B} fill={hover === i ? "var(--colorNeutralBackground3, #f5f5f5)" : "transparent"}
                         onMouseEnter={() => setHover(i)} />
                   {segs.map((sg, k) => k === segs.length - 1
                     ? <path key={sg.g.key} d={roundTop(x, sg.y, bw, sg.h, 4)} fill={sg.g.color} pointerEvents="none" />

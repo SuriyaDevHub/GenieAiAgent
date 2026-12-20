@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from genie_ai.config import get_settings
 from genie_ai.contracts import ObjectStore
-from genie_ai.db import Incident, TicketRequest, audit, session_scope, utcnow
+from genie_ai.db import Incident, Run, TicketRequest, audit, session_scope, utcnow
 from genie_ai.intake.processor import IntakeError, validate_run_id
 from genie_ai.masking.masker import get_masker
 
@@ -25,6 +25,8 @@ OUTCOME_RESULTS = {"success", "failed", "not_rerun", "clean_run"}
 def apply_outcome(doc: dict, actor: str = "guard") -> int | None:
     """Fix verification. Returns the incident id, or None when the run is unknown."""
     inc_id = _apply_outcome(doc, actor)
+    if inc_id is not None and str(doc.get("result")) in ("success", "clean_run"):
+        _supersede_before(inc_id)
     if inc_id is not None:
         from genie_ai import known_issues
 
@@ -33,6 +35,23 @@ def apply_outcome(doc: dict, actor: str = "guard") -> int | None:
         except Exception as e:  # noqa: BLE001 – the fix check itself is already saved
             log.warning("known issue rerun check failed: %s", type(e).__name__)
     return inc_id
+
+
+def _supersede_before(inc_id: int) -> None:
+    """GenieGuard says the rerun worked: older pending incidents of the same user + task are settled too."""
+    from genie_ai.intake import lifecycle
+
+    with session_scope() as s:
+        row = s.execute(select(Incident, Run).join(Run, Run.run_id == Incident.run_id)
+                        .where(Incident.id == inc_id)).first()
+        if row is None:
+            return
+        inc, run = row
+        args = (inc.bot, inc.task or "", run.user_id or "", run.run_id, run.started_at, run.source_key or "")
+    try:
+        lifecycle.supersede_older(*args, why="a later run of the task worked")
+    except Exception as e:  # noqa: BLE001 – best effort
+        log.warning("supersede failed: %s", type(e).__name__)
 
 
 def _apply_outcome(doc: dict, actor: str = "guard") -> int | None:
@@ -47,6 +66,8 @@ def _apply_outcome(doc: dict, actor: str = "guard") -> int | None:
         inc = s.scalar(select(Incident).where(Incident.run_id == run_id))
         if inc is None:
             return None
+        if (inc.outcome or {}).get("result") == "superseded":
+            return inc.id  # already settled by a later run of the same task
         inc.outcome = {"result": result, "rerun_run_id": rerun, "trigger": str(doc.get("trigger", ""))[:30],
                        "exit_code": doc.get("exit_code"), "at": utcnow().isoformat()}
         from genie_ai.intake import lifecycle
@@ -120,6 +141,7 @@ def create_ticket_request(run_id: str, *, source: str, user_id: str = "", commen
     from genie_ai import known_issues
     from genie_ai.db import KnownIssue
 
+    fix_phase, fix_ki = "", 0
     try:
         known_issues.after_incident(inc_id, force=True, actor=actor)
         with session_scope() as s:
@@ -129,9 +151,22 @@ def create_ticket_request(run_id: str, *, source: str, user_id: str = "", commen
             linked = bool(ki and ki.status == "confirmed" and ki.jira_key)
             key = ki.jira_key if linked else ""
             no_ticket_yet = bool(ki is not None and not ki.jira_key)
+            from genie_ai.ki_testing import TESTING
+
+            fix_phase = ("testing" if ki.status in TESTING else "done") if (
+                ki is not None and ki.jira_key and ki.status in (*TESTING, "fix_released")) else ""
+            if fix_phase and tr.status == "pending":  # gap A: the fix is already out – nothing to add, run it again
+                tr.status, tr.jira_key, tr.handled_by = "handled", ki.jira_key, "fix-ready"
+                tr.note = "A fix is ready – the user was asked to run the task again instead of being added."
+                fix_ki = ki.id
             if linked and tr.status == "pending":
                 tr.status, tr.jira_key, tr.handled_by = "linked", ki.jira_key, "known-issue"
                 inc.state = "TICKET_RAISED"
+        if fix_phase:
+            from genie_ai.intake.processor import update_status_for_known_issue
+
+            update_status_for_known_issue(fix_ki, fix_phase)
+            return tr_id
         if linked:
             from genie_ai.notify import events
 

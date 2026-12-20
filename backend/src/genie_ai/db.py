@@ -444,6 +444,7 @@ class TicketRequest(Base):
     # | rejected | failed (Jira kept refusing – retry from the console)
     status: Mapped[str] = mapped_column(String(20), default="pending")
     jira_key: Mapped[str] = mapped_column(String(50), default="")
+    team_told_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # Add me → team
     jira_attempts: Mapped[int] = mapped_column(Integer, default=0)
     jira_error: Mapped[str] = mapped_column(Text, default="")
     handled_by: Mapped[str] = mapped_column(String(100), default="")

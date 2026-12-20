@@ -431,7 +431,12 @@ CHECKLIST = [
      "Console: the new incident is in the same known issue."),
     ("add-me", "Second user – Add me",
      "Another test user runs task A with the same error (bot defect).",
-     "'Ticket already raised – GIAT-n' with Add me. After Add me, the employee number appears in Jira Users Affected."),
+     "'Ticket already raised – GIAT-n' with Add me. Before Add me the user is only counted in Users Affected; after "
+     "Add me the employee number is listed, and about 10 minutes later the team gets one 'user(s) added' e-mail."),
+    ("pending", "Earlier failure still pending",
+     "Fail task A, close the window (or Forget this PC's issues), then run task A again.",
+     "Pre-flight from Genie Pulse: 'Your last run of task A … failed. This run will count as your rerun.' A clean run "
+     "settles it; older pending incidents of task A are closed as Superseded."),
     ("recovered", "Rerun works before a fix",
      "First user: Rerun – it works (ticket still open, no fix released).",
      "Open issue disappears. Console: incident 'Worked on rerun – no fix released'; Jira Users Affected marks the "
@@ -818,6 +823,17 @@ class Pc:
         if not self.guard_on:  # launching a task through the wrapper starts GenieGuard first
             self.start_guard()
         prior = (self.open.get(job["ref"]) or {}).get("failed")
+        if check_open and not prior:  # FR-23: not on this PC – ask Genie Pulse (window closed, PC replaced …)
+            srv = next((t for t in guard().open_on_server(self.user)
+                        if t.get("bot") == job["bot"] and t.get("task") == job["task"]), None)
+            if srv:
+                job["server_prior"] = {"run_id": srv.get("run_id", "")}  # this run reports on that failure
+                self.focus = job["ref"]
+                self.pending, self.blocked, self.phase = job, [], "notice"
+                self.notice = {"task": job["task"], "key": srv.get("ticket", ""), "status": srv.get("message", ""),
+                               "fix_ready": srv.get("phase") == "fix_ready", "server": True}
+                self._note(f"Pre-flight (Genie Pulse): {job['task']} – {srv.get('message', '')} (info only)")
+                return
         if check_open and prior:
             d = self.open[job["ref"]].get("doc") or {}
             self.focus = job["ref"]
@@ -840,7 +856,7 @@ class Pc:
                 self._note(f"Pre-flight: {down[0].get('name', 'a system')} is down – task not started")
                 return
         self.focus = job["ref"]
-        prior = (self.open.get(job["ref"]) or {}).get("failed")
+        prior = (self.open.get(job["ref"]) or {}).get("failed") or job.get("server_prior")
         mode = "unattended" if job["unattended"] else "attended"
         self._note(f"Started {job['bot']} · {job['task']} – {o.label}")
         run = self._run_bot(job, job["lines"], o.end, mode)

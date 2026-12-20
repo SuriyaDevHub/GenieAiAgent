@@ -50,9 +50,10 @@ async def lifespan(_: FastAPI):
         raise RuntimeError("Connector contract not met (python -m genie_ai.contract_check): " + "; ".join(problems))
     init_db()
     try:
-        from genie_ai.intake.lifecycle import repair_false_fix_failed
+        from genie_ai.intake.lifecycle import repair_false_fix_failed, repair_stale_pending
 
         repair_false_fix_failed()
+        repair_stale_pending()  # several pending incidents of one user + task: keep only the latest
     except Exception:  # noqa: BLE001 – a repair must never stop the service
         pass
     try:  # failures that came back after their ticket was closed but were treated as new ones

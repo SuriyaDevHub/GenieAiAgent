@@ -45,6 +45,17 @@ class IntegrationWorker:
             from genie_ai import known_issues as _ki
 
             result["known_issue_fix_check"] = _ki.finalize()  # fix released + everyone reran → resolved
+            try:  # pending incidents: expire after WAIT_DAYS, then tell GenieGuard each user's open tasks (FR-23)
+                from genie_ai.intake import lifecycle as _lc
+                from genie_ai.intake import user_open
+
+                _lc.expire_waiting()
+                result["user_open"] = user_open.publish()
+                from genie_ai.notify import events as _ev
+
+                result["add_me_digest"] = _ev.add_me_digest()
+            except Exception as e:  # noqa: BLE001 – never stop the worker for this
+                result["user_open"] = {"error": type(e).__name__}
             try:  # knowledge base: Jira sources on their schedule (Knowledge → Sources), one sync at a time
                 from genie_ai.kb import service as kb_service
 
