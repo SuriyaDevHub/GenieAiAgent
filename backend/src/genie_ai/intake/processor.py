@@ -286,6 +286,14 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
                 log.warning("known-issue status update failed: %s", type(e).__name__)
         if inp.parent_run_id:
             mark_parent_failed(inp.parent_run_id)
+        t_now = status_doc.get("ticket") or {}
+        if t_now.get("key") and t_now.get("action") == "add_me" and origin != "replay" and inp.user_id:
+            try:  # the same error again for a user who is already on the open ticket: nothing to report (FR-21)
+                if known_issues.user_on_ticket(inp.user_id, t_now["key"], exclude_run=run_id):
+                    status_doc["ticket"] = {**t_now, "state": "already_on", "action": "none", "recommended": False,
+                                            "auto_submit": False, "message": already_on_message(t_now["key"])}
+            except Exception as e:  # noqa: BLE001 – never break triage
+                log.warning("ticket membership check failed: %s", type(e).__name__)
         if status_doc["ticket"].get("auto_submit"):  # unattended: nobody can review it – raise it for L2 directly
             create_ticket_request(run_id, source="auto", user_id=inp.user_id, actor="system")
         if inp.mode == "unattended":  # nobody watched the run – tell the user and Prod Support (D-15)
@@ -541,6 +549,11 @@ def update_status_for_ticket(incident_id: int, key: str, linked: bool) -> int:
         store.put(skey, json.dumps(doc, indent=1).encode())
         n += 1
     return n
+
+
+def already_on_message(key: str) -> str:
+    return (f"This is a known problem. Ticket {key} is already raised and you are already on it – there is nothing "
+            "to report. Genie support will email you when it is fixed. You can keep running your tasks.")
 
 
 def _owner(category: str) -> str:

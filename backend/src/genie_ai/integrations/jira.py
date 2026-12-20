@@ -98,12 +98,15 @@ def members_for(incident_ids: list[int] | None = None, ki_id: int | None = None,
             conds.append(Incident.id.in_(select(TicketRequest.incident_id).where(TicketRequest.jira_key == jira_key)))
         if not conds:
             return []
-        rows = db.execute(select(Incident.id, Incident.created_at, Run.user_id, Incident.task, Incident.bot)
+        from genie_ai.intake.lifecycle import RECOVERED
+
+        rows = db.execute(select(Incident.id, Incident.created_at, Run.user_id, Incident.task, Incident.bot,
+                                 Incident.closed_reason)
                           .join(Run, Run.run_id == Incident.run_id).where(or_(*conds))).all()
         asked = set(db.scalars(select(TicketRequest.incident_id).where(
             TicketRequest.incident_id.in_([r[0] for r in rows]), TicketRequest.source == "user",
             TicketRequest.status.in_(("pending", "raised", "linked", "handled"))))) if rows else set()
-    return [jf.Member(i, c, u or "", t or "", b or "", i in asked) for i, c, u, t, b in rows]
+    return [jf.Member(i, c, u or "", t or "", b or "", i in asked, cr == RECOVERED) for i, c, u, t, b, cr in rows]
 
 
 CATEGORY_NAMES = {"EXTERNAL_DEPENDENCY": "System / API down", "ENVIRONMENT": "User's PC", "ACCESS": "Access",

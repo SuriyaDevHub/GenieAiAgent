@@ -251,7 +251,8 @@ export interface KnownIssue {
   fix_text: string; jira_resolution: string; previous_keys: string[]; fix_closed_at: string | null;
   jira_status?: string; jira_done?: boolean;
   l1_check?: L1Check | null;
-  rerun_check?: { from: string; at: string; users: number; runs: number; tasks: number } | null;
+  rerun_check?: { from: string; at: string; users: number; runs: number; tasks: number; intermittent?: boolean;
+    l2?: string; l2_by?: string; l2_at?: string; kept_open_at?: string } | null;
   confidence?: "high" | "medium" | ""; needs_check?: boolean; auto?: boolean; other_bots?: string[]; shared_frame?: string;
 }
 export interface KiGroupingSettings {
@@ -277,6 +278,7 @@ export interface KnownIssueDetail extends KnownIssue {
   testing?: KiTesting;
   l1_answers?: L1Answer[];
   reruns?: { pairs: number; ok: number; failed: number; pending: number; runs: number; users: number; tasks: number; all_ok: boolean };
+  recovered?: number; suggest_rerun_workaround?: boolean;
   grouping?: { kind: string; reason: string; common_error: string; rule_id: string; extra_conditions: number; tasks: number;
                variants: { exception_type: string; message: string; runs: number }[]; categories: Record<string, number> };
 }

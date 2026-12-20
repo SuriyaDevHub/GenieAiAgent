@@ -297,7 +297,8 @@ def known_issue_reruns_ok(ki_id: int) -> None:
         subject, html = em.reruns_ok_team(key=ref, ki_ref=f"KI-{ki.id}", incident_ids=ids, bot=ki.bot, title=ki.title,
                                           users=rc.get("users", 0),
                                           runs=rc.get("runs", 0), tasks=rc.get("tasks", 0), has_ticket=bool(ki.jira_key),
-                                          l1_title=l1, console_path=f"/incidents/known/{ki_id}")
+                                          l1_title=l1, console_path=f"/incidents/known/{ki_id}",
+                                          intermittent=bool(rc.get("intermittent")))
         tag = rc.get("at", "")[:16]
     enqueue("known_issue_reruns_ok", f"known_issue_reruns_ok:{ki_id}:{tag}", ["prod_support"], subject, html, ref=ref)
 

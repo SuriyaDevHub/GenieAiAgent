@@ -25,6 +25,8 @@ WAITING = ("AWAITING_RERUN", "TICKET_RESOLVED")
 CHECKABLE = ("DIAGNOSED", "AWAITING_RERUN", "TICKET_RESOLVED", "CLOSED")  # states the next run can still settle
 NO_RERUN = f"No rerun within {WAIT_DAYS} days"
 CLEAN_RUN = "Clean run – the user had not seen the advice"  # DEV / shadow: not proof that the advice worked
+RECOVERED = "Worked on rerun – no fix released"  # ran OK while an L2 ticket is open: the user is recovered
+QUIET_BUSINESS_DAYS = 2  # every affected user recovered and no new failure for this long → "looks intermittent"
 STATUS_BUCKETS = {
     "open": ("DIAGNOSED", "FIX_FAILED", "TICKET_REQUESTED", "TICKET_RAISED"),
     "waiting": WAITING,

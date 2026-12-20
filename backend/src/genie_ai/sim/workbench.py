@@ -61,6 +61,8 @@ OUTCOMES = [
     Outcome("unknown", "An error no rule knows", "Answered from the knowledge base or by the AI, for L2 to check.",
             "error"),
     Outcome("custom", "My own error", "Type the exception and message; it is written into the log.", "error", "error"),
+    Outcome("same-open", "Same error as my open ticket", "Fails again with this task's open failure – no new ticket; "
+            "the user is told they are already on it.", "error"),
 ]
 BY_OUTCOME = {o.key: o for o in OUTCOMES}
 
@@ -103,6 +105,8 @@ def lines_for(outcome: str, bot: str, task: str, *, system: dict | None = None, 
     if o is None:
         raise WorkbenchError("unknown outcome")
     start = _start_steps(bot, task)
+    if outcome == "same-open":
+        raise WorkbenchError("this task has no open failure to repeat")
     if outcome == "clean":
         return _clean_lines(bot, task)
     if outcome == "file-locked":
@@ -413,6 +417,81 @@ def _text(html: str) -> str:
     return "\n".join(ln.strip() for ln in t.splitlines() if ln.strip())[:4000]
 
 
+# ── test checklist: the end-to-end scenarios to walk through before a demo or a UAT sign-off ──────────────────
+CHECKLIST = [
+    ("other-task", "Another task is not affected",
+     "Task A fails (bot defect). Then run task B of the same bot – Runs cleanly.",
+     "Task B runs with no notice. 'My open issues' still lists only task A."),
+    ("notice", "An open ticket only informs",
+     "Raise a ticket for task A, wait for the number. Run task A again.",
+     "Pre-flight shows 'task A has an open issue – GIAT-n …' with Run anyway / Check for update. Nothing is blocked."),
+    ("already-on", "Same error again – already on the ticket",
+     "Run anyway with 'Same error as my open ticket'.",
+     "Answer says the ticket is already raised and you are already on it. No Raise ticket / Add me button. "
+     "Console: the new incident is in the same known issue."),
+    ("add-me", "Second user – Add me",
+     "Another test user runs task A with the same error (bot defect).",
+     "'Ticket already raised – GIAT-n' with Add me. After Add me, the employee number appears in Jira Users Affected."),
+    ("recovered", "Rerun works before a fix",
+     "First user: Rerun – it works (ticket still open, no fix released).",
+     "Open issue disappears. Console: incident 'Worked on rerun – no fix released'; Jira Users Affected marks the "
+     "user (recovered); the ticket stays open."),
+    ("intermittent", "Everyone recovered → looks intermittent",
+     "All affected users rerun OK. Wait 2 business days (or age the incidents in DEV) and let the worker run.",
+     "L2 gets 'Looks intermittent – GIAT-n' and the known issue shows Close as intermittent / Keep open."),
+    ("fix-ready", "Fix released (In Testing) → rerun",
+     "Move the ticket to In Testing in Jira, click Check for update.",
+     "'A fix is ready – please run the task again'; Rerun – it works → counted as proof of L2's fix."),
+    ("outage-overnight", "Outage on several tasks and an overnight run",
+     "'A system is down' on two tasks that use it; then an Overnight run that fails.",
+     "Pre-flight warns on both tasks (Wait / Run anyway). The overnight run shows no window and raises a ticket "
+     "automatically."),
+]
+
+
+def _checklist_path() -> Path:
+    return Path(get_settings().data_dir) / "genieguard_sim" / "checklist.json"
+
+
+def checklist() -> list[dict]:
+    try:
+        saved = json.loads(_checklist_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        saved = {}
+    return [{"id": k, "title": t, "how": h, "expected": e, **(saved.get(k) or {"result": "", "at": ""})}
+            for k, t, h, e in CHECKLIST]
+
+
+def set_checklist(item: str, result: str) -> None:
+    if item not in {k for k, *_ in CHECKLIST} or result not in ("pass", "fail", ""):
+        raise WorkbenchError("unknown checklist item or result")
+    try:
+        saved = json.loads(_checklist_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        saved = {}
+    saved[item] = {"result": result, "at": datetime.now().strftime("%d %b %H:%M") if result else ""}
+    p = _checklist_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(saved, indent=1), encoding="utf-8")
+
+
+def _status_line(d: dict | None) -> str:
+    """One short line about an open failure's answer, for the open-issues panel and the pre-flight notice."""
+    d = d or {}
+    t = d.get("ticket") or {}
+    if d.get("state") in ("FIX_READY", "SYSTEM_BACK"):
+        return d.get("title") or "A fix is ready – run the task again"
+    if t.get("key"):
+        return {"already_on": f"{t['key']} – you are on it, Genie support is working on it",
+                "raised": f"{t['key']} raised – Genie support is working on it",
+                "linked": f"{t['key']} – you were added, Genie support is working on it",
+                "already_raised": f"{t['key']} already raised – you can ask to be added"}.get(
+            t.get("state", ""), f"{t['key']} – Genie support is working on it")
+    if t.get("state") == "requested":
+        return "Ticket requested – waiting for the number"
+    return d.get("title") or "Waiting for Genie Pulse's answer"
+
+
 def _state_path(user: str) -> Path:
     return Path(get_settings().data_dir) / "genieguard_sim" / f"pc_{user}.json"
 
@@ -426,9 +505,12 @@ class Pc:
         self.user, self.name = user, name or user
         self.phase = "idle"  # idle running hang waiting answer no_answer blocked unattended shadow done ticket closed fix_ready error
         self.lines: list[str] = []
-        self.doc: dict | None = None
-        self.failed: dict | None = None  # the open failed run: {run_id, bot, task, outcome, opts}
+        # open failed runs, one per task ("bot/task"): {"failed": {run_id, bot, task, ref, outcome, opts}, "doc": …}
+        self.open: dict[str, dict] = {}
+        self.focus = ""  # the task the window shows
+        self._loose_doc: dict | None = None
         self.pending: dict | None = None  # the run held back by the pre-flight check
+        self.notice: dict | None = None  # pre-flight information (open ticket on this task) – never a block
         self.blocked: list[dict] = []
         self.countdown: int | None = None
         self.error = ""
@@ -439,13 +521,51 @@ class Pc:
         self._thread: threading.Thread | None = None
         self._restore()
 
-    # -- kept on disk so a closed GenieGuard (or a restarted app) still knows the user's open failed run
+    # -- the open failure of the task in focus (each task keeps its own)
+    @property
+    def failed(self) -> dict | None:
+        e = self.open.get(self.focus)
+        return e["failed"] if e else None
+
+    @failed.setter
+    def failed(self, value: dict | None) -> None:
+        if value is None:
+            self.open.pop(self.focus, None)
+            return
+        self.focus = value["ref"]
+        self.open.setdefault(self.focus, {"failed": None, "doc": self._loose_doc})["failed"] = value
+
+    @property
+    def doc(self) -> dict | None:
+        e = self.open.get(self.focus)
+        return e["doc"] if e else self._loose_doc
+
+    @doc.setter
+    def doc(self, value: dict | None) -> None:
+        if self.focus in self.open:
+            self.open[self.focus]["doc"] = value
+        else:
+            self._loose_doc = value
+
+    def open_issues(self) -> list[dict]:
+        """One line per task with an open failure – the 'My open issues' panel."""
+        out = []
+        for ref, e in self.open.items():
+            d, f = e.get("doc") or {}, e["failed"]
+            t = d.get("ticket") or {}
+            out.append({"ref": ref, "bot": f["bot"], "task": f["task"], "run_id": f["run_id"], "key": t.get("key", ""),
+                        "state": d.get("state", ""), "status": _status_line(d), "focus": ref == self.focus,
+                        "fix_ready": d.get("state") in ("FIX_READY", "SYSTEM_BACK")})
+        return out
+
+    # -- kept on disk so a closed GenieGuard (or a restarted app) still knows the user's open failures
     def _save(self) -> None:
-        f = {k: v for k, v in (self.failed or {}).items() if k != "lines"} if self.failed else None
+        keep = {ref: {"failed": {k: v for k, v in e["failed"].items() if k != "lines"}, "doc": e.get("doc")}
+                for ref, e in self.open.items() if e.get("failed")}
         try:
             p = _state_path(self.user)
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(json.dumps({"guard_on": self.guard_on, "failed": f, "doc": self.doc}, indent=1),
+            p.write_text(json.dumps({"guard_on": self.guard_on, "open": keep, "focus": self.focus}, indent=1),
                          encoding="utf-8")
         except OSError:
             log.warning("could not save the workbench state of %s", self.user)
@@ -455,19 +575,27 @@ class Pc:
             d = json.loads(_state_path(self.user).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return
-        f = d.get("failed")
-        if f and f.get("run_id"):
+        entries = d.get("open") or {}
+        if not entries and (d.get("failed") or {}).get("run_id"):  # older single-run format
+            f = d["failed"]
+            entries = {f.get("ref") or f"{f['bot']}/{f['task']}": {"failed": f, "doc": d.get("doc")}}
+        for ref, e in entries.items():
+            f = e.get("failed") or {}
+            if not f.get("run_id"):
+                continue
+            f.setdefault("ref", ref)
             try:
                 o = f.get("opts") or {}
                 f["lines"] = lines_for(f["outcome"], f["bot"], f["task"], system=o.get("system"),
                                        exc_type=o.get("exc_type", ""), message=o.get("message", ""))
             except Exception:  # noqa: BLE001 – the task may be gone; keep the run without its log
                 f["lines"] = []
-            self.failed, self.doc = f, d.get("doc")
+            self.open[ref] = {"failed": f, "doc": e.get("doc")}
+        self.focus = d.get("focus") if d.get("focus") in self.open else next(iter(self.open), "")
         self.guard_on = bool(d.get("guard_on", True))
         self.phase = ("off" if not self.guard_on else "answer" if self.failed else "idle")
-        if self.failed:
-            self._note(f"Open failed run kept from before: {self.failed['task']}")
+        for e in self.open.values():
+            self._note(f"Open failure kept from before: {e['failed']['task']}")
 
     # -- state for the window
     def why_no_ticket(self) -> str:
@@ -479,6 +607,7 @@ class Pc:
 
     def snapshot(self) -> dict:
         return {"user": self.user, "name": self.name, "phase": self.phase, "busy": self.busy,
+                "open_issues": self.open_issues(), "focus": self.focus, "notice": self.notice,
                 "lines": self.lines[-200:], "doc": self.doc, "blocked": self.blocked, "countdown": self.countdown,
                 "error": self.error, "notes": self.notes[-12:], "guard_on": self.guard_on,
                 "task": (self.failed or {}).get("ref", ""), "can_rerun": bool(self.failed),
@@ -517,52 +646,79 @@ class Pc:
 
     # -- actions
     def run(self, ref: str, outcome: str, *, system: dict | None = None, hang_s: int = 30, exc_type: str = "",
-            message: str = "", unattended: bool = False, check_systems: bool = True) -> None:
-        if not self.guard_on:
-            raise WorkbenchError("GenieGuard is closed on this PC – start it first")
+            message: str = "", unattended: bool = False, check_systems: bool = True, check_open: bool = True) -> None:
+        """Run a task. Like the wrapper, this starts GenieGuard if it is closed (start-up check first). A task with an
+        open failure is never blocked: the pre-flight only informs. A clean run reports the open failure as rerun OK;
+        a failing run is uploaded linked to it."""
         bot, task = split_ref(ref)
-        lines = lines_for(outcome, bot, task, system=system, exc_type=exc_type, message=message)  # validate now
+        opts = {"system": system, "exc_type": exc_type, "message": message}
+        if outcome == "same-open":
+            prior = (self.open.get(ref) or {}).get("failed")
+            if not prior:
+                raise WorkbenchError("this task has no open failure to repeat")
+            outcome, opts = prior["outcome"], dict(prior.get("opts") or {})
+            lines = list(prior.get("lines") or []) or lines_for(outcome, bot, task, **{k: v for k, v in opts.items() if v})
+        else:
+            lines = lines_for(outcome, bot, task, system=system, exc_type=exc_type, message=message)  # validate now
         job = {"ref": ref, "bot": bot, "task": task, "outcome": outcome, "lines": lines,
-               "hang_s": max(5, min(int(hang_s or 30), 300)), "unattended": unattended,
-               "opts": {"system": system, "exc_type": exc_type, "message": message}}
-        self._spawn(self._play, job, check_systems)
+               "hang_s": max(5, min(int(hang_s or 30), 300)), "unattended": unattended, "opts": opts}
+        self._spawn(self._start_then_play, job, check_systems, check_open)
 
     def run_anyway(self) -> None:
         if not self.pending:
             raise WorkbenchError("nothing is waiting")
-        if "rerun" in self.pending:
-            self._spawn(self._rerun, self.pending["rerun"], False)
-        else:
-            self._spawn(self._play, self.pending, False)
+        self._spawn(self._play, self.pending, False)
 
     def rerun(self, works: bool = True, check_systems: bool = True) -> None:
-        if not self.guard_on:
-            raise WorkbenchError("GenieGuard is closed on this PC – start it first")
+        """Rerun the task in focus: it works, or fails with the same error."""
         if not self.failed:
             raise WorkbenchError("no failed run to rerun")
-        self._spawn(self._rerun, works, check_systems)
+        f = self.failed
+        self.run(f["ref"], "clean" if works else "same-open", check_systems=check_systems, check_open=False)
 
     def stop_guard(self) -> None:
-        """The user closes the bot and GenieGuard (e.g. after raising a ticket). The open failed run is kept."""
+        """The user closes the bot and GenieGuard (e.g. after raising a ticket). The open failures are kept."""
         if self.busy:
             raise WorkbenchError("wait until the run has finished")
-        self.guard_on, self.phase, self.blocked, self.pending = False, "off", [], None
+        self.guard_on, self.phase, self.blocked, self.pending, self.notice = False, "off", [], None, None
         self._note("Bot and GenieGuard closed by the user")
         self._save()
 
     def start_guard(self) -> None:
-        """The user starts GenieGuard again: start-up check of the open failed run (FR-20) – fix ready, system back,
-        or still being worked on – then the task can be run (with the pre-flight check)."""
+        """The user starts GenieGuard again (the wrapper does this when a task is launched): start-up check of every
+        open failure (FR-20) – fix ready, system back, or still being worked on."""
         self.guard_on = True
-        self._note("GenieGuard started – checking the open failed run")
-        if not self.failed:
+        self._note("GenieGuard started – checking open failures")
+        if not self.open:
             self.phase = "idle"
-            self._note("No open failed run – ready")
-        elif not self.check_fixes(force=True):
-            self.phase = "answer"
-            t = (self.doc or {}).get("ticket") or {}
-            self._note(f"Still being worked on – {t['key']}" if t.get("key") else "No fix yet – the earlier answer stands")
+            self._note("No open failure – ready")
+        else:
+            ready = self.check_fixes(force=True)
+            if not ready:
+                self.phase = "answer" if self.failed else "idle"
+                for it in self.open_issues():
+                    self._note(f"{it['task']}: {it['status']}")
         self._save()
+
+    def check_updates(self) -> list[dict]:
+        """The user's "Check for update" button: re-read the answer of every open failure now."""
+        if not self.open:
+            self._note("No open issue on this PC")
+            return []
+        self.check_fixes(force=True)
+        items = self.open_issues()
+        for it in items:
+            self._note(f"Update · {it['task']}: {it['status']}")
+        return items
+
+    def focus_on(self, ref: str) -> None:
+        if ref not in self.open:
+            raise WorkbenchError("no open failure for this task")
+        if self.busy:
+            raise WorkbenchError("this PC is still busy")
+        self.focus, self.notice, self.pending = ref, None, None
+        d = self.doc or {}
+        self.phase = "fix_ready" if d.get("state") in ("FIX_READY", "SYSTEM_BACK") else "answer"
 
     def ticket(self, comments: str = "", urgency: str = "normal") -> None:
         if not self.failed:
@@ -580,45 +736,60 @@ class Pc:
         if self.failed and self.phase in ("answer", "no_answer"):
             guard().outcome(self.failed["run_id"], "not_rerun")
             self._note("Window closed – not rerun")
+        self.pending, self.notice = None, None
         self.phase = "closed" if self.failed else "idle"
         self._save()
 
     def check_fixes(self, force: bool = False) -> bool:
-        """FR-20/21: re-read the answer of the open failed run – 'A fix is ready', 'system is back' and ticket changes
-        ('Ticket raised – KEY', 'Ticket already raised – KEY') show up by themselves. Not while GenieGuard is closed."""
-        if self.busy or not self.failed or (not force and (not self.guard_on or self.phase not in (
-                "answer", "ticket", "closed", "no_answer"))):
+        """FR-20/21: re-read the answer of every open failure – 'A fix is ready', 'system is back' and ticket changes
+        ('Ticket raised – KEY', 'Ticket already raised – KEY') show up by themselves. Not while GenieGuard is closed.
+        Returns True when a fix is ready (force) or anything changed (timer)."""
+        if self.busy or not self.open or (not force and (not self.guard_on or self.phase not in (
+                "answer", "ticket", "closed", "no_answer", "idle", "done", "fix_ready"))):
             return False
+        home, ready, changed = self.focus, "", False
+        for ref in list(self.open):
+            self.focus = ref
+            r = self._check_one()
+            changed = changed or bool(r)
+            if r == "ready" and (not ready or ref == home):
+                ready = ref
+        self.focus = home if home in self.open else next(iter(self.open), "")
+        if ready and (ready == home or self.phase in ("idle", "done", "closed", "answer", "ticket", "off")):
+            self.focus, self.phase = ready, "fix_ready"
+        if changed:
+            self._save()
+        return bool(ready) if force else changed
+
+    def _check_one(self) -> str:
+        """One open failure (the one in focus): '' unchanged · 'ticket' ticket news · 'ready' fix ready / system back."""
         g = guard()
         doc = g.fetch_status(self.failed["run_id"])
         if not doc:
-            return False
+            return ""
         old_t = (self.doc or {}).get("ticket") or {}
         new_t = doc.get("ticket") or {}
-        if doc.get("state") != "FIX_READY" and (new_t.get("key"), new_t.get("state")) != (old_t.get("key"), old_t.get("state")):
-            self.doc = _public(doc)
-            if new_t.get("key"):
-                self._note(new_t.get("message") or f"Ticket {new_t['key']}")
-            self._save()
-            if not force:
-                return True
+        if (self.doc or {}).get("state") in ("FIX_READY", "SYSTEM_BACK"):
+            return ""  # already shown
         dep = doc.get("dependency_incident") or {}
         if (doc.get("rerun") or {}).get("mode") == "on_recovery" and dep:
             name = dep.get("dependency", "The system")
             if not any(d.get("name") == name for d in g.down_systems(self.failed["task"], self.failed["bot"])):
                 self.doc = {"state": "SYSTEM_BACK", "title": f"{name} is back",
                             "message": "You can run the task again now.", "user_steps": ["Run the task again."],
-                            "rerun": {"allowed": True, "mode": "offer"}}
-                self.phase = "fix_ready"
-                self._note(f"{name} is back – rerun offered")
-                self._save()
-                return True
+                            "rerun": {"allowed": True, "mode": "offer"}, "ticket": new_t}
+                self._note(f"{self.failed['task']}: {name} is back – rerun offered")
+                return "ready"
         if doc.get("state") == "FIX_READY":
-            self.doc, self.phase = _public(doc), "fix_ready"
-            self._note(doc.get("title", "A fix is ready"))
-            self._save()
-            return True
-        return False
+            self.doc = _public(doc)
+            self._note(f"{self.failed['task']}: {doc.get('title', 'A fix is ready')}")
+            return "ready"
+        if (new_t.get("key"), new_t.get("state")) != (old_t.get("key"), old_t.get("state")):
+            self.doc = _public(doc)
+            if new_t.get("key"):
+                self._note(f"{self.failed['task']}: " + (new_t.get("message") or f"Ticket {new_t['key']}"))
+            return "ticket"
+        return ""
 
     def runs(self, limit: int = 25) -> list[dict]:
         """This user's runs that reached Genie Pulse, newest first."""
@@ -643,29 +814,55 @@ class Pc:
         return g.run_bot(lines, job["task"], self.user, mode, end, on_line=on_line, on_hang=on_hang,
                          bot=job["bot"], hang_s=job.get("hang_s"))
 
+    def _start_then_play(self, job: dict, check_systems: bool, check_open: bool) -> None:
+        if not self.guard_on:  # launching a task through the wrapper starts GenieGuard first
+            self.start_guard()
+        prior = (self.open.get(job["ref"]) or {}).get("failed")
+        if check_open and prior:
+            d = self.open[job["ref"]].get("doc") or {}
+            self.focus = job["ref"]
+            self.pending, self.blocked, self.phase = job, [], "notice"
+            self.notice = {"task": job["task"], "key": ((d.get("ticket") or {}).get("key") or ""),
+                           "status": _status_line(d), "fix_ready": d.get("state") in ("FIX_READY", "SYSTEM_BACK")}
+            self._note(f"Pre-flight: {job['task']} has an open issue – {self.notice['status']} (info only)")
+            return
+        self._play(job, check_systems)
+
     def _play(self, job: dict, check_systems: bool) -> None:
         g, o = guard(), BY_OUTCOME[job["outcome"]]
-        self.pending, self.blocked = None, []
+        self.pending, self.blocked, self.notice = None, [], None
         if check_systems:
             down = g.down_systems(job["task"], job["bot"])
             if down:
+                self.focus = job["ref"]
                 self.pending, self.blocked, self.phase = job, [
                     {"name": d.get("name", ""), "message": d.get("message", ""), "eta": d.get("eta")} for d in down], "blocked"
                 self._note(f"Pre-flight: {down[0].get('name', 'a system')} is down – task not started")
                 return
+        self.focus = job["ref"]
+        prior = (self.open.get(job["ref"]) or {}).get("failed")
         mode = "unattended" if job["unattended"] else "attended"
         self._note(f"Started {job['bot']} · {job['task']} – {o.label}")
         run = self._run_bot(job, job["lines"], o.end, mode)
         if o.end == "clean":
             self.phase = "done"
-            self._note("Run finished without errors – nothing uploaded")
+            if prior:  # the open failure of this task: this run is its rerun
+                g.outcome(prior["run_id"], "success", run["run_id"], 0)
+                self.failed = None
+                self._note(f"{job['task']} ran OK – reported to Genie Pulse as the rerun of the open failure")
+                self._save()
+            else:
+                self._note("Run finished without errors – nothing uploaded")
             return
-        g.upload(run, None, f"workbench:{o.key}")
+        g.upload(run, prior["run_id"] if prior else None, f"workbench:{o.key}")
+        if prior:
+            g.outcome(prior["run_id"], "failed", run["run_id"], run["exit_code"])
         self.failed = {"run_id": run["run_id"], "bot": job["bot"], "task": job["task"], "ref": job["ref"],
                        "outcome": o.key, "lines": job["lines"], "end": o.end, "hang_s": job["hang_s"],
                        "opts": job.get("opts") or {}}
         self._note(("Bot stopped (no log activity) – " if run["failure_type"] == "HANG" else "")
-                   + "failure uploaded to Genie Pulse")
+                   + ("failed again – uploaded with a link to the earlier failure" if prior
+                      else "failure uploaded to Genie Pulse"))
         self._answer(run, mode)
 
     def _answer(self, run: dict, mode: str) -> None:
@@ -694,31 +891,6 @@ class Pc:
         else:
             self.phase = "answer"
             self._note(f"Answer in {secs} s: {doc.get('title', '')}")
-
-    def _rerun(self, works: bool, check_systems: bool = True) -> None:
-        g, f = guard(), self.failed
-        self.pending, self.blocked = None, []
-        if check_systems:  # FR-14: the pre-flight check runs before a rerun too
-            down = g.down_systems(f["task"], f["bot"])
-            if down:
-                self.pending, self.blocked, self.phase = {"rerun": works}, [
-                    {"name": d.get("name", ""), "message": d.get("message", ""), "eta": d.get("eta")} for d in down], "blocked"
-                self._note(f"Pre-flight: {down[0].get('name', 'a system')} is down – rerun not started")
-                return
-        self._note("Rerun " + ("– works" if works else "– fails again"))
-        if works:
-            run = self._run_bot(f, _clean_lines(f["bot"], f["task"]), "clean", "attended")
-            g.outcome(f["run_id"], "success", run["run_id"], 0)
-            self.failed, self.phase, self.doc = None, "done", None
-            self._note("Rerun worked – reported to Genie Pulse")
-            self._save()
-            return
-        run = self._run_bot(f, f["lines"], f["end"], "attended")
-        g.upload(run, f["run_id"], f"workbench:{f['outcome']}")
-        g.outcome(f["run_id"], "failed", run["run_id"], run["exit_code"])
-        self.failed = {**f, "run_id": run["run_id"]}
-        self._note("Rerun failed again – uploaded with a link to the first run")
-        self._answer(run, "attended")
 
 
 class Workbench:

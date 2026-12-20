@@ -294,3 +294,16 @@ For a known issue ticket, **Users Affected** is a table with one row per bot and
 No L2 confirmation any more: runs with the same rule or error are one known issue at once (also across tasks, and across
 bots when the error is in shared Genie code). The first *Raise ticket* creates the one Jira ticket; other users see
 “being raised”, then “Ticket already raised – KEY” with *Add me*. Details and confidence levels: `KNOWN_ISSUES.md`.
+
+## Reruns while a ticket is open (Dec 2026)
+
+GenieGuard checks per bot **and task** and never blocks a run: a task with an open ticket shows a notice only.
+
+| What happens | Genie Pulse |
+|---|---|
+| Same error again, user already on the ticket | Joins the same known issue/ticket (one more occurrence). GenieGuard says "already raised – you are already on it"; no ticket button, no e-mail. |
+| Same error, another user | "Ticket already raised – GIAT-n" with **Add me** (unchanged). |
+| The task runs OK while the ticket is open and no fix was released | The user is **recovered**: incident `RESOLVED` with reason *Worked on rerun – no fix released* (never proof of an answer). Jira Users Affected marks the user "(recovered)"; the ticket stays open. The GenieGuard window shows it – no e-mail. |
+| Every affected user recovered and no new failure for **2 business days** | L2 gets one e-mail "Looks intermittent – GIAT-n" and the known issue shows **Close as intermittent** (adds a Jira comment; L2 moves the ticket to Done) or **Keep open** (asked again only if it fails again and everyone recovers again). Single-incident tickets get the same e-mail. Genie Pulse never changes the ticket status. |
+| 3 or more recoveries on one known issue | The known issue suggests the workaround "Run the task once more – this problem often clears on a second run." L2 clicks **Add as workaround for users**; the next users see it first. |
+| A fix was released (In Testing / Done) | Unchanged: a clean run proves L2's fix; a failure counts against it. |

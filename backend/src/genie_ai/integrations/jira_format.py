@@ -126,6 +126,16 @@ class Member:
     task: str
     bot: str = ""
     asked: bool = False  # the user clicked Raise ticket / Add me in GenieGuard: they get the e-mails
+    recovered: bool = False  # the user's run worked on rerun while the ticket was open (no fix released)
+
+
+def _recovered(ms: list[Member]) -> set[str]:
+    """Users whose latest failure in these runs was followed by a successful run (still listed, marked)."""
+    last: dict[str, Member] = {}
+    for m in ms:
+        if m.user_id and (m.user_id not in last or m.created_at >= last[m.user_id].created_at):
+            last[m.user_id] = m
+    return {u for u, m in last.items() if m.recovered}
 
 
 def by_task(members: list[Member]) -> list[dict]:
@@ -136,6 +146,7 @@ def by_task(members: list[Member]) -> list[dict]:
     rows = [{"bot": b, "task": t, "users": len({m.user_id for m in ms if m.user_id}), "runs": len(ms),
              "ids": sorted({m.user_id for m in ms if m.user_id}),
              "asked": sorted({m.user_id for m in ms if m.user_id and m.asked}),
+             "recovered": sorted(_recovered(ms)),
              "first": min(m.created_at for m in ms), "last": max(m.created_at for m in ms)}
             for (b, t), ms in groups.items()]
     return sorted(rows, key=lambda r: (-r["runs"], -r["users"], r["bot"], r["task"]))
@@ -149,11 +160,15 @@ def users_section(members: list[Member]) -> str:
     rows = by_task(members)
     link = get_settings().console_base_url.rstrip("/")
     lines = ["||Bot||Task||Users||Employee numbers||Failed runs||First seen||Last seen||"]
-    lines += [f"|{r['bot'] or '–'}|{r['task'] or '–'}|{r['users']}|{_ids(r['ids'], r.get('asked'))}|{r['runs']}|"
+    lines += [f"|{r['bot'] or '–'}|{r['task'] or '–'}|{r['users']}|{_ids(r['ids'], r.get('asked'), r.get('recovered'))}|{r['runs']}|"
               f"{r['first']:%d %b %Y %H:%M}|{r['last']:%d %b %Y %H:%M}|" for r in rows]
     n_tasks = len({(r["bot"], r["task"]) for r in rows})
     lines.append(f"|*Total*|*{n_tasks} task{'s' if n_tasks != 1 else ''}*|*{len(users)}*| |*{len(members)}*|"
                  f"{first:%d %b %Y %H:%M}|{last:%d %b %Y %H:%M}|")
+    rec = _recovered(members)
+    if rec:
+        lines.append(f"_{len(rec)} of {len(users)} user(s) recovered = their task ran successfully again while this "
+                     "ticket was open, without a fix. They stay listed._")
     if any(r.get("asked") for r in rows):
         lines.append("_(asked to be updated) = the user clicked Raise ticket or Add me in GenieGuard. Everyone who hit "
                      "the problem is listed._")
@@ -167,10 +182,10 @@ def users_section(members: list[Member]) -> str:
 MAX_IDS = 40
 
 
-def _ids(ids: list[str], asked: list[str] | None = None) -> str:
+def _ids(ids: list[str], asked: list[str] | None = None, recovered: list[str] | None = None) -> str:
     """Employee numbers of one row (digits and letters only – never names or e-mail addresses)."""
-    marked = set(asked or [])
-    clean = [i + (" (asked to be updated)" if x in marked else "")
+    marked, rec = set(asked or []), set(recovered or [])
+    clean = [i + (" (asked to be updated)" if x in marked else "") + (" (recovered)" if x in rec else "")
              for x, i in ((x, re.sub(r"[^A-Za-z0-9]", "", x)[:20]) for x in ids) if i]
     shown = ", ".join(clean[:MAX_IDS])
     return (shown + (f" … +{len(clean) - MAX_IDS} more" if len(clean) > MAX_IDS else "")) or "–"

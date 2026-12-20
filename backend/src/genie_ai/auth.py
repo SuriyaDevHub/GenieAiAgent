@@ -57,7 +57,7 @@ POLICY: list[tuple[set[str], re.Pattern[str], str]] = [
     ({"GET"}, re.compile(r"^/incidents/\d+/ticket-preview$"), "admin"),
     ({"POST"}, re.compile(r"^/incidents/(replay|\d+/(verify|review|close|decide))$"), "admin"),
     ({"GET"}, re.compile(r"^/review/queue$"), "admin"),
-    ({"POST"}, re.compile(r"^/known-issues/(rebuild|\d+/(confirm|update|status|merge|after-fix|testing-reminder|l1-check|reruns-ok|grouping-ok))$"),
+    ({"POST"}, re.compile(r"^/known-issues/(rebuild|\d+/(confirm|update|status|merge|after-fix|testing-reminder|l1-check|reruns-ok|rerun-workaround|grouping-ok))$"),
      "admin"),
     ({"GET"}, re.compile(r"^/known-issues/(testing|grouping)-settings$"), "admin"),
     ({"GET"}, re.compile(r"^/code-findings(/\d+)?$"), "admin"),

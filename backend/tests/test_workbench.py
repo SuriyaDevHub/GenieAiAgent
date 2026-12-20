@@ -177,8 +177,6 @@ def test_close_guard_keep_the_failed_run_then_start_again_checks_first(wb):
     rid = pc.failed["run_id"]
     pc.stop_guard()
     assert pc.snapshot()["phase"] == "off" and not pc.check_fixes()  # closed: nothing is checked
-    with pytest.raises(wb.WorkbenchError):
-        pc.run("OPS/Cash Recon", "clean")
     again = wb.Workbench().pc("4520006")  # the app was restarted: the open failed run is still known
     assert again.failed["run_id"] == rid and again.snapshot()["phase"] == "off"
     store = wb.guard().store  # meanwhile L2's fix is ready (what Genie Pulse writes for In Testing / Done)
@@ -243,3 +241,67 @@ def test_two_users_one_known_problem_ticket_requested_shows_in_both_windows(wb, 
     assert tb["state"] == "requested" and "being raised" in tb["message"]
     assert "Jira is off" in b.snapshot()["why_no_ticket"]
     get_settings.cache_clear()
+
+
+def test_checks_are_per_task_never_block_and_a_working_rerun_marks_the_user_recovered(wb):
+    """The checklist scenarios: another task is unaffected; an open ticket only informs; the same error again →
+    'you are already on it' (no new ticket); a clean run while the ticket is open → recovered, ticket stays open."""
+    from genie_ai import known_issues
+    from genie_ai.intake import lifecycle
+    from genie_ai.intake.followup import create_ticket_request
+    from genie_ai.integrations import jira, jira_format
+
+    wb.save_user("4520020", "Tasks", ["OPS/Cash Recon", "IM/DMDS Bond Set-up"])
+    pc = wb.Workbench().pc("4520020")
+    pc.run("OPS/Cash Recon", "bot-defect")
+    pc.join()
+    first = pc.failed["run_id"]
+    # 1) another task of the user: runs normally, the open failure of Cash Recon stays
+    pc.run("IM/DMDS Bond Set-up", "clean")
+    pc.join()
+    snap = pc.snapshot()
+    assert snap["phase"] == "done" and [i["task"] for i in snap["open_issues"]] == ["Cash Recon"]
+    # L2 has a ticket for Cash Recon
+    create_ticket_request(first, source="user", user_id="4520020")
+    with session_scope() as s:
+        inc = s.query(Incident).filter_by(run_id=first).one()
+        ki_id = inc.known_issue_id
+    assert ki_id
+    known_issues.confirm(ki_id, "l2", jira_key="GIAT-4520")
+    pc.check_updates()
+    # 2) the same task again: the pre-flight only informs; Run anyway starts it
+    pc.run("OPS/Cash Recon", "same-open")
+    pc.join()
+    snap = pc.snapshot()
+    assert snap["phase"] == "notice" and snap["notice"]["task"] == "Cash Recon"
+    pc.run_anyway()
+    pc.join()
+    # 3) the same error again: joined to the ticket, the user is already on it – no Raise ticket / Add me
+    t = pc.snapshot()["ticket"]
+    assert t["key"] == "GIAT-4520" and t["state"] == "already_on" and t["action"] == "none"
+    second = pc.failed["run_id"]
+    with session_scope() as s:
+        assert s.query(Incident).filter_by(run_id=second).one().known_issue_id == ki_id
+    # 4) the task works again while the ticket is open: recovered, still listed in Users Affected, ticket open
+    pc.rerun(works=True)
+    pc.join()
+    assert pc.snapshot()["open_issues"] == []
+    with session_scope() as s:
+        i2 = s.query(Incident).filter_by(run_id=second).one()
+        assert i2.state == "RESOLVED" and i2.closed_reason == lifecycle.RECOVERED
+        from genie_ai.db import KnownIssue
+
+        assert s.get(KnownIssue, ki_id).status == "confirmed"
+    assert "4520020 (asked to be updated) (recovered)" in jira_format.users_section(jira.members_for(ki_id=ki_id)) \
+        or "4520020 (recovered)" in jira_format.users_section(jira.members_for(ki_id=ki_id))
+
+
+def test_running_a_task_starts_genieguard_like_the_wrapper(wb):
+    wb.save_user("4520021", "Wrapper", ["OPS/Cash Recon"])
+    pc = wb.Workbench().pc("4520021")
+    pc.stop_guard()
+    pc.run("OPS/Cash Recon", "clean")
+    pc.join()
+    snap = pc.snapshot()
+    assert snap["guard_on"] and snap["phase"] == "done"
+    assert any("GenieGuard started" in n for n in snap["notes"])

@@ -43,7 +43,7 @@ class L1CheckIn(BaseModel):
 
 
 class RerunCloseIn(BaseModel):
-    action: str = Field(..., pattern="^(close|jira)$")
+    action: str = Field(..., pattern="^(close|jira|intermittent|keep)$")
 
 
 class MoveIn(BaseModel):
@@ -166,6 +166,12 @@ def reruns_ok(ki_id: int, body: RerunCloseIn, user: User = Depends(current_user)
     """Every affected user reran OK: close the issue (no ticket) or raise a Jira ticket for the record."""
     _wrap(ki.close_after_reruns, ki_id, user.id, body.action)
     return ki.get(ki_id, sees_user_ids(user))
+
+
+@router.post("/known-issues/{ki_id}/rerun-workaround")
+def rerun_workaround(ki_id: int, user: User = Depends(current_user)) -> dict:
+    """L2 approves "run the task once more" as the users' workaround (suggested after several recoveries)."""
+    return _wrap(ki.add_rerun_workaround, ki_id, user.id)
 
 
 @router.post("/known-issues/{ki_id}/update")

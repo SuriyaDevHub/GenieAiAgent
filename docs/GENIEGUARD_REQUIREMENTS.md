@@ -43,7 +43,7 @@ GenieGuard only watches, uploads and shows; every decision is made by Genie Puls
 
 ## Functional requirements
 
-Twenty-two requirements; FR-1 to FR-13, FR-20 and FR-21 are needed for the pilot.
+Twenty-three requirements; FR-1 to FR-13, FR-20, FR-21 and FR-22 are needed for the pilot.
 
 ![GenieGuard in every scenario](images/genieguard-scenarios.png)
 
@@ -66,6 +66,7 @@ Every run passes through these five stages; a clean exit stops after stage 2, an
 | FR-13 | Keep working when Genie Pulse or S3 cannot be reached: the bot runs as normal, the window says the service is unavailable and offers "Email support". Retry the upload in the background. | MUST |
 | FR-20 | Fix ready: when the wrapper starts (and at least every 30 minutes while it runs), re-read `status/<run_id>.json` for this user's failed runs of the last 14 days that were not rerun successfully. When `state` is `FIX_READY` (L2 moved the ticket to In Testing or Done), show a notice with the new `title`, `message` and a Rerun button, then rerun and report the outcome as in FR-11 and FR-12. Show each notice once per run. | MUST |
 | FR-21 | Ticket already raised: after the user raises a ticket, keep re-reading `status/<run_id>.json` until `ticket.key` appears and show `ticket.message` ("Ticket raised – GIAT-xx …"). When the answer's `ticket.action` is `add_me` (another user's ticket for the same problem is already open), show `ticket.message` ("Ticket already raised – GIAT-xx …") and an **Add me to GIAT-xx** button instead of Raise ticket; clicking it sends the normal ticket request (FR-10) and Genie Pulse adds the user's employee number to the ticket's Users Affected. The open answer window picks this up by itself (same re-read as FR-20). | MUST |
+| FR-22 | Per task, never blocking: keep open failures per bot **and task** (a bot with several tasks has one per task; an outage applies to every task that uses the system). Starting a task that has an open ticket shows a notice only (`ticket.message`, **Run anyway**, **Check for update**) – never block it, and never block other tasks. **Check for update** re-reads `status/<run_id>.json` of every open failure at once. A clean run of that task is its rerun (outcome `success`); a failed run is uploaded with `parent_run_id` = the open failure. When `ticket.state` is `already_on`, show `ticket.message` with no Raise ticket / Add me button. | MUST |
 | FR-14 | Before starting a task, read the shared status file; when a system the bot uses is down, warn the user and let them choose to wait or run anyway. | SHOULD |
 | FR-15 | Report a clean run that follows a failed one (no error) as an outcome, so Genie Pulse can close the incident. | SHOULD |
 | FR-16 | Unattended runs: no window; the failure is uploaded and a ticket is requested automatically when the answer says so. | SHOULD |
@@ -153,7 +154,7 @@ The fields GenieGuard uses; other fields may appear and must be ignored.
 | `ai_generated` | true when the AI wrote it and no person approved it yet | Label "AI suggestion – not verified" |
 | `rerun.allowed`, `rerun.mode`, `rerun.delay_s`, `rerun.reason` | Mode `auto` (GenieGuard reruns after `delay_s`), `offer` (Rerun button), `on_recovery` (wait until the system is back), `none` | Rerun button or countdown; reason when not allowed |
 | `ticket.recommended`, `ticket.auto_submit`, `ticket.key` | Whether to offer a ticket; submit it without asking (unattended); an existing ticket the user joins | "Raise ticket" button, or "Known issue GIAT-78 – support is on it" |
-| `ticket.state`, `ticket.action`, `ticket.message` | `raised` / `linked` (this user is on the ticket) or `already_raised` (someone else's ticket is open); `add_me` or `none`; the sentence to show (FR-21) | "Ticket already raised – GIAT-78" with an **Add me to GIAT-78** button |
+| `ticket.state`, `ticket.action`, `ticket.message` | `raised` / `linked` (this user is on the ticket), `already_on` (the same error again for a user already on the open ticket – nothing to report) or `already_raised` (someone else's ticket is open); `add_me` or `none`; the sentence to show (FR-21, FR-22) | "Ticket already raised – GIAT-78" with an **Add me to GIAT-78** button |
 | `dependency_incident` | A system that is down, with its name | Outage banner |
 | `kill_switch.auto_rerun` | false = never rerun automatically | Overrides `rerun.mode = auto` |
 | `shadow` | true = pilot in shadow mode | Show nothing to the user; keep today's behaviour |

@@ -56,11 +56,26 @@ cd backend
    **"Ticket already raised – GIAT-xx"** in their open window by itself, with **Add me to GIAT-xx** instead of Raise
    ticket. Clicking it adds that user's employee number to the ticket's **Users Affected** straight away. A user who
    runs into the problem later is told at once.
-6. **Close bot & GenieGuard / Start GenieGuard.** After raising a ticket the user closes everything: nothing is checked
-   while it is closed, and the open failed run is kept (also when you restart the app). When the "fixed" e-mail
-   arrives (Mailbox tab), click **Start GenieGuard**: it checks the open failed run first (**A fix is ready**, **<system>
-   is back**, or still being worked on), then the rerun goes through the pre-flight check like any run.
-7. **Timeline – every PC** in the main window shows what happened on all PCs in order – handy on a projector.
+6. **Close bot & GenieGuard.** After raising a ticket the user closes everything: nothing is checked while it is
+   closed, and the open failures are kept (also when you restart the app). **Running any task starts GenieGuard
+   again**, as the wrapper does: it first checks every open failure (**A fix is ready**, **<system> is back**, or still
+   being worked on), then runs the task. **Start GenieGuard** does the same without running a task.
+7. **Checks are per task, and nothing is blocked.** Each task keeps its own open failure; the task list marks them
+   ("· open GIAT-xx"). Running another task is not affected. Running a task that has an open ticket shows a
+   pre-flight notice only (**Run anyway** / **Check for update**).
+   - **Same error as my open ticket** (What happens) fails the task again with the same error: the answer says the
+     ticket is already raised and **you are already on it** – no Raise ticket or Add me.
+   - **Runs cleanly** on a task with an open failure is its rerun. While the ticket is open and no fix was released,
+     the user is **recovered**: their incident closes as "Worked on rerun – no fix released", Jira Users Affected marks
+     them "(recovered)" and the ticket stays open. When every affected user has recovered and nothing failed for
+     2 business days, L2 gets "Looks intermittent" (Close as intermittent / Keep open). After 3 recoveries the known
+     issue suggests "Run the task once more" as the users' workaround for L2 to approve.
+   - **My open issues** lists one line per task with **Check for update**, **Show**, **Rerun – it works** and
+     **Rerun – fails again**.
+8. **Test checklist** (tab) lists eight end-to-end scenarios with how to test each and what should happen; mark
+   them Pass or Fail (saved in `<data dir>/genieguard_sim/checklist.json`). The same scenarios are automated in
+   `backend/tests/test_workbench.py`.
+9. **Timeline – every PC** in the main window shows what happened on all PCs in order – handy on a projector.
 
 Logs are always written by the simulator from the chosen outcome – there is no way to paste a log.
 The **system is down** list only offers systems whose error text Genie Pulse recognises, so the run really points at

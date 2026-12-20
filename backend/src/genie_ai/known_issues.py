@@ -1219,6 +1219,9 @@ def get(ki_id: int, show_users: bool = False) -> dict:
         out["grouping"] = grouping(k, [i for i, _ in rows])
         out["l1_answers"] = l1_answers([i for i, _ in rows])
         out["reruns"] = rerun_summary(db, ki_id)
+        out["recovered"] = recovered_count(db, ki_id)
+        out["suggest_rerun_workaround"] = (out["recovered"] >= RERUN_SUGGEST_MIN
+                                           and RERUN_WORKAROUND not in (out.get("workaround") or ""))
         out["fix_check"] = fix_counts(db, ki_id)
         if k.testing:
             from genie_ai import ki_testing
@@ -1439,6 +1442,10 @@ def single_rerun_ok(inc_id: int) -> bool:
         case, key = "none", ""
         if tr is not None and tr.jira_key:
             case, key = "jira", tr.jira_key
+            last = db.scalar(select(func.max(Incident.created_at)).where(
+                Incident.bot == inc.bot, Incident.signature == inc.signature)) if inc.signature else inc.created_at
+            if not _quiet_since(last):
+                return False  # recovered while the ticket is open: tell L2 only after the quiet period
         elif tr is not None and tr.status in ("pending", "failed"):
             case = "request"
             tr.status, tr.handled_by = "not_needed", "rerun-ok"
@@ -1451,22 +1458,68 @@ def single_rerun_ok(inc_id: int) -> bool:
         try:
             from genie_ai.connectors.jira import JiraClient
 
-            JiraClient().comment(key, f"Genie Pulse – the user reran the task successfully after the L1 resolution "
-                                      f"(INC-{inc_id}). Please review and move the ticket to Done. (Counts only.)")
+            JiraClient().comment(key, f"Genie Pulse – the user ran the task successfully without a fix being released "
+                                      f"(INC-{inc_id}) and there has been no new failure since. This looks intermittent. "
+                                      "Please review: close it as intermittent or keep it open. (Counts only.)")
         except Exception as e:  # noqa: BLE001 – the comment is informational
             log.warning("rerun-ok comment on %s failed: %s", key, type(e).__name__)
     return True
 
 
 def check_all_reruns() -> int:
+    from genie_ai.intake.lifecycle import RECOVERED
+
     with session_scope() as db:
         ids = list(db.scalars(select(KnownIssue.id).where(KnownIssue.status.in_(("proposed", "confirmed")))))
-    return sum(1 for i in ids if check_reruns(i))
+        singles = [i.id for i in db.scalars(select(Incident).where(
+            Incident.known_issue_id.is_(None), Incident.closed_reason == RECOVERED))
+            if not (i.outcome or {}).get("team_told")]
+    return sum(1 for i in ids if check_reruns(i)) + sum(1 for i in singles if single_rerun_ok(i))
+
+
+def _quiet_since(last: datetime | None) -> bool:
+    """No new failure for QUIET_BUSINESS_DAYS business days after `last`."""
+    from genie_ai.intake.lifecycle import QUIET_BUSINESS_DAYS
+    from genie_ai.sla import add_business_days
+
+    return last is None or utcnow() >= add_business_days(_aware(last), QUIET_BUSINESS_DAYS)
+
+
+def user_on_ticket(user_id: str, key: str, exclude_run: str = "") -> bool:
+    """The user is already on this open ticket: they raised it, were added to it, or an earlier run of theirs is
+    grouped in the known issue that owns it."""
+    from genie_ai.db import TicketRequest
+
+    with session_scope() as db:
+        q = (select(TicketRequest.id).join(Incident, Incident.id == TicketRequest.incident_id)
+             .join(Run, Run.run_id == Incident.run_id)
+             .where(TicketRequest.jira_key == key, Run.user_id == user_id, Run.run_id != exclude_run))
+        if db.scalar(q.limit(1)):
+            return True
+        ki_id = db.scalar(select(KnownIssue.id).where(KnownIssue.jira_key == key))
+        if ki_id is None:
+            return False
+        return bool(db.scalar(select(Incident.id).join(Run, Run.run_id == Incident.run_id)
+                              .where(Incident.known_issue_id == ki_id, Run.user_id == user_id,
+                                     Run.run_id != exclude_run).limit(1)))
+
+
+def recovered_count(db, ki_id: int) -> int:
+    from genie_ai.intake.lifecycle import RECOVERED
+
+    return len(list(db.scalars(select(Incident.id).where(Incident.known_issue_id == ki_id,
+                                                         Incident.closed_reason == RECOVERED))))
+
+
+RERUN_WORKAROUND = "Run the task once more – this problem often clears on a second run."
+RERUN_SUGGEST_MIN = 3
 
 
 def check_reruns(ki_id: int) -> bool:
-    """proposed / confirmed (ticket open, not In Testing) and every affected user's rerun passed → L2 to close.
-    Tells the team once and (ticket) adds one counts-only Jira comment. Never changes a Jira status."""
+    """proposed (no ticket): every affected user's rerun passed → L2 decides at once.
+    confirmed (ticket open, not In Testing): every affected user recovered without a fix AND no new failure for
+    QUIET_BUSINESS_DAYS → "looks intermittent" for L2. Tells the team once and adds one counts-only Jira comment.
+    Never changes a Jira status."""
     from genie_ai.notify import events
 
     with session_scope() as db:
@@ -1476,6 +1529,15 @@ def check_reruns(ki_id: int) -> bool:
         r = rerun_summary(db, ki_id)
         if not r["all_ok"]:
             return False
+        rc0 = ki.rerun_check or {}
+        last = db.scalar(select(func.max(Incident.created_at)).where(Incident.known_issue_id == ki_id))
+        intermittent = bool(ki.jira_key)
+        if intermittent:
+            kept = rc0.get("kept_open_at")
+            if kept and (last is None or _aware(last).isoformat() <= kept):
+                return False  # L2 chose "keep open" and nothing failed since
+            if not _quiet_since(last):
+                return False  # recovered, but wait for the quiet period before calling it intermittent
         before = ki.status
         ki.status = "reruns_ok" if ki.jira_key else "l1_resolved"
         from genie_ai.db import TicketRequest
@@ -1487,24 +1549,41 @@ def check_reruns(ki_id: int) -> bool:
             if inc.state == "TICKET_REQUESTED":
                 inc.state = "RESOLVED"
         ki.rerun_check = {"from": before, "at": utcnow().isoformat(), "users": r["users"], "runs": r["runs"],
-                          "tasks": r["tasks"]}
+                          "tasks": r["tasks"], "intermittent": intermittent}
         key = ki.jira_key
         audit(db, "system", "known_issue.reruns_ok", "known_issue", ki_id, **{k: r[k] for k in ("users", "runs", "tasks")})
     events.known_issue_reruns_ok(ki_id)
     if key:
-        _rerun_comment(key, r)
+        _rerun_comment(key, r, intermittent=True)
     return True
 
 
-def _rerun_comment(key: str, r: dict) -> None:
+def _jira_comment(key: str, text: str) -> None:
     if not get_settings().jira_enabled:
         return
     try:
         from genie_ai.connectors.jira import JiraClient
 
-        JiraClient().comment(key, f"Genie Pulse – every affected user has rerun the task successfully "
-                                  f"({r['users']} user(s), {r['tasks']} task(s), {r['runs']} failed run(s) before). "
-                                  "Please review and move the ticket to Done. (Counts only.)")
+        JiraClient().comment(key, text)
+    except Exception as e:  # noqa: BLE001 – the comment is informational
+        log.warning("comment on %s failed: %s", key, type(e).__name__)
+
+
+def _rerun_comment(key: str, r: dict, intermittent: bool = False) -> None:
+    if not get_settings().jira_enabled:
+        return
+    try:
+        from genie_ai.connectors.jira import JiraClient
+        from genie_ai.intake.lifecycle import QUIET_BUSINESS_DAYS
+
+        JiraClient().comment(key, (
+            f"Genie Pulse – every affected user has run the task successfully without a fix being released "
+            f"({r['users']} user(s), {r['tasks']} task(s), {r['runs']} failed run(s) before), and there has been no new "
+            f"failure for {QUIET_BUSINESS_DAYS} business days. This looks intermittent. Please review: close it as "
+            "intermittent or keep it open. (Counts only.)") if intermittent else (
+            f"Genie Pulse – every affected user has rerun the task successfully "
+            f"({r['users']} user(s), {r['tasks']} task(s), {r['runs']} failed run(s) before). "
+            "Please review and move the ticket to Done. (Counts only.)"))
     except Exception as e:  # noqa: BLE001 – the comment is informational
         log.warning("reruns-ok comment on %s failed: %s", key, type(e).__name__)
 
@@ -1513,6 +1592,8 @@ def close_after_reruns(ki_id: int, actor: str, action: str) -> None:
     """L2's choice for an issue every user reran OK: close it (no ticket) or raise a Jira ticket for the record."""
     from genie_ai.integrations import jira
 
+    if action in ("intermittent", "keep"):
+        return _intermittent_decision(ki_id, actor, action)
     if action not in ("close", "jira"):
         raise KnownIssueError("Choose close or jira")
     with session_scope() as db:
@@ -1549,3 +1630,33 @@ def close_after_reruns(ki_id: int, actor: str, action: str) -> None:
         audit(db, actor, f"known_issue.reruns_ok_{action}", "known_issue", ki_id, jira_key=key)
     if key:
         _rerun_comment(key, r)
+
+
+def _intermittent_decision(ki_id: int, actor: str, action: str) -> None:
+    """Open ticket, every user recovered without a fix: L2 closes it as intermittent (a comment – L2 moves the ticket
+    in Jira) or keeps it open (no new suggestion until it fails again)."""
+    with session_scope() as db:
+        ki = _get(db, ki_id)
+        if ki.status != "reruns_ok" or not (ki.rerun_check or {}).get("intermittent") or not ki.jira_key:
+            raise KnownIssueError("Only for an open ticket whose affected users all recovered without a fix")
+        key, now = ki.jira_key, utcnow().isoformat()
+        if action == "keep":
+            ki.status = "confirmed"
+            ki.rerun_check = {**(ki.rerun_check or {}), "kept_open_at": now, "kept_by": actor}
+        else:
+            ki.rerun_check = {**(ki.rerun_check or {}), "l2": "intermittent", "l2_by": actor, "l2_at": now}
+        audit(db, actor, f"known_issue.intermittent_{action}", "known_issue", ki_id, jira_key=key)
+    _jira_comment(key, "Genie Pulse – L2 closed this as intermittent: every affected user ran the task successfully "
+                       "without a fix. Please move the ticket to Done in Jira." if action == "intermittent" else
+                       "Genie Pulse – L2 keeps this ticket open although every affected user recovered. "
+                       "Genie Pulse will tell L2 again only if the problem comes back.")
+
+
+def add_rerun_workaround(ki_id: int, actor: str) -> dict:
+    """L2 approves the suggestion: users who hit this issue are told to run the task once more."""
+    with session_scope() as db:
+        ki = _get(db, ki_id)
+        if RERUN_WORKAROUND not in (ki.workaround or ""):
+            ki.workaround = (RERUN_WORKAROUND + ("\n" + ki.workaround if ki.workaround else ""))[:2000]
+        audit(db, actor, "known_issue.rerun_workaround", "known_issue", ki_id)
+    return get(ki_id)

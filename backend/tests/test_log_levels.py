@@ -9,6 +9,7 @@ from genie_ai.config import get_settings
 from genie_ai.db import CodeFinding, CodeFindingHit, Incident, KbDocument, KnownIssue, init_db, session_scope
 from genie_ai.intake.log_outcome import classify
 from genie_ai.intake.processor import process_run
+from genie_ai.integrations import jira_format as jf
 from tests.test_triage import log, rid
 
 ERR = log("[INFO] : Loading bonds;", "[ERROR] : System.ArgumentOutOfRangeException: Index was out of range. Must be non-negative;")
@@ -162,17 +163,45 @@ def test_all_reruns_ok_proposed_issue_l2_closes_or_raises_jira(client, monkeypat
         assert not s.scalar(select(Notification).where(Notification.kind == "ki_fixed_user",
                                                        Notification.ref == "GIAT-960"))
 
-    # 3) confirmed with an open ticket: all reruns OK → reruns_ok; the error comes back → back to confirmed
+    # 3) confirmed with an open ticket: every user recovered (no fix released) → users marked recovered, the ticket
+    #    stays open; after 2 quiet business days → "looks intermittent" for L2; keep open / close as intermittent;
+    #    the error comes back → back to confirmed
+    from datetime import timedelta
+
+    from genie_ai.intake import lifecycle
+    from genie_ai.integrations import jira as jmod
+
     ki_id, a, b = proposed("RROK3")
     known_issues.confirm(ki_id, "l2", jira_key="GIAT-961")
     for i in (a, b):
         client.post(f"/api/v1/incidents/{i.id}/rerun-log", files={"file": ("ok.log", CLEAN, "text/plain")})
     with session_scope() as s:
-        assert s.get(KnownIssue, ki_id).status == "reruns_ok"
+        assert s.get(KnownIssue, ki_id).status == "confirmed"  # quiet period not over yet
+        assert {s.get(Incident, i.id).closed_reason for i in (a, b)} == {lifecycle.RECOVERED}
+    assert "(recovered)" in jf.users_section(jmod.members_for(ki_id=ki_id))
+
+    def age(days):
+        with session_scope() as s:
+            for i in s.scalars(select(Incident).where(Incident.known_issue_id == ki_id)):
+                i.created_at = i.created_at - timedelta(days=days)
+
+    age(5)
+    known_issues.check_all_reruns()
+    with session_scope() as s:
+        k = s.get(KnownIssue, ki_id)
+        assert k.status == "reruns_ok" and k.rerun_check["intermittent"]
+        n = s.scalar(select(Notification).where(Notification.dedupe_key.like(f"known_issue_reruns_ok:{ki_id}:%")))
+        assert n is not None and "Looks intermittent" in n.subject
+    h = {"X-Requested-With": "genie"}
+    r = client.post(f"/api/v1/known-issues/{ki_id}/reruns-ok", json={"action": "keep"}, headers=h)
+    assert r.status_code == 200 and r.json()["status"] == "confirmed"
+    known_issues.check_all_reruns()  # kept open, nothing failed since: not suggested again
+    with session_scope() as s:
+        assert s.get(KnownIssue, ki_id).status == "confirmed"
     process_run(rid(), {"bot": "RROK3", "task": "T", "user_id": "p1"}, ERR, origin="log_fallback")
     with session_scope() as s:
         k = s.get(KnownIssue, ki_id)
-        assert k.status == "confirmed" and k.rerun_check is None
+        assert k.status == "confirmed" and k.rerun_check.get("kept_open_at")  # the new failure counts after "keep"
 
 
 def test_single_incident_rerun_ok_tells_prod_support_once(client, monkeypatch):

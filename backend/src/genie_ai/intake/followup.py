@@ -51,6 +51,13 @@ def _apply_outcome(doc: dict, actor: str = "guard") -> int | None:
                        "exit_code": doc.get("exit_code"), "at": utcnow().isoformat()}
         from genie_ai.intake import lifecycle
 
+        if result in ("success", "clean_run") and inc.state != "TICKET_RESOLVED" and lifecycle._with_l2(s, inc):
+            # ran OK while L2's ticket is still open and no fix was released: the user is recovered – the ticket
+            # stays open (Users Affected marks the user "recovered"); never proof of an answer
+            inc.outcome = {**inc.outcome, "recovered": True}
+            inc.state, inc.closed_reason, inc.closed_at = "RESOLVED", lifecycle.RECOVERED, utcnow()
+            audit(s, actor, "incident.recovered", "incident", inc.id, result=result, trigger=inc.outcome["trigger"])
+            return inc.id
         if result == "clean_run":  # the task ran cleanly, but it proves nothing about the advice
             if inc.state in ("DIAGNOSED", "AWAITING_RERUN") and not lifecycle._with_l2(s, inc):
                 inc.state, inc.closed_reason, inc.closed_at = "CLOSED", lifecycle.CLEAN_RUN, utcnow()

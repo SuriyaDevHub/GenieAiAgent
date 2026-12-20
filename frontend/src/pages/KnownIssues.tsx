@@ -780,21 +780,64 @@ function L1Check({ k, canAct, onDone }: { k: KnownIssueDetail; canAct: boolean; 
 }
 
 function RerunsOk({ k, canAct, onDone }: { k: KnownIssueDetail; canAct: boolean; onDone: () => void }) {
-  const m = useMutation({ mutationFn: (action: "close" | "jira") => api.post(`/known-issues/${k.id}/reruns-ok`, { action }), onSuccess: onDone });
+  const m = useMutation({ mutationFn: (action: "close" | "jira" | "intermittent" | "keep") => api.post(`/known-issues/${k.id}/reruns-ok`, { action }), onSuccess: onDone });
+  const wa = useMutation({ mutationFn: () => api.post(`/known-issues/${k.id}/rerun-workaround`, {}), onSuccess: onDone });
   const r = k.reruns;
   if (!r) return null;
+  const suggest = k.suggest_rerun_workaround && canAct ? (
+    <div className="card">
+      <div className="row"><h3 style={{ margin: 0 }}>Suggested workaround</h3>
+        <Badge color="informative">{k.recovered} user run(s) worked on rerun</Badge></div>
+      <p>Several users got past this problem by simply running the task again. Tell the next users to try that first?</p>
+      <p className="muted">“Run the task once more – this problem often clears on a second run.” is added to the workaround users see.</p>
+      <Button appearance="primary" disabled={wa.isPending} onClick={() => wa.mutate()}>Add as workaround for users</Button>
+      {wa.error && <ErrorBar error={wa.error} />}
+    </div>
+  ) : null;
   const done = k.status === "l1_resolved" || k.status === "reruns_ok";
   if (!done) {
-    if (!r.pairs || !["proposed", "confirmed"].includes(k.status)) return null;
+    if (!r.pairs || !["proposed", "confirmed"].includes(k.status)) return suggest;
+    const open = k.status === "confirmed" && !!k.jira_key;
     return (
-      <div className="card">
-        <div className="row"><h3 style={{ margin: 0 }}>Reruns</h3>
-          <Hint text="Per user and task: did the user's latest rerun after the failure pass? When all pass, L2 is asked to close the issue." /></div>
-        <p className="muted">{r.ok} of {r.pairs} user/task pair(s) reran OK · {r.failed} failed again · {r.pending} not rerun yet.</p>
-      </div>
+      <>
+        <div className="card">
+          <div className="row"><h3 style={{ margin: 0 }}>Reruns</h3>
+            <Hint text={open ? "Ticket open, no fix released: a user whose task runs OK again is 'recovered' (still listed in Jira, marked recovered). When every user has recovered and nothing failed for 2 business days, L2 is asked whether it is intermittent."
+              : "Per user and task: did the user's latest rerun after the failure pass? When all pass, L2 is asked to close the issue."} /></div>
+          <p className="muted">{r.ok} of {r.pairs} user/task pair(s) {open ? "recovered" : "reran OK"} · {r.failed} failed again · {r.pending} not rerun yet.
+            {open && r.all_ok && " Everyone has recovered – waiting 2 business days without a new failure before asking L2."}</p>
+        </div>
+        {suggest}
+      </>
     );
   }
   const c = k.rerun_check;
+  if (k.status === "reruns_ok" && c?.intermittent) {
+    return (
+      <>
+        <div className="card">
+          <div className="row"><h3 style={{ margin: 0 }}>Looks intermittent</h3>
+            <Badge color="success">{r.users} user(s) recovered without a fix</Badge></div>
+          <p>Every affected user ran the task again successfully while <JiraLink k={k.jira_key} /> was open and no fix had been
+            released, and nothing has failed for 2 business days. {r.runs} failed run(s) were grouped here before.</p>
+          {c.l2 === "intermittent" ? (
+            <MessageBar intent="success"><MessageBarBody>
+              Closed as intermittent by {c.l2_by}{c.l2_at && ` ${ago(c.l2_at)}`}. A comment was added – move <JiraLink k={k.jira_key} /> to Done
+              in Jira (Genie Pulse does not change ticket status). Users are not emailed again.
+            </MessageBarBody></MessageBar>
+          ) : canAct && (
+            <div className="row">
+              <Button appearance="primary" disabled={m.isPending} onClick={() => m.mutate("intermittent")}>Close as intermittent</Button>
+              <Button disabled={m.isPending} onClick={() => m.mutate("keep")}>Keep open</Button>
+              <Hint text="Close as intermittent adds a comment asking to move the ticket to Done. Keep open: you are asked again only if the problem comes back and everyone recovers again." />
+            </div>
+          )}
+          {m.error && <ErrorBar error={m.error} />}
+        </div>
+        {suggest}
+      </>
+    );
+  }
   return (
     <div className="card">
       <div className="row">

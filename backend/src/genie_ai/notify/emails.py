@@ -245,8 +245,24 @@ def testing_passed_team(*, key: str, bot: str, title: str, users: int, ok: int, 
 
 
 def reruns_ok_team(*, key: str, bot: str, title: str, users: int, runs: int, tasks: int, has_ticket: bool,
-                   l1_title: str, console_path: str, ki_ref: str = "", incident_ids: list[int] | None = None) -> Mail:
+                   l1_title: str, console_path: str, ki_ref: str = "", incident_ids: list[int] | None = None,
+                   intermittent: bool = False) -> Mail:
     ki_ref = ki_ref or key
+    if has_ticket and intermittent:
+        subject = f"[Action] Looks intermittent – {key}: every affected user recovered without a fix ({ki_ref} – {bot})"
+        e = Email("team", "ok", "Looks intermittent",
+                  f"{ki_ref} · {key} – every affected user ran the task OK without a fix",
+                  preheader="No new failure for 2 business days. Close it as intermittent or keep it open.",
+                  intro=["Every affected user has run the task again successfully while the ticket was still open and no "
+                         "fix had been released, and nothing has failed since for 2 business days."],
+                  steps_title="Please decide in Genie Pulse",
+                  steps=[f"Close as intermittent – Genie Pulse adds a comment; then move {key} to Done in Jira.",
+                         "Keep open – if L2 is still working on a fix. You are told again only if it fails again."],
+                  tiles=[("Users recovered", f"{users}/{users}"), ("Failed runs before", str(runs)), ("Tasks", str(tasks))],
+                  facts={"Known issue": ki_ref, "Ticket": key, "Incidents": _incidents(incident_ids), "Bot": bot,
+                         "Problem": title},
+                  buttons=_team_buttons(key, console_path), ref=key)
+        return subject, e.html()
     if has_ticket:
         subject = f"[Action] All reruns passed – move {key} to Done ({ki_ref} – {bot})"
         steps = [f"Review {key} (fill L2 RCA / L2 Resolution if needed).", f"Move {key} to Done in Jira."]
@@ -273,9 +289,11 @@ def incident_rerun_ok_team(*, inc_id: int, bot: str, task: str, title: str, cate
                            proof: bool, console_path: str) -> Mail:
     ref = f"INC-{inc_id}"
     if case == "jira":
-        subject = f"[Action] Rerun OK – move {key} to Done ({ref} – {bot})"
-        steps = [f"Review {key}.", f"Move {key} to Done in Jira – the user is not emailed again."]
-        lead = f"{ref} · {key} – rerun OK after the L1 resolution"
+        subject = f"[Action] Looks intermittent – {key}: the user recovered without a fix ({ref} – {bot})"
+        steps = [f"Review {key}: the user ran the task OK while the ticket was open and nothing has failed since "
+                 "for 2 business days.", f"If it is intermittent, move {key} to Done in Jira – the user is not emailed "
+                 "again. Otherwise keep it open."]
+        lead = f"{ref} · {key} – recovered without a fix"
     else:
         subject = f"Rerun OK after the L1 resolution – {ref} ({bot}{' – ' + task if task else ''})"
         steps = (["The user's ticket request was marked “not needed” – no Jira ticket was raised."] if case == "request"

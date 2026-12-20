@@ -161,7 +161,8 @@ def test_clean_run_after_an_l2_ticket_is_not_advice_success(monkeypatch):
                             status="raised"))
     lifecycle.settle_from_next_log("LC10", "Asset Addition", "90000001", rid(), t0 + timedelta(hours=1), None)
     state, result, _ = _outcome(first.id)
-    assert result == "clean_run" and state == "DIAGNOSED"  # L2 still owns it
+    # the ticket stays open; this user is recovered (worked on rerun, no fix released) – never advice proof
+    assert result == "clean_run" and state == "RESOLVED" and _outcome(first.id)[2] == lifecycle.RECOVERED
     with session_scope() as s:
         for tr in s.query(TicketRequest).filter(TicketRequest.jira_key == "GEN-777"):
             s.delete(tr)

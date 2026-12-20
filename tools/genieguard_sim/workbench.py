@@ -330,6 +330,7 @@ class PcWindow:
         form.columnconfigure(1, weight=1)
         tk.Label(form, text="Select a task", bg=PANEL).grid(row=0, column=0, sticky="w")
         self.task = ttk.Combobox(form, state="readonly", values=[r.replace("/", " · ") for r in self.refs])
+        self._task_marks = ""
         self.task.grid(row=0, column=1, sticky="ew", padx=8)
         self.task.current(0)
         self.task.bind("<<ComboboxSelected>>", lambda _e: self.outcome_changed())
@@ -361,6 +362,20 @@ class PcWindow:
 
         tabs = ttk.Notebook(w)
         tabs.pack(fill="both", expand=True, padx=12, pady=(0, 10))
+        mine = tk.Frame(tabs, bg="white")
+        self.issues = ttk.Treeview(mine, columns=("task", "status"), show="headings", height=4)
+        for c, label, wd in (("task", "Task", 200), ("status", "Status", 480)):
+            self.issues.heading(c, text=label)
+            self.issues.column(c, width=wd, anchor="w")
+        self.issues.pack(fill="both", expand=True)
+        irow = tk.Frame(mine, bg="white")
+        irow.pack(fill="x", pady=(4, 0))
+        ttk.Button(irow, text="Check for update", command=self.check_updates).pack(side="left")
+        ttk.Button(irow, text="Show", command=self.show_issue).pack(side="left", padx=6)
+        ttk.Button(irow, text="Rerun – it works", command=lambda: self.rerun_issue(True)).pack(side="left")
+        ttk.Button(irow, text="Rerun – fails again", command=lambda: self.rerun_issue(False)).pack(side="left", padx=6)
+        tabs.add(mine, text="My open issues")
+        self._issues_key = None
         hist = tk.Frame(tabs, bg="white")
         self.notes = tk.Listbox(hist, height=6, relief="flat")
         self.notes.pack(fill="both", expand=True)
@@ -391,6 +406,23 @@ class PcWindow:
         ttk.Button(mail, text="Refresh", command=self.load_mail).pack(anchor="w", pady=(4, 0))
         tabs.add(mail, text="Mailbox")
         self._mails: dict[str, dict] = {}
+        chk = tk.Frame(tabs, bg="white")
+        self.chk = ttk.Treeview(chk, columns=("result", "title"), show="headings", height=5)
+        for c, label, wd in (("result", "Result", 90), ("title", "Scenario", 560)):
+            self.chk.heading(c, text=label)
+            self.chk.column(c, width=wd, anchor="w")
+        self.chk.pack(fill="both", expand=True)
+        self.chk.bind("<<TreeviewSelect>>", lambda _e: self.show_check())
+        self.chk_body = tk.Label(chk, text="Select a scenario to see how to test it and what should happen.", bg=PANEL,
+                                 fg=INK, anchor="w", justify="left", wraplength=680, padx=8, pady=6)
+        self.chk_body.pack(fill="x", pady=(4, 0))
+        crow = tk.Frame(chk, bg="white")
+        crow.pack(fill="x", pady=(4, 0))
+        ttk.Button(crow, text="Pass", command=lambda: self.mark_check("pass")).pack(side="left")
+        ttk.Button(crow, text="Fail", command=lambda: self.mark_check("fail")).pack(side="left", padx=6)
+        ttk.Button(crow, text="Clear", command=lambda: self.mark_check("")).pack(side="left")
+        tabs.add(chk, text="Test checklist")
+        self.load_checks()
 
         self._shown_lines, self._shown_key, self._notes_n, self._ticks = 0, None, 0, 0
         self.outcome_changed()
@@ -411,6 +443,67 @@ class PcWindow:
 
     def ref(self) -> str:
         return self.refs[self.task.current()]
+
+    # -- my open issues (one per task) and the checklist
+    def _selected_issue(self) -> str:
+        sel = self.issues.selection()
+        if sel:
+            return sel[0]
+        snap = self.pc.snapshot()
+        return snap["focus"] if snap["open_issues"] else ""
+
+    def check_updates(self) -> None:
+        threading.Thread(target=lambda: self._quiet(self.pc.check_updates), daemon=True).start()
+
+    def show_issue(self) -> None:
+        ref = self._selected_issue()
+        if ref:
+            self._do(self.pc.focus_on, ref)
+
+    def rerun_issue(self, works: bool) -> None:
+        ref = self._selected_issue()
+        if not ref:
+            return self.app.error(Exception("No open issue selected."), self.win)
+        self._do(self.pc.run, ref, "clean" if works else "same-open", check_open=False)
+        return None
+
+    def load_checks(self) -> None:
+        self.chk.delete(*self.chk.get_children())
+        self._checks = {c["id"]: c for c in self.e.checklist()}
+        for c in self._checks.values():
+            mark = {"pass": "✔ Pass", "fail": "✘ Fail"}.get(c["result"], "–")
+            self.chk.insert("", "end", iid=c["id"], values=(mark + (f" {c['at']}" if c["at"] else ""), c["title"]))
+
+    def show_check(self) -> None:
+        sel = self.chk.selection()
+        c = self._checks.get(sel[0]) if sel else None
+        if c:
+            self.chk_body.configure(text=f"How: {c['how']}\nExpected: {c['expected']}")
+
+    def mark_check(self, result: str) -> None:
+        sel = self.chk.selection()
+        if not sel:
+            return
+        self._do(self.e.set_checklist, sel[0], result)
+        self.load_checks()
+        self.chk.selection_set(sel[0])
+
+    def _refresh_issues(self, snap: dict) -> None:
+        items = snap.get("open_issues") or []
+        key = repr([(i["ref"], i["status"], i["focus"]) for i in items])
+        if key == self._issues_key:
+            return
+        self._issues_key = key
+        self.issues.delete(*self.issues.get_children())
+        for i in items:
+            self.issues.insert("", "end", iid=i["ref"], values=(i["task"] + (" ◀" if i["focus"] else ""), i["status"]))
+        marks = {i["ref"]: i for i in items}
+        values = [r.replace("/", " · ") + (f"   · open {marks[r]['key']}" if marks.get(r, {}).get("key") else
+                                           "   · open failure" if r in marks else "") for r in self.refs]
+        cur = self.task.current()
+        self.task.configure(values=values)
+        if 0 <= cur < len(values):
+            self.task.current(cur)
 
     def outcome_key(self) -> str:
         return self.e.OUTCOMES[self.outcome.current()].key
@@ -554,7 +647,9 @@ class PcWindow:
             for n in reversed(snap["notes"]):
                 self.notes.insert("end", n)
             self._notes_n = len(snap["notes"])
-        key = (snap["phase"], snap["busy"], snap["countdown"], repr(snap["doc"]), repr(snap["blocked"]), snap["error"])
+        self._refresh_issues(snap)
+        key = (snap["phase"], snap["busy"], snap["countdown"], repr(snap["doc"]), repr(snap["blocked"]), snap["error"],
+               repr(snap.get("notice")), snap.get("focus"))
         if key != self._shown_key:
             self._shown_key = key
             self.render(snap)
@@ -562,7 +657,7 @@ class PcWindow:
                 self.load_runs()
                 self.load_mail()
         off = not snap.get("guard_on", True)
-        self.run_btn.configure(state="disabled" if snap["busy"] or off else "normal")
+        self.run_btn.configure(state="disabled" if snap["busy"] else "normal")  # Run starts GenieGuard, like the wrapper
         self.power.configure(text="Start GenieGuard" if off else "Close bot & GenieGuard",
                              state="disabled" if snap["busy"] else "normal")
         self._ticks += 1
@@ -595,11 +690,10 @@ class PcWindow:
         if p == "off":
             self.answer.configure(bg=PANEL)
             text("The bot and GenieGuard are closed on this PC", bold=True)
-            text("Nothing is checked while GenieGuard is closed. Wait for the e-mail (Mailbox tab), then click "
-                 "Start GenieGuard: it checks the open failed run first, then you can run the task.", MUTED)
-            if snap.get("task"):
-                text(f"Open failed run: {snap['task'].replace('/', ' · ')}" + (f" · ticket {t['key']}" if t.get("key") else ""),
-                     MUTED)
+            text("Nothing is checked while GenieGuard is closed. Running any task starts GenieGuard again (as the "
+                 "wrapper does): it first checks your open issues, then runs the task. No task is ever blocked.", MUTED)
+            for i in snap.get("open_issues") or []:
+                text(f"Open: {i['task']} · {i['status']}", MUTED)
             return
         if p == "idle":
             text("Pick a task and what should happen, then click Run.", MUTED)
@@ -611,6 +705,17 @@ class PcWindow:
         elif p == "waiting":
             text("Checking the problem…", bold=True)
             text("GenieGuard uploaded the failure; Genie Pulse is looking at the log.", MUTED)
+        elif p == "notice":
+            n = snap.get("notice") or {}
+            self.answer.configure(bg=GREEN_BG if n.get("fix_ready") else AMBER_BG)
+            text(f"{n.get('task', 'This task')} has an open issue", bold=True)
+            text(n.get("status", ""))
+            text("You can still run it. If it fails the same way you are already on the ticket – nothing to report.",
+                 MUTED)
+            row = buttons()
+            ttk.Button(row, text="Run anyway", command=lambda: self._do(self.pc.run_anyway)).pack(side="left")
+            ttk.Button(row, text="Check for update", command=self.check_updates).pack(side="left", padx=6)
+            ttk.Button(row, text="Cancel", command=lambda: self._do(self.pc.close)).pack(side="right")
         elif p == "blocked":
             self.answer.configure(bg=AMBER_BG)
             b = snap["blocked"][0] if snap["blocked"] else {}
