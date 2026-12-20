@@ -6,7 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from genie_ai.api.deps import User, current_user
-from genie_ai.kb import articles, ask, service
+from genie_ai.kb import ai_fix, articles, ask, service
+from genie_ai.l2_suggest import SuggestError
 
 router = APIRouter(prefix="/kb", tags=["knowledge-articles"])
 
@@ -16,6 +17,10 @@ def _a(fn, *a, **kw):
         return fn(*a, **kw)
     except (articles.ArticleError, ask.AskError, service.KbError) as e:
         raise HTTPException(400, str(e)) from e
+    except SuggestError as e:
+        raise HTTPException(409, str(e)) from e
+    except KeyError as e:
+        raise HTTPException(404, "Article not found") from e
 
 
 @router.get("/overview")
@@ -71,6 +76,55 @@ def article_save(aid: int, body: ArticleIn, user: User = Depends(current_user)) 
 def article_publish(aid: int, body: ArticleIn, user: User = Depends(current_user)) -> dict:
     """L2 approves = published: the article answers users (when its cause is not merely suspected)."""
     return _a(articles.save, aid, user.id, _values(body), publish=True)
+
+
+# ── AI fix suggestion (on click, cost shown first; L2-only until a user's rerun proves it) ─────────
+@router.post("/articles/{aid}/ai-fix/estimate")
+def ai_fix_estimate(aid: int) -> dict:
+    return _a(ai_fix.estimate, aid)
+
+
+class AiFixIn(BaseModel):
+    force: bool = False
+
+
+@router.post("/articles/{aid}/ai-fix")
+def ai_fix_suggest(aid: int, body: AiFixIn, user: User = Depends(current_user)) -> dict:
+    return _a(ai_fix.suggest, aid, user.id, body.force)
+
+
+class ProvenIn(BaseModel):
+    index: int
+    incident_id: int
+
+
+@router.post("/articles/{aid}/ai-fix-proven")
+def ai_fix_proven(aid: int, body: ProvenIn, user: User = Depends(current_user)) -> dict:
+    return _a(ai_fix.mark_proven, aid, body.index, body.incident_id, user.id)
+
+
+class BulkIn(BaseModel):
+    limit: int = 50
+
+
+@router.post("/ai-fix-bulk/estimate")
+def ai_fix_bulk_estimate(body: BulkIn) -> dict:
+    return ai_fix.bulk_estimate(max(1, min(body.limit, 200)))
+
+
+@router.post("/ai-fix-bulk")
+def ai_fix_bulk(body: BulkIn, user: User = Depends(current_user)) -> dict:
+    """Manager: one background job; stops at today's AI share for L2 advice."""
+    try:
+        ai_fix._ai_on()
+    except SuggestError as e:
+        raise HTTPException(409, str(e)) from e
+    limit = max(1, min(body.limit, 200))
+
+    def work(job_id: int) -> dict:
+        return ai_fix.bulk(user.id, limit, lambda i, n: service._update_job(job_id, progress=i / max(1, n),
+                                                                             message=f"{i}/{n} articles"))
+    return {"job_id": service.submit_job("kb.ai_fix", user.id, work)}
 
 
 class StatusIn(BaseModel):

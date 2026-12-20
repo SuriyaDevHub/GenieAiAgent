@@ -13,7 +13,10 @@ import KbIndex from "./KbIndex";
 
 // ── types ─────────────────────────────────────────────────────────────────────────────
 type Status = "draft" | "review" | "published" | "revalidate" | "retired" | "rejected";
-interface Sol { kind: "fix" | "workaround"; text: string; source: string }
+interface Sol { kind: "fix" | "workaround"; text: string; source: string; proven?: boolean; proven_incident?: number; proven_by?: string }
+interface AiFix { enough_evidence: boolean; fix: string; workaround: string; user_message: string; user_steps: string[];
+  verification: string[]; confidence: number; based_on: string[]; model: string; at: string; by: string; tokens: number; cost_usd: number;
+  user_check?: { ok: boolean } }
 interface Row {
   id: number; key: string; title: string; bot: string; status: Status; rca_status: string; tickets: number;
   solutions: number; fixes: number; workarounds: number; confidence: number; needs_check: boolean; check_reason: string;
@@ -34,6 +37,7 @@ interface Detail extends Omit<Row, "conflicts"> {
   conflicts: { kind: string; text: string; items: string[] }[];
   related: { id: number; key: string; score: number; title: string; status: Status }[];
   tickets_detail: Ticket[]; versions: { version: number; action: string; by: string; at: string | null }[]; why: string[];
+  ai_fix: AiFix | null; users_see_solutions: boolean;
 }
 type DetailOut = Omit<Detail, "solutions"> & { solutions: Sol[] };
 interface Overview {
@@ -281,11 +285,22 @@ function ArticleView({ id, onGone, onOpen }: { id: number; onGone: () => void; o
                 </Dropdown>
                 <Textarea className="sol-text" value={x.text} onChange={(_, d) => setSol(n, { text: d.value })} resize="vertical" />
                 <div className="sol-meta">
-                  {x.source && x.source !== "L2" && <span className="muted small">from <JiraLink k={x.source} /></span>}
+                  {x.source === "AI" ? (x.proven
+                    ? <Badge size="small" color="success" appearance="tint">AI – proven by #{x.proven_incident}</Badge>
+                    : <Badge size="small" color="warning" appearance="tint" title="Not shown to users until a user's rerun worked with it">AI – L2 only until proven</Badge>)
+                    : x.source && x.source !== "L2" && <span className="muted small">from <JiraLink k={x.source} /></span>}
+                  {x.source === "AI" && !x.proven && a.solutions[n]?.text === x.text && <ProveButton id={id} index={n} onDone={refresh} />}
                   <Button size="small" appearance="subtle" onClick={() => setSols(sols.filter((_, i) => i !== n))}>Remove</Button>
                 </div>
               </div>))}
             <Button size="small" onClick={() => setSols([...sols, { kind: "workaround", text: "", source: "L2" }])}>+ Add fix or workaround</Button>
+            <AiFixCard id={id} saved={a.ai_fix} onDraft={(f) => {
+              const add: Sol[] = [];
+              if (f.fix) add.push({ kind: "fix", text: f.fix, source: "AI" });
+              if (f.workaround) add.push({ kind: "workaround", text: f.workaround, source: "AI" });
+              setSols([...sols.filter((x) => x.text.trim()), ...add]);
+              if (!um && f.user_message && f.user_check?.ok !== false) { setUm(f.user_message); setUs(f.user_steps); }
+            }} />
             <details className="ut-details" open={!!(um || us.length)}>
               <summary>What to tell the user (optional) – Business Ops wording</summary>
               <UserTextEditor message={um} steps={us} onChange={(m, st) => { setUm(m); setUs(st); }} refKey={a.key}
@@ -298,6 +313,7 @@ function ArticleView({ id, onGone, onOpen }: { id: number; onGone: () => void; o
               {a.status === "revalidate" && <Button disabled={busy} onClick={() => setStatus.mutate("confirm")}>Still correct – confirm</Button>}
             </div>
             <p className="muted small">Publish = L2 approves: the article answers users{rcs === "unconfirmed" ? " – not while the cause is only suspected (L2 only)" : ""}.
+              {sols.some((x) => x.source === "AI" && !x.proven) && " AI fixes are not shown to users until a user's rerun proved them."}
               Anything personal you type is masked before it is saved.</p>
           </> : <ReadOnly a={a} />}
           <ErrorBar error={err} />
@@ -469,11 +485,13 @@ export function KbAsk() {
 
 // ── Sources (managers) ────────────────────────────────────────────────────────────────
 export function KbSources() {
+  const isManager = useCan("manager");
   return (
     <>
       <div className="grid2">
         <JiraSync />
         <BulkExtract />
+        {isManager && <BulkAiFix />}
       </div>
       <GroupingSettings />
       <KbImports />
@@ -573,6 +591,85 @@ function GroupingSettings() {
       </div>
       <p className="muted small">Changes apply at the next grouping (“Regroup now” or the next sync). Published articles and tickets L2 moved are never regrouped.</p>
       <ErrorBar error={save.error ?? q.error} />
+    </div>
+  );
+}
+
+// ── AI fix suggestion (on click, cost first; L2 only until a user's rerun proves it) ──────────────
+function AiFixCard({ id, saved, onDraft }: { id: number; saved: AiFix | null; onDraft: (f: AiFix) => void }) {
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(!!saved);
+  const est = useQuery({ queryKey: ["kb-aifix-est", id], enabled: open,
+    queryFn: () => api.post<{ tokens: number; cost_usd: number; ai_enabled: boolean; saved: boolean }>(`/kb/articles/${id}/ai-fix/estimate`) });
+  const ask = useMutation({ mutationFn: (force: boolean) => api.post<AiFix>(`/kb/articles/${id}/ai-fix`, { force }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["kb-article", id] }) });
+  const f = ask.data ?? saved;
+  if (!open) return <div style={{ marginTop: 8 }}><Button size="small" onClick={() => setOpen(true)}>Suggest a fix (AI)…</Button></div>;
+  const e = est.data;
+  return (
+    <div className="ai-fix card-inner">
+      <div className="row wrap">
+        <strong>AI fix suggestion</strong>
+        <Badge size="small" appearance="outline" color="warning">AI suggestion – not verified</Badge>
+        {!f && e && <Button size="small" appearance="primary" disabled={!e.ai_enabled || ask.isPending} onClick={() => ask.mutate(false)}>
+          {e.ai_enabled ? `Suggest a fix · ~${e.tokens} tokens · ${usd(e.cost_usd)}` : "AI model switched off"}</Button>}
+        {f && <Button size="small" disabled={ask.isPending} onClick={() => ask.mutate(true)}>Ask again{e ? ` · ${usd(e.cost_usd)}` : ""}</Button>}
+      </div>
+      <p className="muted small">Uses the article's problem, error, causes and its tickets – masked first. Nothing is sent until you click.</p>
+      {f && <>
+        {!f.enough_evidence && <p className="warn-line">Not enough evidence for a confident fix – check the points below first.</p>}
+        {f.fix && <p><strong>Fix:</strong> <Masked text={f.fix} /></p>}
+        {f.workaround && <p><strong>Workaround:</strong> <Masked text={f.workaround} /></p>}
+        {f.user_message && <p><strong>For the user:</strong> {f.user_message}{f.user_steps.length ? ` – ${f.user_steps.join(" · ")}` : ""}</p>}
+        {f.verification.length > 0 && <div><strong>Check that it worked:</strong><ul className="small">{f.verification.map((x, i) => <li key={i}>{x}</li>)}</ul></div>}
+        <p className="muted small">Confidence {Math.round(f.confidence * 100)}% · based on {f.based_on.join(", ") || "the article only"} · {f.model} · {usd(f.cost_usd)}</p>
+        {(f.fix || f.workaround) && <Button size="small" onClick={() => onDraft(f)}>Use as draft</Button>}
+        <span className="muted small"> Adds it as a solution marked AI. Users never see it until you link an incident where a user's rerun worked with it.</span>
+      </>}
+      <ErrorBar error={est.error ?? ask.error} />
+    </div>
+  );
+}
+
+function ProveButton({ id, index, onDone }: { id: number; index: number; onDone: () => void }) {
+  const [inc, setInc] = useState("");
+  const [open, setOpen] = useState(false);
+  const prove = useMutation({ mutationFn: () => api.post(`/kb/articles/${id}/ai-fix-proven`, { index, incident_id: Number(inc.replace(/\D/g, "")) }),
+    onSuccess: () => { setOpen(false); onDone(); } });
+  if (!open) return <Button size="small" appearance="subtle" onClick={() => setOpen(true)}>Mark proven…</Button>;
+  return (
+    <span className="row">
+      <Input size="small" placeholder="Incident #" value={inc} onChange={(_, d) => setInc(d.value)} style={{ width: 100 }} aria-label="Incident number" />
+      <Button size="small" disabled={!inc.trim() || prove.isPending} onClick={() => prove.mutate()}>Proven</Button>
+      <ErrorBar error={prove.error} />
+    </span>
+  );
+}
+
+export function BulkAiFix() {
+  const qc = useQueryClient();
+  const est = useQuery({ queryKey: ["kb-aifix-bulk-est"], queryFn: () => api.post<{ articles: number; will_ask: number; tokens: number; cost_usd: number; ai_enabled: boolean }>("/kb/ai-fix-bulk/estimate", { limit: 50 }) });
+  const [jobId, setJobId] = useState<number | null>(null);
+  const job = useJob(jobId);
+  useEffect(() => { if (job.data && ["succeeded", "failed"].includes(job.data.status)) ["kb-aifix-bulk-est", "kb-overview", "kb-articles", "kb-article"].forEach((k) => qc.invalidateQueries({ queryKey: [k] })); }, [job.data?.status, qc]); // eslint-disable-line react-hooks/exhaustive-deps
+  const run = useMutation({ mutationFn: () => api.post<{ job_id: number }>("/kb/ai-fix-bulk", { limit: 50 }), onSuccess: (r) => setJobId(r.job_id) });
+  const e = est.data;
+  const running = !!job.data && !["succeeded", "failed"].includes(job.data.status);
+  return (
+    <div className="card">
+      <div className="card-head"><h2>Suggest fixes for knowledge gaps</h2><Hint text="Asks the AI for a fix for every article that has no fix and no suggestion yet. Each suggestion is advice for L2 on the article page; nothing reaches users." /></div>
+      {e && <>
+        <p className="small">{e.articles} article(s) without a fix. Next click asks for {e.will_ask} (max 50): ~{e.tokens} tokens, about {usd(e.cost_usd)}.</p>
+        <Button appearance="primary" disabled={!e.ai_enabled || !e.will_ask || running || run.isPending} onClick={() => run.mutate()}>
+          {e.ai_enabled ? `Suggest fixes for ${e.will_ask} article(s)` : "AI model switched off"}</Button>
+        <p className="muted small">Stops at today's AI share for L2 advice and continues next time.</p>
+      </>}
+      <JobStatus job={job.data} />
+      {job.data?.status === "succeeded" && job.data.result && (() => {
+        const r = job.data.result as { asked?: number; done?: number; failed?: unknown[]; cost_usd?: number; stopped?: string };
+        return <p className="small">Asked {r.asked ?? 0} · suggested {r.done ?? 0} · failed {r.failed?.length ?? 0} · cost {usd(r.cost_usd ?? 0)}{r.stopped ? ` · stopped: ${r.stopped}` : ""}</p>;
+      })()}
+      <ErrorBar error={est.error ?? run.error} />
     </div>
   );
 }

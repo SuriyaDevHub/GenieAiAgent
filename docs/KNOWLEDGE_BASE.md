@@ -125,3 +125,14 @@ The diagnosis engine searches the index. A published article with a confirmed ca
 workaround answers the user directly ("Knowledge base – KB-n (from N Jira tickets)" on the incident). Everything else
 is context for L2 and the AI only. Old approved problem groups (`GRP-n`) were converted into published articles on
 first start.
+
+## AI fix suggestion for an article (Dec 2026)
+
+For an article with no fix (a knowledge gap), or any article L2 wants a second opinion on.
+
+- **Article page → Suggest a fix (AI)…** shows the estimated tokens and cost first. Nothing is sent until L2 clicks.
+- **What the AI gets (masked):** the article's title, problem, symptoms, error signatures, root cause and its status, other suspected causes, up to 8 of its Jira tickets (summary, cause, what was tried), up to 3 similar published articles, and the Genie exception glossary.
+- **What it returns:** a fix, a workaround, plain wording for the user, checks that show it worked, a confidence and the tickets it was based on. It may say there is not enough evidence. The answer is kept on the article, so opening it again costs nothing; **Ask again** pays for a new one.
+- **Use as draft** adds the fix and workaround as solutions marked **AI**.
+- **AI solutions are L2-only until proven.** They are never shown to users and don't make an article answer users, even when it is published. L2 clicks **Mark proven…** and names an incident where the user's rerun worked with that fix; test uploads and simulated runs don't count. From then on the solution is used like any other.
+- **Sources → Suggest fixes for knowledge gaps** (managers) asks for every article without a fix or a suggestion, up to 50 per click, as a background job. The total cost is shown first and it stops at today's AI share for L2 advice.

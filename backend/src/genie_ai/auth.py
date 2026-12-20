@@ -51,6 +51,7 @@ POLICY: list[tuple[set[str], re.Pattern[str], str]] = [
     ({"POST"}, re.compile(r"^/kb/articles/(\d+/(publish|status|grouping-ok|restore|merge|split)|move)$"), "admin"),
     ({"POST"}, re.compile(r"^/kb/(pairs/label|ask|ask/explain|ask/explain/estimate)$"), "admin"),
     ({"POST"}, re.compile(r"^/kb/documents/\d+/extract(/estimate)?$"), "admin"),  # one ticket, on click
+    ({"POST"}, re.compile(r"^/kb/articles/\d+/(ai-fix(/estimate)?|ai-fix-proven)$"), "admin"),  # one article, on click
     ({"POST"}, re.compile(r"^/incidents/\d+/l2-suggestion$"), "admin"),
     ({"GET"}, re.compile(r"^/incidents/\d+/l2-suggestion/estimate$"), "admin"),
     ({"GET", "POST"}, re.compile(r"^/lab/"), "admin"),

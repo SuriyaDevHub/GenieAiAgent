@@ -148,6 +148,7 @@ class KbArticle(Base):
     validation: Mapped[list] = mapped_column(JSON, default=list)
     prevention: Mapped[list] = mapped_column(JSON, default=list)
     user_text: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # L2's "What to tell the user"
+    ai_fix: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # last AI fix suggestion (L2 only, on click)
     evidence: Mapped[list] = mapped_column(JSON, default=list)  # [{"jira_key", "where", "type", "statement"}]
     conflicts: Mapped[list] = mapped_column(JSON, default=list)  # differing fixes / causes worth a look
     related: Mapped[list] = mapped_column(JSON, default=list)  # [{"id", "score"}] 0.70–0.85: related, not merged

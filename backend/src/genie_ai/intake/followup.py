@@ -69,7 +69,8 @@ def _apply_outcome(doc: dict, actor: str = "guard") -> int | None:
         if (inc.outcome or {}).get("result") == "superseded":
             return inc.id  # already settled by a later run of the same task
         inc.outcome = {"result": result, "rerun_run_id": rerun, "trigger": str(doc.get("trigger", ""))[:30],
-                       "exit_code": doc.get("exit_code"), "at": utcnow().isoformat()}
+                       "exit_code": doc.get("exit_code"), "at": utcnow().isoformat(),
+                       **({"test": True} if doc.get("test") else {})}
         from genie_ai.intake import lifecycle
 
         if result in ("success", "clean_run") and inc.state != "TICKET_RESOLVED" and lifecycle._with_l2(s, inc):

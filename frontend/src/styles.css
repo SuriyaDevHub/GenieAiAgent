@@ -780,3 +780,4 @@ dl.sugg dt { color: var(--muted); font-weight: 600; } dl.sugg dd { margin: 0; ov
 .card.note-err { background: var(--colorPaletteRedBackground1, #fdf3f4); }
 .table-wrap { overflow-x: auto; max-width: 100%; }
 .section-tabs { overflow-x: auto; max-width: 100%; scrollbar-width: thin; }
+.ai-fix { margin-top: 12px; padding: 10px 12px; border: 1px dashed var(--line, #ddd); border-radius: 8px; }

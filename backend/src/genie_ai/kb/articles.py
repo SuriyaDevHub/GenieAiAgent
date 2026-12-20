@@ -473,6 +473,11 @@ def _card_import(s) -> KbImport:
     return imp
 
 
+def usable_solutions(a: KbArticle) -> list[dict]:
+    """Solutions that may reach users: everything except an AI suggestion nobody has proven yet."""
+    return [x for x in a.solutions or [] if x.get("source") != "AI" or x.get("proven")]
+
+
 def _write_card(s, a: KbArticle, members: list[str]) -> None:
     from genie_ai.kb.service import apply_fix
 
@@ -481,7 +486,8 @@ def _write_card(s, a: KbArticle, members: list[str]) -> None:
     if card is None:
         card = KbDocument(import_id=_card_import(s).id, jira_key=f"KB-{a.id}", masked_text="", text_hash="")
         s.add(card)
-    fix_text = "\n".join(f"{'Workaround' if x['kind'] == 'workaround' else 'Fix'}: {x['text']}" for x in a.solutions or [])
+    sols = usable_solutions(a)  # an AI fix stays L2-only until a user's rerun proved it
+    fix_text = "\n".join(f"{'Workaround' if x['kind'] == 'workaround' else 'Fix'}: {x['text']}" for x in sols)
     symptom = "\n".join(filter(None, [a.title, a.problem, *(a.symptoms or [])[:4],
                                       *(f"Error: {e}" for e in (a.error_signatures or [])[:3])]))
     card.status, card.summary = f"Article {a.status}", a.title
@@ -489,12 +495,12 @@ def _write_card(s, a: KbArticle, members: list[str]) -> None:
     card.signature = ""
     card.symptom_text = symptom[:3000]
     card.sections = {"problem": a.problem, "cause": a.root_cause, "resolution": fix_text,
-                     "workaround": "\n".join(x["text"] for x in a.solutions or [] if x["kind"] == "workaround"),
+                     "workaround": "\n".join(x["text"] for x in sols if x["kind"] == "workaround"),
                      "found": []}
     card.evidence = [{"n": 0, "score": None, "labels": ["article"], "members": members[:200]}]
     card.user_text = a.user_text
     usable = a.status not in ("retired", "rejected") and bool(a.problem or a.title)
-    answering = a.status in ANSWERING and a.rca_status != "unconfirmed" and bool(a.solutions)
+    answering = a.status in ANSWERING and a.rca_status != "unconfirmed" and bool(sols)
     apply_fix(card, settings, root_cause=a.root_cause or "", resolution=fix_text,
               tier="A" if answering else "B", fix_source="reviewer" if a.published_by and not a.auto_published else
               "description" if a.auto_published else "comment",
@@ -829,7 +835,7 @@ def _row(a: KbArticle, n_members: int) -> dict:
             "confidence": a.confidence, "needs_check": a.needs_check, "check_reason": a.check_reason,
             "revalidate_reason": a.revalidate_reason, "auto_published": a.auto_published, "edited": a.edited,
             "conflicts": len(a.conflicts or []), "version": a.version,
-            "answers_users": a.status in ANSWERING and a.rca_status != "unconfirmed" and bool(a.solutions),
+            "answers_users": a.status in ANSWERING and a.rca_status != "unconfirmed" and bool(usable_solutions(a)),
             "published_by": a.published_by, "published_at": a.published_at.isoformat() if a.published_at else None,
             "updated_at": a.updated_at.isoformat() if a.updated_at else None}
 
@@ -904,6 +910,7 @@ def detail(aid: int) -> dict:
             "root_cause": a.root_cause, "other_causes": a.other_causes or [], "investigation": a.investigation or [],
             "solutions": a.solutions or [], "validation": a.validation or [], "prevention": a.prevention or [],
             "user_text": a.user_text, "evidence": a.evidence or [], "conflicts": a.conflicts or [],
+            "ai_fix": a.ai_fix, "users_see_solutions": bool(usable_solutions(a)),
             "related": [{"id": r["id"], "key": f"KB-{r['id']}", "score": r["score"], "title": rel[r["id"]].title,
                          "status": rel[r["id"]].status} for r in a.related or [] if r.get("id") in rel],
             "tickets_detail": tickets, "versions": versions,
@@ -967,7 +974,11 @@ def save(aid: int, user: str, values: dict, publish: bool = False) -> dict:
                     raise ArticleError("A solution is a fix or a workaround")
                 t = _clean(x.get("text", ""), 1500)
                 if t:
-                    sols.append({"kind": kind, "text": t, "source": str(x.get("source") or "L2")[:50]})
+                    sol = {"kind": kind, "text": t, "source": str(x.get("source") or "L2")[:50]}
+                    old = next((o for o in a.solutions or [] if o.get("text") == t and o.get("source") == "AI"), None)
+                    if sol["source"] == "AI" and old and old.get("proven"):  # editing the text resets the proof
+                        sol.update({k: old[k] for k in ("proven", "proven_by", "proven_incident", "proven_at") if k in old})
+                    sols.append(sol)
             a.solutions = sols
         if "user_message" in values or "user_steps" in values:
             try:
@@ -980,6 +991,7 @@ def save(aid: int, user: str, values: dict, publish: bool = False) -> dict:
         if publish:
             if not a.solutions:
                 raise ArticleError("Add at least one fix or workaround before publishing")
+            # an article with only unproven AI fixes can be published: it is then L2-only until a fix is proven
             if not (a.problem or a.title):
                 raise ArticleError("Describe the problem before publishing")
             a.status, a.auto_published = "published", False
