@@ -92,6 +92,24 @@ Logs are always written by the simulator from the chosen outcome – there is no
 The **system is down** list only offers systems whose error text Genie Pulse recognises, so the run really points at
 that system; systems marked "needs 2+ users at once" open an outage only when two users fail within 30 minutes.
 
+### Scenario packs
+
+**Scenario packs…** (main window) plays short stories by itself on the pack's own test users (4529001–4529006)
+and real tasks from your list – two bots are needed, one of them with two tasks. Each step is checked and logged.
+Where a person must act (move a Jira ticket, look at a console page) the pack waits: do it, then click **Continue**;
+**Open in console** opens the page to look at.
+
+| Pack | What it shows |
+|---|---|
+| Same bot, two tasks – one ticket | A raises a ticket; B (another task) gets "Ticket already raised" and clicks Add me; the Jira summary names the bot only and both tasks are listed |
+| Same error in two bots – Correlation | Each bot gets its own known issue; Incidents → Correlation suggests the link for L2 |
+| Silent outage – several bots, one system | Three users of two bots get the same 503; Correlation → Same time, same system |
+| Partly completed run with data warnings | No e-mail to the user; Findings → Data warnings has the evidence |
+| Unattended overnight run | No window; a ticket is raised automatically |
+| Fix in testing | User closes GenieGuard; L2 moves the ticket to In Testing (manual); GenieGuard starts again and says the fix is ready; rerun works |
+
+**Play all** runs them in order. Clear simulated test data afterwards.
+
 ## What you need
 
 - The Genie Pulse backend on the same machine (DEV or UAT), with its `.venv`.

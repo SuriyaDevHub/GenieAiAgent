@@ -676,3 +676,43 @@ def test_outage_runs_never_get_a_ticket_each_and_eta_reaches_users(services):
         assert len(mails) == 2  # one per user and bot (u1 failed twice: still one email)
         c.post("/api/v1/dependencies/PRICING_API/declare", json={"eta": "15:30"})  # same ETA again: no new email
         assert len(notes(kind="outage_updated", ref=f"outage:{di}")) == 2
+
+
+def test_correlation_shows_the_same_error_across_bots_and_l2_decides(services, monkeypatch):
+    as_uat(monkeypatch)
+    from genie_ai import correlation
+
+    runs = [("BOT_C1", "4520501", "T1"), ("BOT_C1", "4520502", "T1"), ("BOT_C1", "4520503", "T2"),
+            ("BOT_C2", "4520504", "T1"), ("BOT_C2", "4520505", "T1")]
+    ids = []
+    for bot, user, task in runs:
+        r = rid()
+        ids.append(r)
+        process_run(r, {"bot": bot, "user_id": user, "task": task}, shared_log("Genie.Common.IconLogin.Login"))
+    k1, k2 = _ki_of(ids[0]), _ki_of(ids[3])
+    assert k1 and k2 and k1.id != k2.id and k1.bot == "BOT_C1" and k2.bot == "BOT_C2"
+    c = correlation.build(days=7)
+    err = next(e for e in c["errors"] if {b["bot"] for b in e["bots"]} >= {"BOT_C1", "BOT_C2"})
+    mine = {b["bot"]: b["tasks"] for b in err["bots"] if b["bot"] in ("BOT_C1", "BOT_C2")}
+    assert mine == {"BOT_C1": ["T1", "T2"], "BOT_C2": ["T1"]} and err["users"] >= 5
+    assert any(s["frame"] == "Genie.Common.IconLogin.Login" and {"BOT_C1", "BOT_C2"} <= set(s["bots"])
+               for s in c["shared_code"])
+    sug = next(s for s in correlation.build(days=7, bot="BOT_C1")["suggestions"]
+               if {s["a"]["id"], s["b"]["id"]} == {k1.id, k2.id})
+    assert sug["strength"] == "high" and sug["decision"] == ""
+    assert {(h["bot"], h["task"]) for h in c["heat"]} >= {("BOT_C1", "T1"), ("BOT_C1", "T2"), ("BOT_C2", "T1")}
+    from genie_ai.api.main import create_app
+
+    monkeypatch.setenv("GENIE_AUTH_ALLOWED_USERS", '["l2.reviewer"]')
+    get_settings.cache_clear()
+    h = {"X-Genie-User": "l2.reviewer", "X-Requested-With": "genie"}
+    with TestClient(create_app()) as cl:
+        r = cl.post("/api/v1/correlation/links", headers=h,
+                    json={"a": k1.id, "b": k2.id, "state": "related", "note": "same login library"})
+        assert r.status_code == 200, r.text
+        assert cl.get("/api/v1/correlation?days=7", headers=h).status_code == 200
+        assert cl.get(f"/api/v1/known-issues/{k1.id}/related", headers=h).json()[0]["id"] == k2.id
+    assert correlation.related_for(k1.id)[0]["id"] == k2.id
+    assert next(s for s in correlation.build(days=7, bot="BOT_C2")["suggestions"]
+                if {s["a"]["id"], s["b"]["id"]} == {k1.id, k2.id})["decision"] == "related"
+    assert "4520501" not in json.dumps(c)  # counts only, never user IDs

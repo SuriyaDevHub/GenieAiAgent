@@ -348,3 +348,21 @@ GenieGuard checks per bot **and task** and never blocks a run: a task with an op
 - **Rerun window: 2 days** for every incident (a released fix restarts the clock). After that the incident has closed itself ("No rerun within 2 days") and the next run is a new run. Only a known issue whose fix is In Testing keeps waiting.
 - **GenieGuard checks with Genie Pulse**: `incidents/users/<employee no.>/open.json` lists each user's open incident per bot + task (FR-23). It is refreshed by the background worker (about every minute, only when something changed). GenieGuard shows it before the task starts – "Your last run of … failed. This run will count as your rerun." – and never blocks.
 - **Startup clean-up**: existing users + tasks with several pending incidents keep only the latest; the rest are superseded and audited.
+
+
+## One bot per known issue, tasks in the ticket, Correlation (Dec 2026)
+
+- **A known issue and its one Jira ticket are for one bot**, across any of its tasks. The same problem in another
+  bot gets its own known issue and ticket – never merged. Known issues grouped across bots before this change are
+  listed at the top of Incidents → Correlation so L2 can use *Remove from group*.
+- **Ticket summary follows the tasks.** "IM - Asset Addition - File in use" while one task's users are on the
+  ticket; once a user of a second task raises or clicks Add me it becomes "IM - File in use" and Users Affected
+  starts with "Tasks affected (2): …". One Jira comment says so. A summary L2 rewrote in Jira is left alone.
+- **Log File Path(s) lists only runs of users on the ticket** (Raise ticket / Add me / overnight), like Users
+  Affected. Other runs are counted only. Open tickets were refreshed once.
+- **Incidents → Correlation** (read-only for viewers, counts only): the same error in many bots/tasks, a bot × task
+  heat map, shared Genie code hot spots, bursts of external failures not in a declared outage, the timeline of the
+  related known issues, and suggested links between known issues of different bots. L2 marks a pair *Same root
+  cause* or *Not related*; this is a console note only (listed on both known issue pages) – nothing goes to Jira.
+- **Before the first console sign-in** (Genie Auth PSID = signed-in user) the service makes no outside calls: the
+  S3 poller, the Jira/e-mail worker and the S3/Jira/e-mail/AI health checks wait, so the log has no sign-in errors.

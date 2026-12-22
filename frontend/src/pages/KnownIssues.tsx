@@ -192,6 +192,7 @@ function KnownIssuePage({ id }: { id: number }) {
       </div>
       <RerunsOk k={k} canAct={canAct} onDone={done} />
       <WhyGrouped k={k} />
+      <RelatedKis id={k.id} />
       <L1Check k={k} canAct={canAct} onDone={done} />
       <TestingPanel k={k} canAct={canAct} onDone={done} />
       <FixPanel k={k} canAct={canAct} onDone={done} />
@@ -685,6 +686,18 @@ function WhyGrouped({ k }: { k: KnownIssueDetail }) {
       </>}
     </div>
   );
+}
+
+function RelatedKis({ id }: { id: number }) {
+  const q = useQuery({ queryKey: ["ki-related", id], queryFn: () => api.get<{ id: number; bot: string; title: string; jira_key: string; status: string; by: string; note: string }[]>(`/known-issues/${id}/related`) });
+  if (!q.data?.length) return null;
+  return (
+    <div className="card">
+      <h3 style={{ marginTop: 0 }}>Same root cause in other bots <Hint text="L2 marked these as the same root cause under Incidents → Correlation. Each stays its own known issue and Jira ticket." /></h3>
+      <ul className="plain">{q.data.map((r) => (
+        <li key={r.id}><Link to={`/incidents/known/${r.id}`}>KI-{r.id}</Link> · {r.bot} · {r.title}{r.jira_key && <> · <JiraLink k={r.jira_key} /></>}
+          <span className="muted small"> – marked by {r.by}{r.note ? `: ${r.note}` : ""}</span></li>))}</ul>
+    </div>);
 }
 
 const VERDICT = {

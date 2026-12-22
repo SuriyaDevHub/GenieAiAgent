@@ -326,3 +326,37 @@ def test_preflight_finds_a_pending_failure_on_the_server_when_the_pc_forgot_it(w
     with session_scope() as s:  # the clean run was reported as the rerun of the failure the server knew about
         inc = s.query(Incident).filter_by(run_id=rid).one()
         assert inc.state in ("RESOLVED", "CLOSED") and (inc.outcome or {}).get("rerun_run_id")
+
+
+def test_scenario_packs_play_by_themselves_and_pause_for_the_presenter(wb, monkeypatch):
+    """Two bots fail in the same shared code: each gets its own known issue and Correlation suggests the link;
+    the pack pauses at the manual step until Continue."""
+    import time
+
+    from genie_ai import correlation
+    from genie_ai.sim import packs
+
+    with session_scope() as s:
+        s.add(BotTask(bot="IM", task="Fund Set-up", enabled=True, runs=0))
+    r = packs.refs()
+    assert r["X1"].split("/")[0] == r["X2"].split("/")[0] != r["Y1"].split("/")[0]
+    p = packs.Player(wb.Workbench())
+    p.play(["two-bots-same-error", "data-warnings"])
+    end = time.time() + 60
+    while time.time() < end and not p.state()["waiting"]:
+        time.sleep(0.2)
+    st = p.state()
+    assert st["waiting"] and st["look"] == "/incidents/correlation" and st["failed"] == 0, st["log"]
+    c = correlation.build(days=1, include_simulated=True)
+    assert any(len(x["bots"]) >= 2 for x in c["shared_code"])
+    assert any(s["why"].startswith("same") for s in c["suggestions"])
+    p.resume()
+    while time.time() < end and p.state()["pack"] != "data-warnings":
+        time.sleep(0.2)
+    while time.time() < end and not p.state()["waiting"]:
+        time.sleep(0.2)
+    assert p.state()["look"] == "/incidents/data-warnings"
+    p.resume()
+    while time.time() < end and p.state()["running"]:
+        time.sleep(0.2)
+    assert not p.state()["running"] and p.state()["failed"] == 0, p.state()["log"]

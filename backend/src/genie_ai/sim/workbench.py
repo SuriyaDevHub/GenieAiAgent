@@ -61,6 +61,11 @@ OUTCOMES = [
     Outcome("unknown", "An error no rule knows", "Answered from the knowledge base or by the AI, for L2 to check.",
             "error"),
     Outcome("custom", "My own error", "Type the exception and message; it is written into the log.", "error", "error"),
+    Outcome("shared-defect", "Defect in shared Genie code (same in every bot)",
+            "The same error in Genie.Common code – each bot gets its own known issue; Correlation links them.", "error"),
+    Outcome("ext-503", "Unregistered system returns 503",
+            "An external service that is not in Systems & outages fails – several bots at once show under "
+            "Correlation → Same time, same system.", "error"),
     Outcome("same-open", "Same error as my open ticket", "Fails again with this task's open failure – no new ticket; "
             "the user is told they are already on it.", "error"),
 ]
@@ -125,6 +130,14 @@ def lines_for(outcome: str, bot: str, task: str, *, system: dict | None = None, 
         return _for_bot(start + sc._steps("Building the record for item 1") + [sc.NULL_REF], bot)
     if outcome == "hang":
         return start + sc._steps(f"Waiting for the {task} window")
+    if outcome == "shared-defect":
+        return start + [sc.Line("ERROR", "System.InvalidOperationException: ICON session token expired before login "
+                                "completed", ["at Genie.Common.IconLogin.Login() in IconLogin.cs:line 41",
+                                              f"at Genie.{_ns(bot)}.Runner.Run() in Runner.cs:line 100"])]
+    if outcome == "ext-503":
+        return start + [sc.Line("INFO", "Calling the pricing service"), sc.Line(
+            "ERROR", "System.Net.WebException: The remote server returned an error: (503) Server Unavailable. "
+            "Pricing service did not answer.", [f"at Genie.{_ns(bot)}.Pricing.Get() in Pricing.cs:line 52"])]
     if outcome == "unknown":
         return _for_bot(start + [sc.BY_KEY["unknown"].lines[-1]], bot)
     # custom

@@ -112,6 +112,8 @@ class App:
         ttk.Button(row, text="Edit…", command=lambda: self.edit_user(self.selected())).pack(side="left")
         ttk.Button(row, text="Remove", command=self.remove).pack(side="left", padx=6)
         ttk.Button(row, text="Refresh tasks from S3", command=self.refresh_tasks).pack(side="right")
+        ttk.Button(row, text="Scenario packs…", command=self.open_packs).pack(side="right", padx=6)
+        self.packs_win = None
         self.tasks_info = tk.Label(body, text="", bg="white", fg=MUTED, anchor="w", justify="left", wraplength=580)
         self.tasks_info.pack(fill="x", pady=(4, 0))
 
@@ -148,6 +150,12 @@ class App:
             for ev in reversed(events):
                 self.timeline.insert("end", f"{ev['at']}  {ev['name']} ({ev['user']}) – {ev['text']}")
         self.root.after(1000, self.tick)
+
+    def open_packs(self) -> None:
+        if self.packs_win is not None and self.packs_win.alive():
+            self.packs_win.win.lift()
+            return
+        self.packs_win = PacksWindow(self)
 
     def show_tasks_info(self) -> None:
         try:
@@ -235,6 +243,110 @@ class App:
                             f"{out.get('recovered', 0)} outage(s). Deleted {out.get('files', {}).get('deleted', 0)} "
                             "file(s).", parent=self.root)
         return None
+
+
+class PacksWindow:
+    """Scenario packs: short stories that play themselves on several test PCs, pausing where a person must act."""
+
+    def __init__(self, app: App):
+        import tkinter as tk
+        from tkinter import ttk
+
+        from genie_ai.sim import packs
+
+        self.app, self.packs, self.tk = app, packs, tk
+        self.player = packs.Player(app.bench)
+        w = self.win = tk.Toplevel(app.root)
+        w.title("Scenario packs")
+        w.configure(bg="white")
+        body = tk.Frame(w, bg="white", padx=14, pady=10)
+        body.pack(fill="both", expand=True)
+        tk.Label(body, text="Scenario packs", bg="white", fg=INK, font="{Segoe UI} 11 bold", anchor="w").pack(fill="x")
+        tk.Label(body, text="Each pack plays a short story on the pack's own test users (4529001–4529006) and real "
+                            "tasks from your list. Where a person must act (Jira, a rule, a look in the console) the "
+                            "pack waits for Continue.", bg="white", fg=MUTED, anchor="w", justify="left",
+                 wraplength=620).pack(fill="x")
+        self.list = tk.Listbox(body, height=len(packs.PACKS), relief="flat", bg=PANEL, exportselection=False)
+        for p in packs.PACKS:
+            self.list.insert("end", p.title)
+        self.list.pack(fill="x", pady=(8, 4))
+        self.list.bind("<<ListboxSelect>>", lambda _e: self.show_story())
+        self.story = tk.Label(body, text="", bg="white", fg=INK, anchor="w", justify="left", wraplength=620)
+        self.story.pack(fill="x")
+        row = tk.Frame(body, bg="white")
+        row.pack(fill="x", pady=6)
+        ttk.Button(row, text="Play", command=self.play).pack(side="left")
+        ttk.Button(row, text="Play all", command=lambda: self.play(all_packs=True)).pack(side="left", padx=6)
+        self.cont = ttk.Button(row, text="Continue", command=self.player.resume, state="disabled")
+        self.cont.pack(side="left")
+        self.look = ttk.Button(row, text="Open in console", command=self.open_console, state="disabled")
+        self.look.pack(side="left", padx=6)
+        ttk.Button(row, text="Stop", command=self.player.stop).pack(side="right")
+        self.status = tk.Label(body, text="Pick a pack.", bg="#fff8e1", fg=INK, anchor="w", justify="left",
+                               wraplength=620, padx=8, pady=6)
+        self.status.pack(fill="x", pady=(2, 6))
+        self.log = tk.Listbox(body, height=14, relief="flat", bg=PANEL)
+        self.log.pack(fill="both", expand=True)
+        self._n = -1
+        _fit(w)
+        self.tick()
+
+    def alive(self) -> bool:
+        try:
+            return bool(self.win.winfo_exists())
+        except self.tk.TclError:
+            return False
+
+    def show_story(self) -> None:
+        sel = self.list.curselection()
+        if sel:
+            self.story.configure(text=self.packs.PACKS[sel[0]].story)
+
+    def play(self, all_packs: bool = False) -> None:
+        sel = self.list.curselection()
+        keys = [p.key for p in self.packs.PACKS] if all_packs else (
+            [self.packs.PACKS[sel[0]].key] if sel else [])
+        if not keys:
+            return self.app.error(RuntimeError("pick a pack first"), self.win)
+        try:
+            self.player.play(keys)
+        except Exception as ex:  # noqa: BLE001 – shown to the presenter
+            return self.app.error(ex, self.win)
+        self.app.refresh()
+        return None
+
+    def open_console(self) -> None:
+        import webbrowser
+
+        from genie_ai.config import get_settings
+
+        base = get_settings().console_base_url.rstrip("/")
+        st = self.player.state()
+        if base and st["look"]:
+            webbrowser.open(base + st["look"])
+
+    def tick(self) -> None:
+        if not self.alive():
+            return
+        st = self.player.state()
+        if st["waiting"]:
+            text = "Your turn: " + st["waiting"]
+        elif st["running"]:
+            text = f"Playing: {st['title']} – step {st['step']} of {st['steps']}"
+        else:
+            text = "Finished." + (f" {st['failed']} step(s) did not go as expected – see the log." if st["failed"] else
+                                  "") if st["log"] else "Pick a pack."
+        self.status.configure(text=text, bg="#fff8e1" if st["waiting"] else PANEL)
+        self.cont.configure(state="normal" if st["waiting"] else "disabled")
+        self.look.configure(state="normal" if st["look"] else "disabled")
+        if len(st["log"]) != self._n:
+            self._n = len(st["log"])
+            self.log.delete(0, "end")
+            mark = {"ok": "✓", "fail": "✕", "wait": "…", "error": "✕"}
+            for e in st["log"]:
+                self.log.insert("end", f"{e['at']}  {mark.get(e['result'], ' ')} {e['text']}")
+            self.log.see("end")
+        self.win.after(700, self.tick)
 
 
 class UserDialog:
