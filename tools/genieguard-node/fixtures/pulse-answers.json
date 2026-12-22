@@ -1,0 +1,331 @@
+{
+ "locked": {
+  "schema": 1,
+  "state": "DIAGNOSED",
+  "category": "ENVIRONMENT",
+  "owner": "You (your PC)",
+  "source": "rule",
+  "verified": true,
+  "ai_generated": false,
+  "answered_by": "Known-error rule",
+  "trace": [
+   "no outage of a system this task uses",
+   "no known issue condition matched",
+   "no L2-approved answer for this exact error"
+  ],
+  "kb_key": "",
+  "title": "A file the bot needs is open",
+  "message": "The bot could not use a file because it is open in another program (usually Excel).",
+  "user_steps": [
+   "Close the Excel files used by this task",
+   "Rerun the task"
+  ],
+  "dependency_incident": null,
+  "rerun": {
+   "allowed": true,
+   "mode": "offer",
+   "delay_s": 0,
+   "reason": "Follow the steps, then click Rerun."
+  },
+  "ticket": {
+   "recommended": false,
+   "auto_submit": false,
+   "key": null,
+   "reason": ""
+  },
+  "kill_switch": {
+   "auto_rerun": true
+  },
+  "shadow": true,
+  "support": {
+   "fallback": "If this does not help, use 'Email support' in GenieGuard."
+  },
+  "user_view": {
+   "what": "The bot could not use a file because it is open in another program (usually Excel).",
+   "who": "Something on your PC needs a quick fix.",
+   "steps": [
+    "Close the Excel files used by this task",
+    "Rerun the task"
+   ],
+   "next": "Rerun the task. If it fails again, you can raise a ticket from this window."
+  }
+ },
+ "api503": {
+  "schema": 1,
+  "state": "DIAGNOSED",
+  "category": "EXTERNAL_DEPENDENCY",
+  "owner": "Owning team of the system",
+  "source": "rule",
+  "verified": true,
+  "ai_generated": false,
+  "answered_by": "Known-error rule",
+  "trace": [
+   "no outage of a system this task uses",
+   "no known issue condition matched",
+   "no L2-approved answer for this exact error"
+  ],
+  "kb_key": "",
+  "title": "A system the bot uses is not responding",
+  "message": "A system the bot uses did not work, so the bot stopped. Nothing is wrong with your PC or your input.",
+  "user_steps": [
+   "Wait about 15 minutes",
+   "Rerun the task"
+  ],
+  "dependency_incident": null,
+  "rerun": {
+   "allowed": true,
+   "mode": "offer",
+   "delay_s": 0,
+   "reason": "Follow the steps, then click Rerun."
+  },
+  "ticket": {
+   "recommended": false,
+   "auto_submit": false,
+   "key": null,
+   "reason": ""
+  },
+  "kill_switch": {
+   "auto_rerun": true
+  },
+  "shadow": true,
+  "support": {
+   "fallback": "If this does not help, use 'Email support' in GenieGuard."
+  },
+  "user_view": {
+   "what": "A system the bot uses did not work, so the bot stopped. Nothing is wrong with your PC or your input.",
+   "who": "Nothing is wrong on your side \u2013 a system the bot uses is not working.",
+   "steps": [
+    "Wait about 15 minutes",
+    "Rerun the task"
+   ],
+   "next": "Rerun the task a little later. If it fails again, you can raise a ticket from this window."
+  }
+ },
+ "partial": {
+  "schema": 1,
+  "state": "DIAGNOSED",
+  "category": "DATA",
+  "owner": "You (input data)",
+  "source": "rule",
+  "verified": true,
+  "ai_generated": false,
+  "answered_by": "Known-error rule",
+  "trace": [
+   "no outage of a system this task uses",
+   "no known issue condition matched",
+   "no L2-approved answer for this exact error"
+  ],
+  "kb_key": "",
+  "title": "Partly completed \u2013 This record already exists",
+  "message": "The bot run finished, but 1 item(s) reported an error and were not processed. The bot tried to create a record that already exists, so it stopped. The same item may be in the input twice, or it was done in an earlier run. Your input also had problems before the failure (Duplicate ISINs present in input: 1) \u2013 please check the input file or values, then run the task again.",
+  "user_steps": [
+   "Check the input for items that appear twice or were already done",
+   "Remove them and rerun the task"
+  ],
+  "dependency_incident": null,
+  "rerun": {
+   "allowed": false,
+   "mode": "none",
+   "delay_s": 0,
+   "reason": "The bot had already started creating or changing records \u2013 a rerun could create duplicates. Prod Support will check first."
+  },
+  "ticket": {
+   "recommended": false,
+   "auto_submit": false,
+   "key": null,
+   "reason": ""
+  },
+  "kill_switch": {
+   "auto_rerun": true
+  },
+  "shadow": true,
+  "support": {
+   "fallback": "If this does not help, use 'Email support' in GenieGuard."
+  },
+  "partial": {
+   "completed": true,
+   "failed_items": 1,
+   "error_kinds": 1
+  },
+  "data_warnings": {
+   "count": 1,
+   "items": [
+    {
+     "message": "Duplicate ISINs present in input: 1",
+     "count": 1
+    }
+   ],
+   "user_hint": "Your input also had problems before the failure (Duplicate ISINs present in input: 1) \u2013 please check the input file or values, then run the task again."
+  },
+  "user_view": {
+   "what": "The bot run finished, but 1 item(s) reported an error and were not processed. The bot tried to create a record that already exists, so it stopped. The same item may be in the input twice, or it was done in an earlier run. Your input also had problems before the failure (Duplicate ISINs present in input: 1) \u2013 please check the input file or values, then run the task again.",
+   "who": "Something in your input needs a quick fix.",
+   "steps": [
+    "Check the input for items that appear twice or were already done",
+    "Remove them and rerun the task"
+   ],
+   "next": "Some records may already have been created. Check them before you rerun, or ask Genie support to check for you."
+  }
+ },
+ "defect": {
+  "schema": 1,
+  "state": "DIAGNOSED",
+  "category": "BOT_DEFECT",
+  "owner": "Genie support team",
+  "source": "rule",
+  "verified": true,
+  "ai_generated": false,
+  "answered_by": "Known-error rule",
+  "trace": [
+   "no outage of a system this task uses",
+   "no known issue condition matched",
+   "no L2-approved answer for this exact error"
+  ],
+  "kb_key": "",
+  "title": "The bot needs a fix",
+  "message": "The bot ran into a problem it cannot handle. The Genie team needs to fix the bot.",
+  "user_steps": [
+   "Click Raise ticket so Genie support fixes the bot and emails you when it is done",
+   "Don't run this task again until you get the email saying it is fixed"
+  ],
+  "dependency_incident": null,
+  "rerun": {
+   "allowed": false,
+   "mode": "none",
+   "delay_s": 0,
+   "reason": "The bot had already started creating or changing records \u2013 a rerun could create duplicates. Prod Support will check first."
+  },
+  "ticket": {
+   "recommended": true,
+   "auto_submit": false,
+   "key": null,
+   "reason": ""
+  },
+  "kill_switch": {
+   "auto_rerun": true
+  },
+  "shadow": true,
+  "support": {
+   "fallback": "If this does not help, use 'Email support' in GenieGuard."
+  },
+  "user_view": {
+   "what": "The bot ran into a problem it cannot handle. The Genie team needs to fix the bot.",
+   "who": "Nothing is wrong on your side \u2013 the Genie team needs to fix the bot.",
+   "steps": [
+    "Click Raise ticket so Genie support fixes the bot and emails you when it is done",
+    "Don't run this task again until you get the email saying it is fixed"
+   ],
+   "next": "Genie support can see this failure, but a ticket is what gets it fixed and gets you an email when it is done. You can add how urgent it is when you raise it."
+  },
+  "answer_steps": [
+   "Nothing to do on your side \u2013 the bot needs a fix from Genie support",
+   "Don't run this task again until you get the email saying it is fixed"
+  ]
+ },
+ "hang": {
+  "schema": 1,
+  "state": "DIAGNOSED",
+  "category": "ENVIRONMENT",
+  "owner": "You (your PC)",
+  "source": "rule",
+  "verified": true,
+  "ai_generated": false,
+  "answered_by": "Known-error rule",
+  "trace": [
+   "no outage of a system this task uses",
+   "no known issue condition matched",
+   "no L2-approved answer for this exact error"
+  ],
+  "kb_key": "",
+  "title": "The bot stopped responding",
+  "message": "The bot stopped responding, so GenieGuard closed it. A hidden pop-up or a slow application usually causes this.",
+  "user_steps": [
+   "Check for pop-ups or messages in the application",
+   "Rerun the task"
+  ],
+  "dependency_incident": null,
+  "rerun": {
+   "allowed": true,
+   "mode": "offer",
+   "delay_s": 0,
+   "reason": "Follow the steps, then click Rerun."
+  },
+  "ticket": {
+   "recommended": false,
+   "auto_submit": false,
+   "key": null,
+   "reason": ""
+  },
+  "kill_switch": {
+   "auto_rerun": true
+  },
+  "shadow": true,
+  "support": {
+   "fallback": "If this does not help, use 'Email support' in GenieGuard."
+  },
+  "user_view": {
+   "what": "The bot stopped responding, so GenieGuard closed it. A hidden pop-up or a slow application usually causes this.",
+   "who": "Something on your PC needs a quick fix.",
+   "steps": [
+    "Check for pop-ups or messages in the application",
+    "Rerun the task"
+   ],
+   "next": "Rerun the task. If it fails again, you can raise a ticket from this window."
+  }
+ },
+ "crash": {
+  "schema": 1,
+  "state": "DIAGNOSED",
+  "category": "UNKNOWN",
+  "owner": "Genie support team",
+  "source": "none",
+  "verified": false,
+  "ai_generated": false,
+  "answered_by": "No answer",
+  "trace": [
+   "no outage of a system this task uses",
+   "no known issue condition matched",
+   "no L2-approved answer for this exact error",
+   "no known-error rule matched",
+   "KB not available: no index has been built yet",
+   "AI: LLM disabled"
+  ],
+  "kb_key": "",
+  "title": "We could not find the cause",
+  "message": "The bot stopped and we could not find the cause automatically.",
+  "user_steps": [
+   "Click Raise ticket so Genie support can find the cause and email you when it is fixed"
+  ],
+  "dependency_incident": null,
+  "rerun": {
+   "allowed": false,
+   "mode": "none",
+   "delay_s": 0,
+   "reason": "The bot had already started creating or changing records \u2013 a rerun could create duplicates. Prod Support will check first."
+  },
+  "ticket": {
+   "recommended": true,
+   "auto_submit": false,
+   "key": null,
+   "reason": ""
+  },
+  "kill_switch": {
+   "auto_rerun": true
+  },
+  "shadow": true,
+  "support": {
+   "fallback": "If this does not help, use 'Email support' in GenieGuard."
+  },
+  "user_view": {
+   "what": "The bot stopped and we could not find the cause automatically.",
+   "who": "Genie support will look into it.",
+   "steps": [
+    "Click Raise ticket so Genie support can find the cause and email you when it is fixed"
+   ],
+   "next": "Genie support can see this failure, but a ticket is what gets it looked into and gets you an email when it is done. You can add how urgent it is when you raise it."
+  },
+  "answer_steps": [
+   "Nothing to do on your side \u2013 Genie support needs to find the cause"
+  ]
+ }
+}

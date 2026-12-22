@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GenieGuard ↔ Genie Pulse – end-to-end flow</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">G</span><div><b>GenieGuard ↔ Genie Pulse</b><small>How a Genie Bot failure reaches support – and the answer reaches the user</small></div></div>
+  <div class="mode" id="mode">connecting…</div>
+</header>
+
+<section class="controls">
+  <div class="ctl-row">
+    <label class="switch" title="Off = today: the wrapper starts the bot and nobody watches it">
+      <input type="checkbox" id="guardOn" checked><span class="slider"></span><b id="guardLabel">GenieGuard on</b>
+    </label>
+    <label class="chk"><input type="checkbox" id="overnight"> Overnight (unattended) run</label>
+    <span class="grow"></span>
+    <button class="ghost" id="fixes" title="FR-20: what GenieGuard does when the wrapper starts">Wrapper start: check for fixes</button>
+    <button class="ghost" id="clear">Clear</button>
+  </div>
+  <div class="scen" id="scenarios" role="group" aria-label="Run a task"></div>
+  <p class="hint" id="scenHint">Pick what happens when the user runs <b>IM · DMDS Bond Set-up</b>.</p>
+</section>
+
+<main class="layout">
+  <section class="flow" aria-label="Flow">
+    <div class="lanes-head">
+      <div><span class="dot user"></span>User</div>
+      <div><span class="dot bot"></span>Genie Bot<small>user's PC</small></div>
+      <div><span class="dot guard"></span>GenieGuard<small>user's PC</small></div>
+      <div><span class="dot s3"></span>S3 mailbox</div>
+      <div><span class="dot pulse"></span>Genie Pulse<small>server</small></div>
+    </div>
+    <div class="lanes" id="lanes"><div class="empty" id="empty">Run a task above. Every step appears here in the lane where it happens; click a file to see exactly what is in it.</div></div>
+  </section>
+
+  <aside class="side">
+    <div class="card pc">
+      <div class="card-h">The user's screen</div>
+      <div class="win bot-win" id="botWin">
+        <div class="win-t"><span id="botTitle">IM Bot</span><span class="nr" id="botNr" hidden>(Not Responding)</span></div>
+        <pre id="botLog" class="botlog">Not started</pre>
+      </div>
+      <div class="win guard-win" id="guardWin" hidden>
+        <div class="win-t gw">GenieGuard <span class="muted" id="gwRun"></span></div>
+        <div class="gw-body" id="gwBody"></div>
+      </div>
+    </div>
+    <div class="card" id="fileCard" hidden>
+      <div class="card-h"><span>File</span><button class="x" id="fileClose" aria-label="Close">×</button></div>
+      <code class="key" id="fileKey"></code>
+      <p class="muted small" id="fileWhy"></p>
+      <pre class="filebody" id="fileBody"></pre>
+    </div>
+    <div class="card">
+      <div class="card-h">Run ID trail</div>
+      <p class="muted small">Every file is named after the run ID, and a rerun carries <code>parent_run_id</code> – that is how Genie Pulse knows a fix worked.</p>
+      <ol class="trail" id="trail"><li class="muted">No runs yet</li></ol>
+    </div>
+  </aside>
+</main>
+<footer class="foot">Fake bot · real GenieGuard logic (tools/genieguard-node/guard.js) · <span id="footMode"></span></footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>
