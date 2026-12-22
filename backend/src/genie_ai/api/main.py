@@ -69,9 +69,11 @@ async def lifespan(_: FastAPI):
     except Exception:  # noqa: BLE001 – a repair must never stop the service
         pass
     secrets.restore_login_psid()  # login_user PSID mode: reuse the newest active console session after a restart
-    load_active_index()
+    waiting = secrets.waiting_for_sign_in(settings)  # login_user PSID mode, nobody signed in yet: no outside calls
+    if not waiting:
+        load_active_index()  # otherwise the poller loads it after the first sign-in
     get_knowledge(settings)  # fail fast on a broken rules.yaml
-    if settings.intake_enabled:
+    if settings.intake_enabled and not waiting:
         try:  # GenieGuard reads pilot mode + kill switch from this file; refresh it on every start
             from genie_ai.intake.processor import publish_dependencies
 

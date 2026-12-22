@@ -501,6 +501,8 @@ def known_issue_sections(ki_id: int) -> tuple[dict, dict, Incident, Run | None]:
     unmask = log_unmasker(run)
     real = unmask or (lambda x: str(x or ""))
     members = members_for(ki_id=ki_id)
+    tasks = jf.ticket_tasks(members) or info["tasks"]
+    info = {**info, "ticket_tasks": tasks}
     match = {"rule": "a known-error rule", "error": "the same error", "similar": "a similar error"}.get(
         info["match_kind"], _inline(info["match_kind"]))
     err = f"{{{{{_inline(info['exception_type'])}}}}}" if info["exception_type"] else ""
@@ -509,11 +511,13 @@ def known_issue_sections(ki_id: int) -> tuple[dict, dict, Incident, Run | None]:
         f"(matched by {match}). One ticket covers all of them.",
         _row("Known issue", f"KI-{ki_id}"),
         _row("Bot", _inline(info["bot"])),
-        _row("Task(s)", _inline(", ".join(info["tasks"]) or "–")),
+        _row("Task(s)" if len(tasks) != 1 else "Task", _inline(", ".join(tasks) or "–")),
         _row("Error", f"{err} {_inline(info['error_message'], 800)}".strip()),
         "", "*Most recent run:*", _problem(ex, run, real, "", unmask, False, heading=False)])
-    sections = {"problem": problem, "l1": _l1(ex, workaround),
-                "users": jf.users_section(members, f"KI-{ki_id}"), "logs": jf.logs_section(members)}
+    users = jf.users_section(members, f"KI-{ki_id}")
+    if len(tasks) > 1:  # the summary names the bot only – the tasks are listed here
+        users = f"*Tasks affected ({len(tasks)}):* {_inline(', '.join(tasks))}\n" + users
+    sections = {"problem": problem, "l1": _l1(ex, workaround), "users": users, "logs": jf.logs_section(members)}
     return sections, info, ex, run
 
 
@@ -531,7 +535,7 @@ def build_known_issue_fields(ki_id: int, regression_of: str = "", record: dict |
                                "Raised for the record – review and close.\n"
                                + sections["problem"])
         sections["l2_rca"] = sections["l2_fix"] = jf.L2_NOT_REQUIRED
-    tasks = info["tasks"]
+    tasks = info["ticket_tasks"]
     fields: dict = {
         "project": {"key": s.jira_project_key},
         "issuetype": {"name": s.jira_issue_type},
@@ -606,6 +610,7 @@ def refresh_descriptions(force_key: str = "") -> dict:
         return {"updated": 0}
     cutoff = utcnow() - timedelta(minutes=REFRESH_EVERY_MIN)
     _mark_all_once()
+    _mark_tasks_logs_once()
     with session_scope() as db:
         q = select(JiraTicket).where(JiraTicket.layout == jf.LAYOUT, JiraTicket.status_category != "done")
         q = q.where(JiraTicket.key == force_key) if force_key else q.where(JiraTicket.desc_dirty.is_(True))
@@ -621,13 +626,18 @@ def refresh_descriptions(force_key: str = "") -> dict:
             if not ki_id:  # a ticket raised from one incident that a known problem later took over
                 with session_scope() as db:
                     ki_id = db.scalar(select(KnownIssue.id).where(KnownIssue.jira_key == key))
+            tasks: list[str] = []
+            bot = ""
             if ki_id:
-                sections = known_issue_sections(ki_id)[0]
+                sections, info, _ex, _run = known_issue_sections(ki_id)
+                tasks, bot = info["ticket_tasks"], info["bot"]
             else:
                 members = members_for(jira_key=key)
                 sections = {"users": jf.users_section(members), "logs": jf.logs_section(members)}
-            current = client.search(f'key = "{key}"', fields="description", limit=1)
+            current = client.search(f'key = "{key}"', fields="description,summary", limit=1)
             desc = ((current[0].get("fields") or {}).get("description") or "") if current else ""
+            summary_now = ((current[0].get("fields") or {}).get("summary") or "") if current else ""
+            _summary_follows_tasks(client, key, bot, tasks, summary_now)
             merged = jf.merge(desc, sections)
             if merged is not None and merged != desc and hasattr(client, "update"):
                 client.update(key, {"description": merged})
@@ -642,6 +652,28 @@ def refresh_descriptions(force_key: str = "") -> dict:
         except IntegrationError as e:
             log.warning("description refresh for %s failed: %s", key, e)
     return {"updated": updated, "commented": commented}
+
+
+def _summary_follows_tasks(client, key: str, bot: str, tasks: list[str], summary_now: str) -> bool:
+    """"IM - Task A - issue" becomes "IM - issue" once users of a second task are on the ticket (the tasks are then
+    listed under Users Affected). Only a summary still in the service's own "bot - task - issue" form is changed –
+    one L2 rewrote in Jira is left alone."""
+    if len(tasks) < 2 or not bot or not summary_now or not hasattr(client, "update"):
+        return False
+    prefix = next((f"{bot} - {x} - " for x in tasks if summary_now.startswith(f"{bot} - {x} - ")), "")
+    if not prefix:
+        return False
+    new = (f"{bot} - " + summary_now[len(prefix):])[:255]
+    client.update(key, {"summary": new})
+    client.comment(key, f"Genie AI Support – users of {len(tasks)} tasks of {bot} are on this ticket "
+                        f"({', '.join(tasks)}). The summary now names the bot only; the tasks are listed under "
+                        "Users Affected.")
+    with session_scope() as db:
+        t = db.get(JiraTicket, key)
+        if t is not None:
+            t.summary = new
+        audit(db, "genie-ai", "jira.summary_tasks", "jira", key, tasks=tasks)
+    return True
 
 
 USERS_LAYOUT_KEY = "jira_users_asked_only_v2"  # Dec 2026: only users who asked are listed; the rest are counted
@@ -668,6 +700,24 @@ def _mark_all_once() -> int:
                                                                    JiraTicket.desc_updated_at.is_(None)))]
         db.add(ControlSetting(key=USERS_LAYOUT_KEY, value={"tickets": n, "note_pending": keys}, updated_by="system"))
         audit(db, "system", "jira.users_layout_refresh", "jira", "users-affected", tickets=n)
+        return n
+
+
+TASKS_LOGS_KEY = "jira_tasks_logs_v1"  # Dec 2026: summary follows the tasks; logs only of users on the ticket
+
+
+def _mark_tasks_logs_once() -> int:
+    """Once: every open standard-layout ticket is refreshed (summary and Log File Path(s)), without a comment."""
+    from genie_ai.db import ControlSetting
+
+    with session_scope() as db:
+        if db.get(ControlSetting, TASKS_LOGS_KEY) is not None:
+            return 0
+        n = 0
+        for t in db.scalars(select(JiraTicket).where(JiraTicket.layout == jf.LAYOUT, JiraTicket.status_category != "done")):
+            t.desc_dirty, t.desc_updated_at, n = True, None, n + 1
+        db.add(ControlSetting(key=TASKS_LOGS_KEY, value={"tickets": n}, updated_by="system"))
+        audit(db, "system", "jira.tasks_logs_refresh", "jira", "tickets", tickets=n)
         return n
 
 

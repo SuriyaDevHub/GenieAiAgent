@@ -111,12 +111,13 @@ def grouping_settings() -> dict:
     """Confidence levels and automatic tickets – kept in the database (Known issues → Grouping settings)."""
     s = get_settings()
     d = {"similar": float(s.known_issue_similarity), "suggest": 0.85, "auto_ticket": True, "auto_ticket_users": 3,
-         "auto_ticket_runs": 5, "cross_bot": True, "shared_code": list(SHARED_CODE_DEFAULT)}
+         "auto_ticket_runs": 5, "cross_bot": False, "shared_code": list(SHARED_CODE_DEFAULT)}
     with session_scope() as db:
         row = db.get(ControlSetting, GROUPING_KEY)
         if row is not None and isinstance(row.value, dict):
             d.update({k: v for k, v in row.value.items() if k in d})
-    return d
+    d["cross_bot"] = False  # Dec 2026: a known issue (and its one ticket) is for one bot; links across bots are
+    return d                # shown in Incidents → Correlation for L2 to decide
 
 
 def save_grouping_settings(values: dict, actor: str) -> dict:
@@ -277,28 +278,13 @@ def match(inc) -> Match:
                                        .order_by(KnownIssue.id.desc())) if _open_statuses(k, since_resolved)]
         for k in every:
             db.expunge(k)
-    mine = [k for k in every if k.bot == inc.bot or inc.bot in (k.other_bots or [])]
+    mine = [k for k in every if k.bot == inc.bot]  # one bot per known issue (any of its tasks)
     hit = next((k for k in mine if key and k.match_kind == kind and k.match_key == key), None)
     if hit is None and kind == "error":  # an issue first found via a rule may also hold the same error
         hit = next((k for k in mine if k.match_kind == "error" and k.match_key == key), None)
-    if hit is None and kind == "error":  # the same error that joined from another bot
-        hit = next((k for k in mine if k.bot != inc.bot and _same_error(
-            k.exception_type, k.error_message, inc.exception_type, inc.error_message)), None)
     if hit is not None:
         return Match(hit, "same rule" if kind == "rule" else "same error", "high")
     suggest = None
-    if kind == "error" and not inc.rule_id:  # the same error in another bot
-        others = [k for k in every if k.bot != inc.bot and inc.bot not in (k.other_bots or []) and _same_error(
-            k.exception_type, k.error_message, inc.exception_type, inc.error_message)]
-        sf = shared_frame(_frames(inc), g["shared_code"])
-        same_code = next((k for k in others if sf and k.shared_frame == sf), None)
-        if same_code is not None and g["cross_bot"]:
-            return Match(same_code, f"same error in shared code {sf}", "high")
-        if same_code is not None or others:
-            k = same_code or others[0]
-            suggest = {"ki_id": k.id, "score": 1.0,
-                       "why": f"the same error was grouped in bot {k.bot}" + (
-                           "" if same_code is not None else " – but not in the same shared code")}
     if inc.source in SIMILAR_SOURCES and not inc.rule_id:
         vec = _vector(_probe(inc))
         best = max(((_cos(vec, k.vector), k) for k in mine if k.vector), default=(0.0, None), key=lambda t: t[0])

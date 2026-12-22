@@ -204,6 +204,20 @@ class IntakePoller:
     def _loop(self) -> None:
         interval = get_settings().intake_poll_interval_s
         while not self._stop.is_set():
+            from genie_ai import secrets
+
+            if secrets.waiting_for_sign_in():  # no credentials before the first console sign-in: stay quiet
+                self.status["last_error"] = None
+                self.status["waiting"] = "waiting for the first console sign-in"
+                self._stop.wait(5)
+                continue
+            if self.status.pop("waiting", None):  # first sign-in after start: what the start-up skipped
+                try:
+                    from genie_ai.intake.processor import publish_dependencies
+
+                    publish_dependencies()
+                except Exception:  # noqa: BLE001 – S3 down: the next status change publishes it
+                    pass
             try:
                 from genie_ai.kb.service import ensure_index_loaded
 

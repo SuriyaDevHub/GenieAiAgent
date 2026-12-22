@@ -223,6 +223,7 @@ def _sso():
     return ("ok", f"last sign-in {ok:%H:%M}") if ok else ("off", "no sign-in in 24 h")
 
 
+OUTSIDE = {"s3_service", "s3_logs", "ai_signin", "llm", "embeddings", "jira", "email", "genie_auth"}
 CHECKS = {"intake_poller": _poller, "worker": _worker, "masker": _masker, "triage": _triage, "kb_index": _kb,
           "outbox": _outbox, "s3_service": lambda: _s3(False), "s3_logs": lambda: _s3(True), "ai_signin": _ai_signin,
           "llm": _llm, "embeddings": _embeddings, "jira": _jira, "email": _email, "genie_auth": _genie_auth,
@@ -238,7 +239,15 @@ def run_checks(force: bool = False) -> dict:
         _last = time.monotonic()
     out = {}
     samples = []
+    from genie_ai import secrets
+
+    waiting = secrets.waiting_for_sign_in()
     for name, fn in CHECKS.items():
+        if waiting and name in OUTSIDE:  # no credentials yet: not a failure, nothing is called
+            out[name] = "unknown"
+            samples.append(HealthSample(kind=KIND[name], name=name, status="unknown",
+                                        detail="Waiting for the first console sign-in – not checked yet", latency_ms=None))
+            continue
         try:
             status, detail, ms = _timed(fn)
         except Exception as e:  # noqa: BLE001 – a failed check is the result, never an error page

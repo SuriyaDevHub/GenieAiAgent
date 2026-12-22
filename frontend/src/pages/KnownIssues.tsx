@@ -592,11 +592,10 @@ export function GroupingSettingsCard() {
         </Field>
         <Field label="… at users"><Input type="number" value={String(v.auto_ticket_users)} disabled={!canEdit || !v.auto_ticket} onChange={num("auto_ticket_users")} /></Field>
         <Field label="… or runs"><Input type="number" value={String(v.auto_ticket_runs)} disabled={!canEdit || !v.auto_ticket} onChange={num("auto_ticket_runs")} /></Field>
-        <Field label="Across bots">
-          <Switch checked={v.cross_bot} disabled={!canEdit} label={v.cross_bot ? "group when in shared code" : "suggest only"}
-                  onChange={(_, d) => setDraft({ ...v, cross_bot: d.checked })} />
+        <Field label="Across bots" hint="A known issue and its ticket are for one bot (any of its tasks). The same problem in other bots is shown under Incidents → Correlation.">
+          <span className="muted small">never grouped</span>
         </Field>
-        <Field label="Shared code namespaces (comma separated)" style={{ minWidth: 320 }}>
+        <Field label="Shared code namespaces (comma separated)" hint="Used by Correlation to spot one code fix for several bots" style={{ minWidth: 320 }}>
           <Input value={v.shared_code.join(", ")} disabled={!canEdit}
                  onChange={(_, d) => setDraft({ ...v, shared_code: d.value.split(",").map((x) => x.trim()) })} />
         </Field>

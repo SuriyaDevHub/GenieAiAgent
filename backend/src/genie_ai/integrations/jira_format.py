@@ -57,6 +57,16 @@ def summary(bot: str, task: str, issue: str, suffix: str = "") -> str:
     return (" - ".join(parts) + (f" {suffix}" if suffix else ""))[:255]
 
 
+def ticket_tasks(members: list[Member]) -> list[str]:
+    """The tasks a ticket is about: those of users on it (Raise ticket / Add me / overnight), oldest first."""
+    on, _ = listed(members)
+    seen: dict[str, object] = {}
+    for m in sorted(on or members, key=lambda m: m.created_at):
+        if m.task and m.task not in seen:
+            seen[m.task] = m.created_at
+    return list(seen)
+
+
 def labels(ki_id: int | None = None) -> list[str]:
     base = [x for x in (get_settings().jira_labels or [DEFAULT_LABEL]) if x]
     return base + ([f"KI-{ki_id}"] if ki_id else [])
@@ -214,13 +224,18 @@ def logs_section(members: list[Member]) -> str:
     if not members:
         return "–"
     link = get_settings().console_base_url.rstrip("/")
-    latest = sorted(members, key=lambda m: m.created_at, reverse=True)
+    on, others = listed(members)  # like Users Affected: only runs of users who raised the ticket / clicked Add me
+    if not on:
+        return f"_{len(others)} failed run(s) – none added to this ticket yet (users join with Raise ticket / Add me)._"
+    latest = sorted(on, key=lambda m: m.created_at, reverse=True)
     lines = ["||Incident||Date / time||Task||Log||"]
     lines += [f"|INC-{m.incident_id}|{m.created_at:%d %b %Y %H:%M}|{m.task or '–'}|"
               + (f"[Open in console|{link}/incidents/{m.incident_id}]" if link else "Console – incident page") + "|"
               for m in latest[:MAX_LOG_LINES]]
     if len(latest) > MAX_LOG_LINES:
         lines.append(f"_… and {len(latest) - MAX_LOG_LINES} more incident(s) – see the console._")
+    if others:
+        lines.append(f"_{len(others)} more failed run(s) of users who have not added themselves – counted only._")
     lines.append("_L2 can download the original log file from each incident page in the console._")
     return "\n".join(lines)
 

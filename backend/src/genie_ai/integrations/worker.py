@@ -85,6 +85,13 @@ class IntegrationWorker:
 
     def _loop(self) -> None:
         while not self._stop.is_set():
+            from genie_ai import secrets
+
+            if secrets.waiting_for_sign_in():  # no credentials before the first console sign-in: stay quiet
+                self.status["waiting"] = "waiting for the first console sign-in"
+                self._stop.wait(5)
+                continue
+            self.status.pop("waiting", None)
             try:
                 self.run_once()
             except Exception as e:  # noqa: BLE001 – Jira / Exchange down: retry next tick

@@ -12,7 +12,7 @@ from genie_ai.config import Settings, get_settings
 from genie_ai.connectors.http import set_test_transport
 from genie_ai.connectors.storage import get_store
 from genie_ai.contracts import IntegrationError
-from genie_ai.db import Incident, Notification, TicketRequest, session_scope
+from genie_ai.db import Incident, KnownIssue, Notification, TicketRequest, session_scope
 from genie_ai.intake.followup import create_ticket_request
 from genie_ai.intake.processor import process_run
 from genie_ai.integrations.worker import worker
@@ -42,12 +42,13 @@ class FakeServices:
                 return httpx.Response(500)
             key = f"GEN-{self.next_key}"
             self.next_key += 1
-            self.issues[key] = {"labels": data["fields"]["labels"], "description": data["fields"]["description"]}
+            self.issues[key] = {"labels": data["fields"]["labels"], "description": data["fields"]["description"],
+                                "summary": data["fields"].get("summary", "")}
             return httpx.Response(201, json={"key": key})
         if path.endswith("/comment"):
             return httpx.Response(201, json={})
         if req.method == "PUT" and path.startswith("/rest/api/2/issue/"):
-            self.issues[path.rsplit("/", 1)[1]]["description"] = data["fields"]["description"]
+            self.issues[path.rsplit("/", 1)[1]].update(data["fields"])
             return httpx.Response(204)
         if path == "/rest/api/2/search":
             jql = req.url.params["jql"]
@@ -59,7 +60,8 @@ class FakeServices:
             if one:
                 k = one.group(1)
                 return httpx.Response(200, json={"issues": [{"key": k, "fields": {
-                    "description": self.issues.get(k, {}).get("description", "")}}]})
+                    "description": self.issues.get(k, {}).get("description", ""),
+                    "summary": self.issues.get(k, {}).get("summary", "")}}]})
             if "labels" in jql:
                 label = re.search(r'labels = "([^"]+)"', jql).group(1)
                 return httpx.Response(200, json={"issues": [{"key": k} for k, v in self.issues.items()
@@ -443,6 +445,11 @@ def test_known_issue_ticket_mails_the_team_in_dev(services):
                for m in services.mail)
 
 
+def _inc_id(run_id):
+    with session_scope() as s:
+        return s.scalar(select(Incident.id).where(Incident.run_id == run_id))
+
+
 def _status(run_id: str) -> dict:
     return json.loads(get_store(get_settings()).get(f"incidents/status/{run_id}.json"))
 
@@ -532,7 +539,14 @@ def test_known_problem_is_grouped_automatically_and_has_one_ticket_for_everyone(
     desc = services.issues[key]["description"]
     assert "4520201" in desc and "4520202" in desc  # A raised it, B clicked Add me
     assert "4520203" not in desc and "without asking to be added: *1 user(s), 1 run(s)*" in desc  # C is counted only
-    assert "Task Three" in desc  # one row per task
+    logs = desc.split("Log File Path(s)")[1].split("L2 RCA")[0]
+    assert f"INC-{_inc_id(c)}" not in logs and "1 more failed run(s)" in logs  # C did not click Add me: no log row
+    create_ticket_request(c, source="user", user_id="4520203")  # C (another task) clicks Add me
+    worker.run_once()
+    issue = services.issues[key]
+    assert issue["summary"].startswith(f"{bot} - ") and "Task Three" not in issue["summary"]
+    assert f"INC-{_inc_id(c)}" in issue["description"].split("Log File Path(s)")[1]
+    assert "Tasks affected (3)" in issue["description"]
 
 
 def test_high_confidence_defect_raises_its_own_ticket_at_three_users(services, monkeypatch):
@@ -566,27 +580,21 @@ def shared_log(frame: str) -> bytes:
                "   at Bot.Main.Run() in C:\\src\\Main.cs:line 9;")
 
 
-def test_same_error_in_shared_code_groups_across_bots_otherwise_only_suggested(services, monkeypatch):
+def test_a_known_issue_is_for_one_bot_but_any_of_its_tasks(services, monkeypatch):
     as_uat(monkeypatch)
-    from genie_ai import known_issues
-
-    x1, x2, y1, z1 = rid(), rid(), rid(), rid()
-    process_run(x1, {"bot": "BOT_X", "user_id": "4520401", "task": "T"}, shared_log("Genie.Common.IconLogin.Login"))
-    process_run(x2, {"bot": "BOT_X", "user_id": "4520402", "task": "T"}, shared_log("Genie.Common.IconLogin.Login"))
+    x1, x2, x3, y1 = rid(), rid(), rid(), rid()
+    process_run(x1, {"bot": "BOT_X", "user_id": "4520401", "task": "T1"}, shared_log("Genie.Common.IconLogin.Login"))
+    process_run(x2, {"bot": "BOT_X", "user_id": "4520402", "task": "T1"}, shared_log("Genie.Common.IconLogin.Login"))
     ki = _ki_of(x2)
-    assert ki is not None and ki.shared_frame == "Genie.Common.IconLogin.Login"
-    process_run(y1, {"bot": "BOT_Y", "user_id": "4520403", "task": "T"}, shared_log("Genie.Common.IconLogin.Login"))
+    assert ki is not None
+    process_run(x3, {"bot": "BOT_X", "user_id": "4520405", "task": "T2"}, shared_log("Genie.Common.IconLogin.Login"))
+    assert _ki_of(x3).id == ki.id  # another task of the same bot joins
+    # the same error in the same shared code in another bot: its own issue, never merged
+    process_run(y1, {"bot": "BOT_Y", "user_id": "4520403", "task": "T1"}, shared_log("Genie.Common.IconLogin.Login"))
     ky = _ki_of(y1)
-    assert ky is not None and ky.id == ki.id and ky.other_bots == ["BOT_Y"]
+    assert ky is None or ky.id != ki.id
     with session_scope() as s:
-        assert "shared code" in s.scalar(select(Incident).where(Incident.run_id == y1)).ki_match
-    d = known_issues.get(ki.id, show_users=True)
-    assert "BOT_Y" in d["grouping"]["reason"] and {r["bot"] for r in d["by_task"]} == {"BOT_X", "BOT_Y"}
-    # another bot with the same message but its own code: not grouped, only suggested to L2
-    process_run(z1, {"bot": "BOT_Z", "user_id": "4520404", "task": "T"}, shared_log("Bot.Z.Login.SignIn"))
-    with session_scope() as s:
-        inc = s.scalar(select(Incident).where(Incident.run_id == z1))
-        assert inc.known_issue_id is None and inc.ki_suggest["ki_id"] == ki.id and "not in the same" in inc.ki_suggest["why"]
+        assert s.get(KnownIssue, ki.id).other_bots in (None, [])
 
 
 def test_add_me_tells_the_team_once_combined_and_a_fixed_ticket_answers_fix_ready(services, monkeypatch):

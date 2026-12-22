@@ -115,6 +115,16 @@ def sso_client_credentials(username: str) -> tuple[str, str]:
     return cid, sec
 
 
+def waiting_for_sign_in(s=None) -> bool:
+    """PSID mode login_user: until someone signs in to the console there are no credentials, so nothing may call
+    S3, Jira, Exchange or the AI platform yet (it would only log sign-in errors)."""
+    if s is None:
+        from genie_ai.config import get_settings
+
+        s = get_settings()
+    return s.genie_auth_psid_mode == "login_user" and bool(s.passkey_map()) and not current_psid(s)
+
+
 def refresh() -> None:
     from genie_ai.config import get_settings
 
