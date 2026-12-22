@@ -1,3 +1,4 @@
+import { fmt, fmtDate } from "../time";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Checkbox, Dropdown, Field, Input, MessageBar, MessageBarBody, Option, Textarea } from "@fluentui/react-components";
@@ -33,7 +34,7 @@ export function AnswerProof({ va }: { va: NonNullable<Detail["verified_answer"]>
       {va.proven > 0
         ? <Badge color="success">proven by {va.proven} successful rerun{va.proven > 1 ? "s" : ""}</Badge>
         : <Badge color="warning" appearance="tint">approved – not yet proven</Badge>}
-      <div className="muted">by {va.approved_by} · {new Date(va.approved_at).toLocaleDateString()} · used {va.hits}×{va.failed ? ` · ${va.failed} failed` : ""}</div>
+      <div className="muted">by {va.approved_by} · {fmtDate(va.approved_at)} · used {va.hits}×{va.failed ? ` · ${va.failed} failed` : ""}</div>
     </>
   );
 }
@@ -89,7 +90,7 @@ export function Decision({ detail }: { detail: Detail }) {
             <strong>{detail.review.verdict === "correct" ? "Correct" : "Wrong"}</strong>
             {detail.review.corrected_category ? ` → ${CATEGORY[detail.review.corrected_category as Category]?.label}` : ""}
             {detail.verified_answer ? " · answer saved for everyone" : ""} · by {detail.review.by}
-            {detail.review.at ? ` on ${new Date(detail.review.at).toLocaleString()}` : ""}
+            {detail.review.at ? ` on ${fmt(detail.review.at)}` : ""}
             {detail.review.note ? ` · “${detail.review.note}”` : ""}
           </MessageBarBody>
         </MessageBar>

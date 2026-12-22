@@ -1,3 +1,4 @@
+import { fmt } from "../time";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Input, MessageBar,
@@ -138,7 +139,7 @@ function SignoffItem({ s }: { s: SignoffRow }) {
       <span>
         {s.label} <span className="muted">· {s.owner}</span>
         {s.signed
-          ? <div className="muted">Signed by {s.signed_by} on {new Date(s.signed_at!).toLocaleString()}{s.note ? ` – ${s.note}` : ""} · <a href="#" onClick={(e) => { e.preventDefault(); undo.mutate(); }}>withdraw</a></div>
+          ? <div className="muted">Signed by {s.signed_by} on {fmt(s.signed_at)}{s.note ? ` – ${s.note}` : ""} · <a href="#" onClick={(e) => { e.preventDefault(); undo.mutate(); }}>withdraw</a></div>
           : <div className="row" style={{ marginTop: 4 }}>
               <Input size="small" placeholder="Note / evidence (optional)" value={note} onChange={(_, d) => setNote(d.value)} />
               <Button size="small" onClick={() => sign.mutate()} disabled={sign.isPending}>Sign</Button>

@@ -43,7 +43,7 @@ GenieGuard only watches, uploads and shows; every decision is made by Genie Puls
 
 ## Functional requirements
 
-Twenty-four requirements; FR-1 to FR-13, FR-20, FR-21, FR-22 and FR-23 are needed for the pilot.
+Twenty-five requirements; FR-1 to FR-13, FR-20, FR-21, FR-22 and FR-23 are needed for the pilot.
 
 ![GenieGuard in every scenario](images/genieguard-scenarios.png)
 
@@ -75,6 +75,7 @@ Every run passes through these five stages; a clean exit stops after stage 2, an
 | FR-18 | Attach a screenshot of the bot window on failure. It may show personal data, so it is sent only after Genie Pulse supports it; never sent to the AI. | MAY |
 | FR-19 | Upload the log during the run as well (for example every 60 seconds), so even a machine that is switched off leaves a trace. | MAY |
 | FR-22 | "Was this helpful?" Yes / No in the answer window. | MAY |
+| FR-24 | PC time zone: add the PC's UTC offset (`"utc_offset": "+05:30"`) or Windows/IANA zone name (`"tz"`) to `meta.json`, or send `started_at` / `ended_at` with the PC's own offset as shown above. Only if it is easy – without it Genie Pulse works the zone out from the last log line and the S3 upload time, or uses the bot's default zone. | MAY |
 
 ## Interface with Genie Pulse
 
@@ -135,13 +136,14 @@ Rules for every file:
   "last_step": "Saving to ICON",
   "write_step_reached": true,
   "started_at": "2027-01-12T09:01:02+00:00",
-  "ended_at": "2027-01-12T09:04:40+00:00"
+  "ended_at": "2027-01-12T09:04:40+00:00",
+  "utc_offset": "+00:00"
 }
 ```
 
 - `mode`: `attended` or `unattended`. `parent_run_id`: the failed run this run repeats, else null.
 - `failure_type`: `ERROR_EXIT` (non-zero exit or error line), `ERROR_LOOP` (the same error over and over), `HANG`, `CRASH`, `KILLED` (stopped by the user or GenieGuard).
-- Times in ISO 8601 with offset. All values are sent as found; Genie Pulse masks personal data before anything leaves the server.
+- Times in ISO 8601 with offset. `utc_offset` (optional, FR-24): the PC's offset from UTC, so L2 can see the time the user saw on their own PC. All values are sent as found; Genie Pulse masks personal data before anything leaves the server.
 
 ### status/\<run\_id>.json (Genie Pulse → GenieGuard)
 

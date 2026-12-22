@@ -1,3 +1,4 @@
+import { ago as timeAgo, fmtDay } from "../../time";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -33,11 +34,8 @@ const KPI_ICON: Record<string, JSX.Element> = {
 };
 const PREV: Record<string, string> = { "24h": "previous 24 h", "7d": "previous 7 days", "30d": "previous 30 days" };
 const STATUS_LABEL: Record<string, string> = { ok: "Healthy", warn: "Degraded", down: "Down", off: "Switched off", unknown: "Not checked", planned: "Planned" };
-const day = (d: string) => new Date(d + "T00:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric" });
-const ago = (t: string) => {
-  const m = Math.round((Date.now() - new Date(t).getTime()) / 60000);
-  return m < 60 ? `${m}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`;
-};
+const day = (d: string) => fmtDay(d, { weekday: "short", day: "numeric" });
+const ago = (t: string) => timeAgo(t);
 
 const PERIODS: [Period, string][] = [["24h", "Last 24 hours"], ["7d", "Last 7 days"], ["30d", "Last 30 days"]];
 type Period = "24h" | "7d" | "30d";

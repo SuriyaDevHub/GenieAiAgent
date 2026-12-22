@@ -1,3 +1,4 @@
+import { fmt } from "../time";
 import { useState } from "react";
 import { PlainCheck } from "./PlainText";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -44,7 +45,7 @@ export default function Outages() {
           {down.map((s) => (
             <div key={s.id} className="outage-line">
               <Badge color="danger">DOWN</Badge> <b>{s.data.name}</b>
-              <span className="muted"> since {new Date(s.outage!.opened_at).toLocaleString()} · {s.outage!.source === "manual" ? `declared by ${s.outage!.opened_by}` : `detected (${s.outage!.source})`}
+              <span className="muted"> since {fmt(s.outage!.opened_at)} · {s.outage!.source === "manual" ? `declared by ${s.outage!.opened_by}` : `detected (${s.outage!.source})`}
                 · {s.outage!.affected_runs} failed runs{s.outage!.eta ? ` · expected back ${s.outage!.eta}` : ""}</span>
               {s.outage!.user_message && <div className="quote">Users are told: “{s.outage!.user_message}”</div>}
               {s.can_declare && <div className="row" style={{ marginTop: 4 }}>
@@ -132,7 +133,7 @@ export default function Outages() {
           <thead><tr><th>#</th><th>System</th><th>State</th><th>How</th><th>Opened</th><th>Recovered</th><th className="n">Runs</th></tr></thead>
           <tbody>{q.data?.recent_outages.map((d) => (
             <tr key={d.id}><td>{d.id}</td><td>{d.system}</td><td>{d.state}</td><td>{d.source === "manual" ? `declared by ${d.opened_by}` : d.source}</td>
-              <td>{new Date(d.opened_at).toLocaleString()}</td><td>{d.recovered_at ? new Date(d.recovered_at).toLocaleString() : "–"}</td>
+              <td>{fmt(d.opened_at)}</td><td>{d.recovered_at ? fmt(d.recovered_at) : "–"}</td>
               <td className="n">{d.affected_runs}</td></tr>
           ))}</tbody>
         </table>

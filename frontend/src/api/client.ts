@@ -1,3 +1,4 @@
+import { activeZone } from "../time";
 // Thin typed wrapper over the FastAPI /api/v1 endpoints.
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -7,7 +8,7 @@ export class ApiError extends Error {
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   // X-Requested-With: the server refuses changes without it (CSRF protection for the session cookie)
-  const headers: Record<string, string> = { "X-Requested-With": "genie", ...(init.headers as Record<string, string>) };
+  const headers: Record<string, string> = { "X-Requested-With": "genie", "X-Genie-TZ": activeZone(), ...(init.headers as Record<string, string>) };
   if (init.body && !(init.body instanceof FormData)) headers["Content-Type"] = "application/json";
   const res = await fetch(`/api/v1${path}`, { ...init, headers, credentials: "same-origin" });
   if (res.status === 401 && !path.startsWith("/auth/")) window.dispatchEvent(new Event("genie:signed-out"));
@@ -31,7 +32,7 @@ export function downloadIncidentLog(id: number): Promise<void> {
 
 /** Save a file the API returns as an attachment, under the name the server gives. */
 export async function downloadFile(path: string, fallback: string): Promise<void> {
-  const res = await fetch(`/api/v1${path}`, { headers: { "X-Requested-With": "genie" }, credentials: "same-origin" });
+  const res = await fetch(`/api/v1${path}`, { headers: { "X-Requested-With": "genie", "X-Genie-TZ": activeZone() }, credentials: "same-origin" });
   if (res.status === 401) window.dispatchEvent(new Event("genie:signed-out"));
   if (!res.ok) {
     let msg = res.statusText;
@@ -219,7 +220,8 @@ export interface IncidentDetail extends IncidentSummary {
               notes: string[]; technical_summary: string;
               outcome?: { kind: string; completed: boolean; partial: boolean; errors: number; warnings: number } };
   run: { parent_run_id: string | null; bot_version: string; machine: string; exit_code: number | null;
-         last_step: string; write_step_reached: boolean; started_at: string; ended_at: string } | null;
+         last_step: string; write_step_reached: boolean; started_at: string; ended_at: string;
+         utc_offset_min?: number | null; tz_source?: string | null } | null;
 }
 
 export type Role = "viewer" | "admin" | "manager";

@@ -1,3 +1,4 @@
+import { activeZone, fmtDay } from "../../time";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Select } from "@fluentui/react-components";
@@ -19,7 +20,7 @@ export default function CostDaily() {
   const max = Math.max(0.0001, ...pts.map((p) => p.cost_usd));
   const slot = (W - L) / pts.length, bw = Math.min(24, slot * 0.6);
   const y = (v: number) => T + (H - T - B) * (1 - v / max);
-  const lbl = (d: string) => new Date(d + "T00:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  const lbl = (d: string) => fmtDay(d);
   const every = Math.ceil(pts.length / 10);
   const total = pts.reduce((a, p) => a + p.cost_usd, 0);
   return (
@@ -64,7 +65,7 @@ function fill(rows: M["cost"], days: number): M["cost"] {
   const by = new Map(rows.map((r) => [r.date, r]));
   const out: M["cost"] = [];
   for (let i = days - 1; i >= 0; i--) {
-    const d = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10);
+    const d = new Intl.DateTimeFormat("en-CA", { timeZone: activeZone() }).format(new Date(Date.now() - i * 86400000)); // YYYY-MM-DD in the chosen zone
     out.push(by.get(d) ?? { date: d, tokens: 0, cost_usd: 0, by_purpose: {} });
   }
   return out;

@@ -1,3 +1,4 @@
+import { When } from "../time";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 
@@ -14,7 +15,7 @@ export default function AuditPage() {
         <tbody>
           {q.data?.map((e) => (
             <tr key={e.id}>
-              <td>{new Date(e.at).toLocaleString()}</td><td>{e.actor}</td><td>{e.action}</td>
+              <td><When at={e.at} seconds /></td><td>{e.actor}</td><td>{e.action}</td>
               <td>{e.entity} {e.entity_id}</td><td className="mono">{JSON.stringify(e.details)}</td>
             </tr>
           ))}

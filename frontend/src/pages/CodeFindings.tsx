@@ -1,3 +1,4 @@
+import { fmt } from "../time";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -10,7 +11,7 @@ const ST: Record<CodeFinding["status"], { label: string; color: "warning" | "dan
   new: { label: "New", color: "warning" }, acknowledged: { label: "Acknowledged", color: "informative" },
   fixed: { label: "Fixed", color: "success" }, ignored: { label: "Ignored", color: "subtle" },
 };
-const when = (t: string) => new Date(t).toLocaleString();
+const when = (t: string) => fmt(t);
 
 type Kind = "code" | "data";
 const KIND: Record<Kind, { title: string; base: string; prefix: string; badge: JSX.Element }> = {

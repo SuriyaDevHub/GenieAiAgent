@@ -1,3 +1,4 @@
+import { fmt, pcTime, When } from "../time";
 import LogDownload from "./LogDownload";
 import { StageBadge } from "./StageBadge";
 import { ReactNode, useState } from "react";
@@ -74,8 +75,12 @@ export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { 
           </> : <Stat l="User" v={i.user_id ? <span className="mono">{i.user_id}</span> : "–"} />}
           <Stat l="Jira" v={jiraKey ? <JiraLink k={jiraKey} className="" /> : <span className="muted">none</span>} />
           <Stat l="Jira status" v={jiraStatus || "–"} />
-          <Stat l={k ? "First seen" : "Failed at"} v={fmt(k?.first_seen ?? i.created_at)} />
-          <Stat l="Last seen" v={fmt(k?.last_seen ?? i.created_at)} />
+          <Stat l={k ? "First seen" : "Failed at"} v={k ? <When at={k.first_seen} /> : <>
+            <When at={i.created_at} />
+            {pcTime(i.created_at, i.run?.utc_offset_min) && (
+              <div className="muted small" title={PC_TZ_HINT[i.run?.tz_source ?? ""] ?? ""}>on the user's PC: {pcTime(i.created_at, i.run?.utc_offset_min)}</div>)}
+          </>} />
+          <Stat l="Last seen" v={<When at={k?.last_seen ?? i.created_at} />} />
           <Stat l="AI cost" v={i.tokens ? `$${i.cost_usd.toFixed(4)}` : "none"} />
         </div>
         <Progress state={i.state} reviewed={!!i.review.verdict} />
@@ -221,7 +226,11 @@ export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { 
   );
 }
 
-const fmt = (iso?: string | null) => (iso ? new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) : "–");
+const PC_TZ_HINT: Record<string, string> = {
+  genieguard: "The time zone GenieGuard reported for this PC",
+  estimated: "Estimated from the last log line and the S3 upload time",
+  "bot default": "The bot's default time zone (Admin → Platform → Time zones)",
+};
 function Stat({ l, v }: { l: string; v: ReactNode }) {
   return <div className="stat"><span className="l">{l}</span><span className="v">{v}</span></div>;
 }
@@ -465,7 +474,7 @@ function L2SuggestionCard({ detail }: { detail: Detail }) {
           <ul className="small">{sug.checks.map((c, n) => <li key={n}><Masked text={c} /></li>)}</ul></>}
         {sug.based_on.length > 0 && <div className="muted small">Based on: {sug.based_on.map((k) => <span key={k}><JiraLink k={k} /> </span>)}</div>}
         <div className="row small muted" style={{ marginTop: 6 }}>
-          <span>{new Date(sug.at).toLocaleString()} · ${sug.cost_usd.toFixed(4)}</span>
+          <span>{fmt(sug.at)} · ${sug.cost_usd.toFixed(4)}</span>
           <Button size="small" appearance="subtle" disabled={m.isPending} onClick={() => m.mutate()}>
             {m.isPending ? "Asking…" : "Suggest again"}</Button>
         </div>

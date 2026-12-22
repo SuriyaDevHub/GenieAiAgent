@@ -162,6 +162,7 @@ def process_log(store: ObjectStore, obj, lk, base: str | None = None, simulated:
                                       why="a later run of the task worked")
             return "skipped"
         meta = {"bot": lk.bot, "task": lk.task, "user_id": lk.user_id, "started_at": lk.started_at, "mode": "unknown",
+                "uploaded_at": obj.modified.isoformat() if getattr(obj, "modified", None) else "",
                 "simulated": simulated}
         inc = process_run(run_id, meta, data, origin="log_fallback", source_key=obj.key, store=store)
         _mark(obj.key, "log", "done", obj.etag, run_id)

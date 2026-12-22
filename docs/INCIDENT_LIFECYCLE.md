@@ -366,3 +366,20 @@ GenieGuard checks per bot **and task** and never blocks a run: a task with an op
   cause* or *Not related*; this is a console note only (listed on both known issue pages) – nothing goes to Jira.
 - **Before the first console sign-in** (Genie Auth PSID = signed-in user) the service makes no outside calls: the
   S3 poller, the Jira/e-mail worker and the S3/Jira/e-mail/AI health checks wait, so the log has no sign-in errors.
+
+## Time zones (Dec 2026)
+
+- **Stored in UTC, always sent with the zone.** The local database used to drop the zone, so the console read UTC
+  times as local time (a run from a few minutes ago showed "6 h ago" in India). Every time now leaves the API as UTC.
+- **Top bar switch, next to the theme:** Auto (this PC), India (IST), UK (London), US Eastern, US Central, Hong Kong,
+  Singapore, UTC. Saved per person in the browser. Every time in the console follows it, with the zone shown
+  (`22 Dec 15:05 IST`). Hovering a time shows the same moment in IST, London, New York, Hong Kong and UTC.
+  "Per day" charts count days in the chosen zone.
+- **Team zone (default India):** Jira tickets and team e-mails show `22 Dec 2026 15:05 IST (09:35 UTC)`.
+  SLA business days are Monday–Friday in India time; a ticket raised Friday evening IST is due Monday.
+  Manager setting: Admin → Platform settings → Time zones (database, no .env change).
+- **The user's own PC time** is on the incident page ("on the user's PC: 22 Dec 10:35 (UTC+00:00)"), from:
+  1. GenieGuard (`utc_offset` / `tz` in `meta.json`, FR-24 – optional);
+  2. else the last log line's time compared with the S3 upload time (only real zone offsets, within 5 minutes);
+  3. else the bot's default zone (Admin → Platform settings → Time zones).
+- Log lines keep the times the PC wrote.

@@ -1,3 +1,4 @@
+import { fmt } from "../time";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, MessageBar, MessageBarBody } from "@fluentui/react-components";
@@ -118,7 +119,7 @@ export default function KbIndex() {
             {versions.data?.items.map((v) => (
               <tr key={v.version}>
                 <td>v{v.version} {v.is_active && <Badge color="success">active</Badge>}</td>
-                <td>{new Date(v.created_at).toLocaleString()} · {v.created_by}</td>
+                <td>{fmt(v.created_at)} · {v.created_by}</td>
                 <td>{v.model} ({v.provider})</td><td>{v.doc_count}</td><td>{v.tokens_used.toLocaleString()}</td>
                 <td>${v.cost_usd.toFixed(4)}</td>
                 <td>{v.snapshot === null ? <span className="muted">off</span>

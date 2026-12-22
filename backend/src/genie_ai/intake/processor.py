@@ -34,7 +34,8 @@ log = logging.getLogger(__name__)
 
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$")
 META_FIELDS = {"parent_run_id", "bot", "task", "bot_version", "user_id", "machine", "mode", "exit_code", "failure_type",
-               "last_step", "write_step_reached", "started_at", "ended_at", "simulated"}
+               "last_step", "write_step_reached", "started_at", "ended_at", "simulated",
+               "tz", "utc_offset", "uploaded_at"}  # tz / utc_offset: the PC's zone (GenieGuard FR-24)
 LOG_EXCERPT_LINES = 150
 EVIDENCE_LINES_BEFORE = 30
 
@@ -98,6 +99,42 @@ def _data_warning_note(outcome) -> dict | None:
     return {"count": len(before), "items": [{"message": m, "count": n} for m, n in top],
             "user_hint": f"Your input also had problems before the failure ({top[0][0]}) – please check the input "
                          "file or values, then run the task again."}
+
+_LOG_TS = [(re.compile(r"(\d{1,2}/\d{1,2}/\d{4} \d{1,2}:\d{2}:\d{2} [AP]M)"), "%m/%d/%Y %I:%M:%S %p"),
+           (re.compile(r"(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2})"), "%Y-%m-%d %H:%M:%S")]
+
+
+def _last_log_time(text: str) -> datetime | None:
+    for line in reversed(text.splitlines()[-400:]):
+        for rx, fmt in _LOG_TS:
+            m = rx.search(line[:40])
+            if m:
+                try:
+                    return datetime.strptime(m.group(1).replace("T", " "), fmt)
+                except ValueError:
+                    continue
+    return None
+
+
+def _pc_zone(meta: dict, text: str, bot: str) -> dict:
+    """The user's PC time zone: sent by GenieGuard (FR-24), else estimated from the last log line and the upload
+    time, else the bot's default zone (Admin → Platform). Used to show 'on the user's PC' times."""
+    from genie_ai import timezones
+
+    off = timezones.offset_minutes(_str(meta, "tz", 60) or _str(meta, "utc_offset", 20))
+    if off is not None:
+        return {"utc_offset_min": off, "tz_source": "genieguard"}
+    up = _str(meta, "uploaded_at", 40)
+    try:
+        uploaded = datetime.fromisoformat(up.replace("Z", "+00:00")) if up else datetime.now(UTC)
+    except ValueError:
+        uploaded = datetime.now(UTC)
+    off = timezones.estimate_offset(_last_log_time(text), uploaded)
+    if off is not None:
+        return {"utc_offset_min": off, "tz_source": "estimated"}
+    off = timezones.bot_offset(bot, uploaded)
+    return {"utc_offset_min": off, "tz_source": "bot default"} if off is not None else {}
+
 
 def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "guard", source_key: str = "",
                 store: ObjectStore | None = None, engine: TriageEngine | None = None) -> Incident:
@@ -248,7 +285,8 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
                   task=inp.task, bot_version=inp.bot_version, user_id=inp.user_id, machine=_str(meta, "machine", 100),
                   mode=inp.mode, exit_code=_int(meta.get("exit_code")), failure_type=failure_type,
                   last_step=inp.last_step, write_step_reached=inp.write_step_reached,
-                  started_at=_str(meta, "started_at", 40), ended_at=_str(meta, "ended_at", 40), source_key=source_key))
+                  started_at=_str(meta, "started_at", 40), ended_at=_str(meta, "ended_at", 40), source_key=source_key,
+                  **_pc_zone(meta, masked.text, inp.bot)))
         s.flush()
         inc = Incident(run_id=run_id, bot=inp.bot, task=inp.task, signature=inp.signature, exception_type=inp.exception_type,
                        error_message=inp.message[:4000], category=decision.category, source=decision.source,

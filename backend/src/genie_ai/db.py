@@ -24,8 +24,29 @@ from sqlalchemy import (
     create_engine,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+from sqlalchemy.types import TypeDecorator
 
 from genie_ai.config import get_settings
+
+
+class UTCDateTime(TypeDecorator):
+    """A time stored in UTC that always comes back with its zone. SQLite drops the zone, so a time read back looked
+    like local time and the console showed it hours off (e.g. "6 h ago" in India for a run just now)."""
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if isinstance(value, datetime) and value.tzinfo is not None:
+            value = value.astimezone(UTC)
+            if dialect.name == "sqlite":
+                value = value.replace(tzinfo=None)
+        return value
+
+    def process_result_value(self, value, dialect):
+        if isinstance(value, datetime):
+            return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+        return value
 
 
 def utcnow() -> datetime:
@@ -43,7 +64,7 @@ class KbImport(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     filename: Mapped[str] = mapped_column(String(255))
-    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    uploaded_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
     uploaded_by: Mapped[str] = mapped_column(String(100))
     row_count: Mapped[int] = mapped_column(Integer, default=0)
     columns: Mapped[list] = mapped_column(JSON, default=list)
@@ -90,7 +111,7 @@ class KbDocument(Base):
     group_key: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
     review_status: Mapped[str | None] = mapped_column(String(20), nullable=True)  # pending | approved | rejected
     reviewed_by: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     ai: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # last AI extraction result (masked)
     user_text: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # L2's "What to tell the user": {message, steps}
     problem_group: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)  # KbGroup.id (2+ similar tickets)
@@ -119,9 +140,9 @@ class KbGroup(Base):
     card_doc_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     new_members: Mapped[int] = mapped_column(Integer, default=0)  # joined after approval – worth a look
     approved_by: Mapped[str] = mapped_column(String(100), default="")
-    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class KbArticle(Base):
@@ -161,10 +182,10 @@ class KbArticle(Base):
     version: Mapped[int] = mapped_column(Integer, default=1)
     card_doc_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     published_by: Mapped[str] = mapped_column(String(100), default="")
-    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    published_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class KbMember(Base):
@@ -178,7 +199,7 @@ class KbMember(Base):
     how: Mapped[str] = mapped_column(String(200), default="")  # "Jira duplicate link", "similar 0.91 (problem 0.94 …)"
     score: Mapped[float] = mapped_column(Float, default=0.0)
     added_by: Mapped[str] = mapped_column(String(100), default="genie-ai")
-    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    added_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class KbPairLabel(Base):
@@ -194,7 +215,7 @@ class KbPairLabel(Base):
     label: Mapped[str] = mapped_column(String(10))  # same | different
     source: Mapped[str] = mapped_column(String(20), default="l2")  # l2 | split | merge
     by: Mapped[str] = mapped_column(String(100), default="")
-    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class EmbeddingCache(Base):
@@ -206,14 +227,14 @@ class EmbeddingCache(Base):
     text_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     dimensions: Mapped[int] = mapped_column(Integer)
     vector: Mapped[bytes] = mapped_column(LargeBinary)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class IndexVersion(Base):
     __tablename__ = "index_versions"
 
     version: Mapped[int] = mapped_column(Integer, primary_key=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
     created_by: Mapped[str] = mapped_column(String(100))
     provider: Mapped[str] = mapped_column(String(50))
     model: Mapped[str] = mapped_column(String(100))
@@ -237,8 +258,8 @@ class Job(Base):
     message: Mapped[str] = mapped_column(Text, default="")
     result: Mapped[dict] = mapped_column(JSON, default=dict)
     created_by: Mapped[str] = mapped_column(String(100))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
 
 class Run(Base):
@@ -265,7 +286,10 @@ class Run(Base):
     started_at: Mapped[str] = mapped_column(String(40), default="")
     ended_at: Mapped[str] = mapped_column(String(40), default="")
     source_key: Mapped[str] = mapped_column(String(500), default="")
-    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    received_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
+    # the user's PC clock: minutes east of UTC, and how it is known (genieguard | estimated | bot default)
+    utc_offset_min: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tz_source: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
 
 SIM_CLEARED_REASON = "Simulated test data cleared"  # closed by the workbench's Clear; never counted as real history
@@ -307,15 +331,15 @@ class Incident(Base):
     outcome: Mapped[dict] = mapped_column(JSON, default=dict)
     # human review (Prod Support): was the category right?
     reviewed_by: Mapped[str] = mapped_column(String(100), default="")
-    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     review_verdict: Mapped[str] = mapped_column(String(20), default="")  # correct | wrong
     corrected_category: Mapped[str] = mapped_column(String(30), default="")
     review_note: Mapped[str] = mapped_column(Text, default="")
     closed_reason: Mapped[str] = mapped_column(String(200), default="")
-    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    wait_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # fix released at
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    closed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    wait_from: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)  # fix released at
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class WorkClaim(Base):
@@ -325,7 +349,7 @@ class WorkClaim(Base):
 
     key: Mapped[str] = mapped_column(String(80), primary_key=True)  # e.g. ki:3, inc:12, ticket:GIAT-7
     user: Mapped[str] = mapped_column(String(100))
-    claimed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    claimed_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 INCIDENT_STATES = ("DIAGNOSED", "AWAITING_RERUN", "RESOLVED", "FIX_FAILED", "TICKET_REQUESTED", "TICKET_RAISED", "TICKET_RESOLVED",
@@ -346,15 +370,15 @@ class CodeFinding(Base):
     # code = [WARNING] code issue (for developers) | data = [WARNING] [DATA] input problem the bot carried on with
     kind: Mapped[str | None] = mapped_column(String(10), nullable=True, default="code", index=True)
     occurrences: Mapped[int] = mapped_column(Integer, default=0)
-    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    first_seen: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    last_seen: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
     l2_cause: Mapped[str] = mapped_column(Text, default="")  # masked
     l2_fix: Mapped[str] = mapped_column(Text, default="")  # masked
     fixed_in: Mapped[str] = mapped_column(String(50), default="")
     jira_key: Mapped[str] = mapped_column(String(50), default="")
     kb_doc_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     updated_by: Mapped[str] = mapped_column(String(100), default="")
-    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     ai_suggestion: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # on request by L2 – advice, never a fix
     # pasted-code fix suggestion (Phase 1): the AI answer + a fingerprint of the code – never the code itself
     code_fix: Mapped[dict | None] = mapped_column(JSON, nullable=True)
@@ -374,7 +398,7 @@ class CodeFindingHit(Base):
     user_id: Mapped[str] = mapped_column(String(100), default="")
     incident_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # the user incident of the same run
     count: Mapped[int] = mapped_column(Integer, default=1)
-    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class KnownIssue(Base):
@@ -399,18 +423,18 @@ class KnownIssue(Base):
     workaround: Mapped[str] = mapped_column(Text, default="")  # masked; shown to every affected user
     l2_note: Mapped[str] = mapped_column(Text, default="")
     regression: Mapped[bool] = mapped_column(Boolean, default=False)
-    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    first_seen: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    last_seen: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
     created_by: Mapped[str] = mapped_column(String(100), default="system")
     confirmed_by: Mapped[str] = mapped_column(String(100), default="")
-    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    last_digest_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    confirmed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    last_digest_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     jira_attempts: Mapped[int] = mapped_column(Integer, default=0)
     fix_text: Mapped[str | None] = mapped_column(Text, nullable=True)  # masked "Resolution description" from Jira
     jira_resolution: Mapped[str | None] = mapped_column(String(100), nullable=True)  # Fixed, Done, Won't Do …
     previous_keys: Mapped[list | None] = mapped_column(JSON, nullable=True)  # earlier tickets (regressions)
-    fix_closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # verified
+    fix_closed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)  # verified
     # In Testing round (L2 put the ticket in "In Testing"): {"round", "started_at", "reminded_at", "ready_at",
     # "overdue_at", "failed": {user_id: iso time}} – the service never moves the ticket to Done itself
     testing: Mapped[dict | None] = mapped_column(JSON, nullable=True)
@@ -446,13 +470,13 @@ class TicketRequest(Base):
     # | rejected | failed (Jira kept refusing – retry from the console)
     status: Mapped[str] = mapped_column(String(20), default="pending")
     jira_key: Mapped[str] = mapped_column(String(50), default="")
-    team_told_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # Add me → team
+    team_told_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)  # Add me → team
     jira_attempts: Mapped[int] = mapped_column(Integer, default=0)
     jira_error: Mapped[str] = mapped_column(Text, default="")
     handled_by: Mapped[str] = mapped_column(String(100), default="")
     note: Mapped[str] = mapped_column(Text, default="")
-    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    submitted_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class JiraTicket(Base):
@@ -471,15 +495,15 @@ class JiraTicket(Base):
     assignee: Mapped[str] = mapped_column(String(200), default="")
     occurrences: Mapped[int] = mapped_column(Integer, default=1)
     created_by_service: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # to spot reopens
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    synced_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    done_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)  # to spot reopens
     # SLA: first time L2 picked it up (assignee set or status moved off "To do"), and the last status change
-    picked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    status_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    picked_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    status_changed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     layout: Mapped[str] = mapped_column(String(10), default="")  # "v2" = standard Genie layout (refreshed by us)
     desc_dirty: Mapped[bool] = mapped_column(Boolean, default=False)  # new incidents since the last refresh
-    desc_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    desc_updated_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
 
 class Notification(Base):
@@ -501,8 +525,8 @@ class Notification(Base):
     # queued | sent | logged (provider=log) | skipped (nobody to send to) | suppressed (allow-list) | failed
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
-    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
+    sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
 
 class DirectoryEntry(Base):
@@ -515,7 +539,7 @@ class DirectoryEntry(Base):
     display_name: Mapped[str] = mapped_column(String(200), default="")
     found: Mapped[bool] = mapped_column(Boolean, default=False)
     source: Mapped[str] = mapped_column(String(20), default="")
-    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    fetched_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class SystemDef(Base):
@@ -528,7 +552,7 @@ class SystemDef(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
     updated_by: Mapped[str] = mapped_column(String(100), default="system")
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class RuleDef(Base):
@@ -542,7 +566,7 @@ class RuleDef(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
     updated_by: Mapped[str] = mapped_column(String(100), default="system")
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class KnowledgeVersion(Base):
@@ -558,7 +582,7 @@ class KnowledgeVersion(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     action: Mapped[str] = mapped_column(String(20), default="saved")  # seeded | created | saved | disabled | restored
     changed_by: Mapped[str] = mapped_column(String(100), default="system")
-    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class ControlSetting(Base):
@@ -569,7 +593,7 @@ class ControlSetting(Base):
     key: Mapped[str] = mapped_column(String(50), primary_key=True)
     value: Mapped[dict] = mapped_column(JSON)  # {"v": <value>}
     updated_by: Mapped[str] = mapped_column(String(100), default="")
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class Signoff(Base):
@@ -580,7 +604,7 @@ class Signoff(Base):
     key: Mapped[str] = mapped_column(String(50), primary_key=True)
     signed_by: Mapped[str] = mapped_column(String(100))
     note: Mapped[str] = mapped_column(Text, default="")
-    signed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    signed_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class VerifiedAnswer(Base):
@@ -592,7 +616,7 @@ class VerifiedAnswer(Base):
     bot: Mapped[str] = mapped_column(String(100), default="")
     answer: Mapped[dict] = mapped_column(JSON)  # category, title, message, user_steps, rerun_safe
     approved_by: Mapped[str] = mapped_column(String(100))
-    approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    approved_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
     hit_count: Mapped[int] = mapped_column(Integer, default=0)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     proven_count: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)  # reruns that succeeded with it
@@ -619,10 +643,10 @@ class AiSuggestion(Base):
     incident_ids: Mapped[list] = mapped_column(JSON, default=list)
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)  # pending | approved | rejected
     decided_by: Mapped[str] = mapped_column(String(100), default="")
-    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     note: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class GlossaryEntry(Base):
@@ -638,7 +662,7 @@ class GlossaryEntry(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     used_count: Mapped[int] = mapped_column(Integer, default=0)
     updated_by: Mapped[str] = mapped_column(String(100), default="")
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class DependencyIncident(Base):
@@ -648,8 +672,8 @@ class DependencyIncident(Base):
     dependency_id: Mapped[str] = mapped_column(String(100), index=True)
     state: Mapped[str] = mapped_column(String(20), default="OPEN", index=True)  # SUSPECTED | OPEN | RECOVERED
     source: Mapped[str] = mapped_column(String(20))  # log | correlation | manual | probe
-    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    recovered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    opened_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    recovered_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     affected_runs: Mapped[int] = mapped_column(Integer, default=0)
     note: Mapped[str] = mapped_column(Text, default="")
     opened_by: Mapped[str] = mapped_column(String(100), default="system")
@@ -661,7 +685,7 @@ class TokenUsage(Base):
     __tablename__ = "token_usage"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
     purpose: Mapped[str] = mapped_column(String(30))  # diagnosis | embedding_query | embedding_index
     model: Mapped[str] = mapped_column(String(100))
     incident_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -682,7 +706,7 @@ class IntakeObject(Base):
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     run_id: Mapped[str] = mapped_column(String(64), default="")
     error: Mapped[str] = mapped_column(Text, default="")
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class UserSession(Base):
@@ -695,9 +719,9 @@ class UserSession(Base):
     user_id: Mapped[str] = mapped_column(String(100), index=True)
     display_name: Mapped[str] = mapped_column(String(200), default="")
     role: Mapped[str] = mapped_column(String(20))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    last_seen: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
     revoked: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
@@ -707,7 +731,7 @@ class AuditLog(Base):
     __tablename__ = "audit_log"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
     actor: Mapped[str] = mapped_column(String(100))
     action: Mapped[str] = mapped_column(String(100))
     entity: Mapped[str] = mapped_column(String(50))
@@ -735,8 +759,8 @@ class BotTask(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)  # False = its logs are not triaged
     write_step_markers: Mapped[list | None] = mapped_column(JSON, nullable=True)  # None = the global list
     notes: Mapped[str] = mapped_column(String(500), default="")
-    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    first_seen: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    last_seen: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
     runs: Mapped[int] = mapped_column(Integer, default=0)
 
 
@@ -747,7 +771,7 @@ class AiCall(Base):
     __tablename__ = "ai_calls"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
     purpose: Mapped[str] = mapped_column(String(30), index=True)  # diagnosis | l2_suggestion | kb_fix
     model: Mapped[str] = mapped_column(String(100), default="")
     run_id: Mapped[str] = mapped_column(String(64), default="", index=True)
@@ -771,7 +795,7 @@ class HealthSample(Base):
     __tablename__ = "health_samples"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
     kind: Mapped[str] = mapped_column(String(20))  # component | dependency
     name: Mapped[str] = mapped_column(String(50), index=True)
     status: Mapped[str] = mapped_column(String(10))  # ok | warn | down | off

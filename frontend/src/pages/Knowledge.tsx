@@ -1,3 +1,4 @@
+import { fmt } from "../time";
 // Knowledge: one article per problem, built from Jira tickets. Overview · Review · Articles · Ask · Sources.
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -68,7 +69,7 @@ export function KbOverview() {
   const o = ov.data;
   if (!o) return <div className="card"><ErrorBar error={ov.error} />{!ov.error && <p className="muted">Loading…</p>}</div>;
   const steps: [string, string, string][] = [
-    ["Jira tickets", String(o.tickets), o.last_sync ? `last sync ${o.last_sync.slice(0, 16).replace("T", " ")}` : "not synced yet"],
+    ["Jira tickets", String(o.tickets), o.last_sync ? `last sync ${fmt(o.last_sync)}` : "not synced yet"],
     ["Read", `${o.ai_extracted} by AI`, `${o.tickets - o.ai_extracted} by rules only`],
     ["Grouped", `${o.articles} articles`, `${o.multi_ticket} with 2+ tickets · ${o.exact_duplicates} exact duplicates`],
     ["L2 review", `${o.to_review} to review`, `${o.needs_check} to check grouping · ${o.gaps} gaps`],
@@ -376,7 +377,7 @@ function ArticleView({ id, onGone, onOpen }: { id: number; onGone: () => void; o
         <div className="card">
           <div className="card-head"><h2>History</h2></div>
           <ul className="small versions">{a.versions.map((v) => (
-            <li key={v.version}>v{v.version} · {v.action} · {v.by} · {v.at?.slice(0, 16).replace("T", " ")}
+            <li key={v.version}>v{v.version} · {v.action} · {v.by} · {fmt(v.at)}
               {canAct && v.version !== a.version && <Button size="small" appearance="subtle" disabled={busy} onClick={() => restore.mutate(v.version)}>Restore</Button>}</li>))}</ul>
         </div>
       </aside>
@@ -521,7 +522,7 @@ function JiraSync() {
         const last = (j.history ?? []).slice(-1)[0];
         return (
           <li key={i.id}>
-            <strong>{i.filename}</strong> <span className="muted small">{i.row_count} tickets · last sync {j.last_sync ? String(j.last_sync).slice(0, 16).replace("T", " ") : "never"}
+            <strong>{i.filename}</strong> <span className="muted small">{i.row_count} tickets · last sync {j.last_sync ? fmt(j.last_sync) : "never"}
               {last ? ` · ${last.read} read, ${last.new} new, ${last.changed} changed` : ""}</span>
             <div className="row">
               <Button size="small" appearance="primary" disabled={running || sync.isPending} onClick={() => sync.mutate({ id: i.id, full: false })}>Sync now</Button>

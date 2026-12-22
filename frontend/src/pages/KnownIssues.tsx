@@ -1,3 +1,4 @@
+import { fmt } from "../time";
 import LogDownload from "./LogDownload";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -26,7 +27,7 @@ export const KI_STATUS: Record<KnownIssueStatus, { label: string; color: "warnin
   reruns_ok: { label: "All reruns passed – move to Done", color: "success" },
 };
 const MATCH: Record<string, string> = { rule: "same known-error rule", error: "same error", similar: "similar error" };
-const ago = (t: string) => new Date(t).toLocaleString();
+const ago = (t: string) => fmt(t);
 
 /** List of known issues: one row (and one Jira ticket) per root cause. */
 export default function KnownIssues() {
@@ -673,7 +674,7 @@ function WhyGrouped({ k }: { k: KnownIssueDetail }) {
           {k.by_task!.map((r) => <tr key={`${r.bot}/${r.task}`}>
             <td>{r.bot || "–"}</td><td>{r.task || "–"}</td>
             <td title={r.users.join(", ")}>{r.user_count}</td><td>{r.runs}</td>
-            <td className="nowrap">{new Date(r.first).toLocaleString()}</td><td className="nowrap">{new Date(r.last).toLocaleString()}</td>
+            <td className="nowrap">{fmt(r.first)}</td><td className="nowrap">{fmt(r.last)}</td>
           </tr>)}
           {k.by_task!.length > 1 && <tr><th>Total</th><th>{k.by_task!.length} tasks</th><th>{k.users}</th><th>{k.runs}</th><td /><td /></tr>}
         </tbody></table></div>

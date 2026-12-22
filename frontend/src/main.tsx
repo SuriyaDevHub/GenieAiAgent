@@ -5,6 +5,7 @@ import { BrowserRouter } from "react-router-dom";
 import App from "./App";
 import "./styles.css";
 import { ThemeRoot } from "./theme";
+import { ZoneRoot } from "./time";
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } } });
 
@@ -13,7 +14,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
     <ThemeRoot>
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
-          <App />
+          <ZoneRoot><App /></ZoneRoot>
         </BrowserRouter>
       </QueryClientProvider>
     </ThemeRoot>

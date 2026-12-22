@@ -1,3 +1,4 @@
+import { fmt } from "../time";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -157,7 +158,7 @@ export default function FetchLogs() {
               {j.state === "running" ? `processing ${j.done} / ${j.total}` : j.state === "finished" ? `finished – ${j.total} log(s)` : "stopped"}</Badge>
           </div>
           {j.state === "running" && <ProgressBar value={j.total ? (j.done ?? 0) / j.total : 0} />}
-          <p className="muted">{j.date_from} → {j.date_to} · started {j.started_at ? new Date(j.started_at).toLocaleString() : ""} by {j.actor}
+          <p className="muted">{j.date_from} → {j.date_to} · started {j.started_at ? fmt(j.started_at) : ""} by {j.actor}
             {j.remaining_after ? ` · ${j.remaining_after} more new log(s) left – click Process again` : ""}</p>
           {j.error && <ErrorBar error={j.error} />}
           <table className="t">
@@ -207,7 +208,7 @@ function Mailbox() {
             <span className="muted">{i.backend === "s3" ? (i.bucket ? "service bucket incidents/" : "no service bucket – skipped") : "local folder (dev)"}</span>
             <Button size="small" onClick={() => poll.mutate()} disabled={poll.isPending}>Poll now</Button>
           </div>
-          <p className="muted">Last poll: {i.last_poll ? new Date(i.last_poll).toLocaleString() : "never"}</p>
+          <p className="muted">Last poll: {i.last_poll ? fmt(i.last_poll) : "never"}</p>
           {i.last_error && <ErrorBar error={i.last_error} />}
           {i.recent_failures.length > 0 && (
             <table className="t"><thead><tr><th>Item</th><th>Attempts</th><th>Error</th></tr></thead>

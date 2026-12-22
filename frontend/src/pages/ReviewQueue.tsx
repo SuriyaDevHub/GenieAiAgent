@@ -1,3 +1,4 @@
+import { When } from "../time";
 import { useState } from "react";
 import { StageBadge } from "./StageBadge";
 import { useSearchParams } from "react-router-dom";
@@ -71,7 +72,7 @@ export default function ReviewQueue() {
           {q.data?.items.map((i) => (
             <tr key={i.id}>
               <td><Link to={`/incidents/${i.id}`}>{i.id}</Link></td>
-              <td>{new Date(i.created_at).toLocaleString()}<div className="muted">{i.origin} · {i.mode}</div></td>
+              <td><When at={i.created_at} /><div className="muted">{i.origin} · {i.mode}</div></td>
               <td>{i.bot || "–"}</td>
               <td><Badge color={CATEGORY[i.category].color}>{CATEGORY[i.category].label}</Badge></td>
               <td><Link to={`/incidents/${i.id}`}>{i.title}</Link><div className="muted mono">{i.exception_type}</div></td>

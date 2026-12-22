@@ -16,6 +16,8 @@ export default function TicketsSla() {
   const qc = useQueryClient();
   const isManager = useCan("manager");
   const [days, setDays] = useState(30);
+  const tz = useQuery({ queryKey: ["time-zones"], queryFn: () => api.get<{ team: string; choices: Record<string, string> }>("/pulse/time-zones") });
+  const teamZone = tz.data ? tz.data.choices[tz.data.team] ?? tz.data.team : "India (IST)";
   const q = useQuery({ queryKey: ["pulse-sla", days], queryFn: () => api.get<SlaBoard>(`/pulse/sla?days=${days}`), refetchInterval: 60000 });
   const [edit, setEdit] = useState<SlaTargets | null>(null);
   useEffect(() => { if (q.data && !edit) setEdit(q.data.targets); }, [q.data, edit]);
@@ -36,7 +38,7 @@ export default function TicketsSla() {
       </div>
       <div className="card">
         <div className="card-head"><h2>Targets</h2></div>
-        {tg && <p>Pick up within <b>{tg.pickup_hours} h</b> (assign it, or move it off "To do") · close or update within <b>{tg.update_business_days} business day{tg.update_business_days > 1 ? "s" : ""}</b> (a status change or Done) · "at risk" after {tg.at_risk_pct}% of the time.</p>}
+        {tg && <p>Pick up within <b>{tg.pickup_hours} h</b> (assign it, or move it off "To do") · close or update within <b>{tg.update_business_days} business day{tg.update_business_days > 1 ? "s" : ""}</b> (a status change or Done) · "at risk" after {tg.at_risk_pct}% of the time. Business days are Monday–Friday in the team zone ({teamZone}).</p>}
         <p className="muted">Business days are Monday–Friday (UTC); public holidays are not known to the service. Times are seen at the Jira sync, so they can be up to 5 minutes late.</p>
         {isManager && edit && (
           <div className="row filters">

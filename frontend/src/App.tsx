@@ -34,6 +34,7 @@ import { CommandPalette, PaletteEntry } from "./pages/Palette";
 import { HelpPanel } from "./pages/HelpPanel";
 import { SectionHeader, SubPage } from "./pages/Section";
 import { ThemeChoice, useTheme } from "./theme";
+import { clockIn, useZone, zoneAbbr, ZONES } from "./time";
 import CommandCentre from "./pages/pulse/CommandCentre";
 import Health, { HealthOverview } from "./pages/pulse/Health";
 import TicketsSla from "./pages/pulse/TicketsSla";
@@ -44,7 +45,7 @@ import Platform from "./pages/pulse/Platform";
 import { HealthSnap } from "./api/pulse";
 import { Alert20Regular, ArrowDownload24Regular, BookDatabase24Regular, ChevronDown16Regular, DocumentBulletList24Regular, Home24Regular,
   Navigation24Regular, Search20Regular, Settings24Regular, TaskListLtr24Regular, Warning24Regular,
-  HeartPulse24Regular, TicketDiagonal24Regular, WeatherMoon20Regular, WeatherSunny20Regular, QuestionCircle20Regular, DataBarVertical24Regular, Lightbulb24Regular } from "@fluentui/react-icons";
+  HeartPulse24Regular, TicketDiagonal24Regular, WeatherMoon20Regular, WeatherSunny20Regular, Globe20Regular, QuestionCircle20Regular, DataBarVertical24Regular, Lightbulb24Regular } from "@fluentui/react-icons";
 
 // The console's sections, grouped in three workspaces; each section holds a few tabs. Minimum roles match the server
 // (genie_ai/auth.py). Tab paths are kept from earlier versions (bookmarks, e-mail links); a section is active when one of its tabs is.
@@ -196,6 +197,7 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
             </PopoverSurface>
           </Popover>
           <button className="icon-btn help-btn" aria-label="Help" title="Help: what is this page, where do I…" onClick={() => setHelp(!help)}><QuestionCircle20Regular /></button>
+          <ZoneButton />
           <ThemeButton />
           <Menu positioning="below-end">
             <MenuTrigger disableButtonEnhancement>
@@ -305,6 +307,28 @@ function ThemeButton() {
   return (
     <button className="icon-btn theme-btn" aria-label={t.dark ? "Switch to light theme" : "Switch to dark theme"} title={t.dark ? "Light theme" : "Dark theme"}
       onClick={() => t.set(t.dark ? "light" : "dark")}>{t.dark ? <WeatherSunny20Regular /> : <WeatherMoon20Regular />}</button>
+  );
+}
+/** Time zone: Auto (this PC), India, UK, US, Hong Kong, Singapore, UTC – every time in the console follows it. */
+function ZoneButton() {
+  const z = useZone();
+  const now = new Date();
+  return (
+    <Menu positioning="below-end">
+      <MenuTrigger disableButtonEnhancement>
+        <button className="icon-btn zone-btn" aria-label={`Time zone: ${z.zone}. Change`} title={`Times shown in ${z.zone}${z.choice === "auto" ? " (this PC)" : ""}`}>
+          <Globe20Regular /><span className="zone-abbr">{zoneAbbr(now)}</span>
+        </button>
+      </MenuTrigger>
+      <MenuPopover><MenuList>
+        <MenuItem disabled>Show times in</MenuItem>
+        {ZONES.map(([v, l]) => (
+          <MenuItem key={v} onClick={() => z.set(v)}>
+            {z.choice === v ? "✓ " : ""}{l}{` · ${clockIn(v === "auto" ? undefined : v)}`}
+          </MenuItem>
+        ))}
+      </MenuList></MenuPopover>
+    </Menu>
   );
 }
 function ThemeMenuItems() {

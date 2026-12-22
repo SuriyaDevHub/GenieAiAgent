@@ -65,7 +65,7 @@ def test_sla_pickup_and_business_day():
     fri = datetime(2026, 12, 11, 15, 0, tzinfo=UTC)  # Friday → due Monday 15:00
     assert sla.add_business_days(fri, 1) == datetime(2026, 12, 14, 15, 0, tzinfo=UTC)
     sat = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)  # Saturday → clock starts Monday 00:00 → due Tuesday 00:00
-    assert sla.add_business_days(sat, 1) == datetime(2026, 12, 15, 0, 0, tzinfo=UTC)
+    assert sla.add_business_days(sat, 1) == datetime(2026, 12, 14, 18, 30, tzinfo=UTC)  # Tue 00:00 IST: weekend → Mon 00:00 IST + 1 day
     t = JiraTicket(key="PUL-1", created_at=fri, status_category="new", status="To Do")
     now = fri + timedelta(hours=3)
     e = sla.evaluate(t, tg, now)

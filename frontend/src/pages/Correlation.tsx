@@ -1,3 +1,4 @@
+import { fmt } from "../time";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,7 +17,7 @@ interface Sug { a: Ki; b: Ki; why: string; strength: string; decision: string; d
 interface Data { days: number; runs: number; errors: Err[]; heat: Heat[]; shared_code: Shared[]; bursts: Burst[]; suggestions: Sug[];
   timeline: Ki[]; legacy_cross_bot: Ki[]; bots: string[] }
 
-const when = (s: string | null) => (s ? new Date(s).toLocaleString(undefined, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "–");
+const when = (s: string | null) => fmt(s);
 const KiRef = ({ k }: { k: Ki }) => (
   <span className="ki-ref"><Link to={`/incidents/known/${k.id}`}>KI-{k.id}</Link> <span className="muted small">{k.bot}</span>
     {k.jira_key && <> · <JiraLink k={k.jira_key} /></>}</span>);

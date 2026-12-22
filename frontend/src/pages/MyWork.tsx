@@ -1,3 +1,4 @@
+import { ago as timeAgo, toDate } from "../time";
 import { useMemo, useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -15,14 +16,10 @@ export interface WorkList {
   items: WorkItem[]; counts: Record<string, number>; urgent: number; mine: number; total: number; groups: Record<string, string>;
 }
 
-const ago = (iso: string | null) => {
-  if (!iso) return "";
-  const h = (Date.now() - new Date(iso).getTime()) / 3.6e6;
-  return h < 1 ? `${Math.max(1, Math.round(h * 60))} min ago` : h < 48 ? `${Math.round(h)} h ago` : `${Math.round(h / 24)} days ago`;
-};
+const ago = (iso: string | null) => (iso ? timeAgo(iso) : "");
 const dueText = (iso: string | null) => {
   if (!iso) return "";
-  const h = (new Date(iso).getTime() - Date.now()) / 3.6e6;
+  const h = ((toDate(iso)?.getTime() ?? Date.now()) - Date.now()) / 3.6e6;
   return h < 0 ? `overdue by ${h > -48 ? `${Math.round(-h)} h` : `${Math.round(-h / 24)} days`}` : `due in ${h < 48 ? `${Math.max(1, Math.round(h))} h` : `${Math.round(h / 24)} days`}`;
 };
 
@@ -72,7 +69,7 @@ export default function MyWork() {
               <div className="work-tags">
                 {i.urgent && <span className="tag urgent">Urgent</span>}
                 <span className={`tag g-${i.group}`}>{i.group_label}</span>
-                {i.due && <span className={`tag ${new Date(i.due).getTime() < Date.now() ? "late" : "soon"}`}>{dueText(i.due)}</span>}
+                {i.due && <span className={`tag ${(toDate(i.due)?.getTime() ?? 0) < Date.now() ? "late" : "soon"}`}>{dueText(i.due)}</span>}
                 {i.since && <span className="muted small">{ago(i.since)}</span>}
               </div>
               <NavLink to={i.to} className="work-title">{i.title}</NavLink>

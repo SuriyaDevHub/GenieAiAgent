@@ -201,7 +201,8 @@ def get_incident(incident_id: int, user: User = Depends(current_user)) -> dict:
                    run={"parent_run_id": r.parent_run_id, "bot_version": r.bot_version, "machine": r.machine,
                         "exit_code": r.exit_code, "last_step": r.last_step,
                         "write_step_reached": r.write_step_reached, "started_at": r.started_at,
-                        "ended_at": r.ended_at} if r else None,
+                        "ended_at": r.ended_at, "utc_offset_min": r.utc_offset_min, "tz_source": r.tz_source}
+                       if r else None,
                    verified_answer=_answer_info(s.get(VerifiedAnswer, i.signature) if i.signature else None),
                    closed_at=i.closed_at,
                    outcome=i.outcome or None, review={"by": i.reviewed_by, "at": i.reviewed_at, "verdict": i.review_verdict,

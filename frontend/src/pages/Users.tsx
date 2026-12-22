@@ -1,3 +1,4 @@
+import { ago as timeAgo, fmt, toDate } from "../time";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, MessageBar, MessageBarBody } from "@fluentui/react-components";
 import { api, Role } from "../api/client";
@@ -14,10 +15,9 @@ const ROLE_COLOR: Record<Role, "brand" | "informative" | "subtle"> = { manager: 
 const EVENT_COLOR: Record<string, "success" | "danger" | "subtle" | "warning"> = {
   "auth.login": "success", "auth.denied": "danger", "auth.logout": "subtle", "auth.session_ended": "warning" };
 
-const time = (t: string) => new Date(t).toLocaleString();
+const time = (t: string) => fmt(t);
 function ago(t: string) {
-  const m = Math.round((Date.now() - new Date(t).getTime()) / 60000);
-  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ${m % 60} min ago`;
+  return timeAgo(t);
 }
 
 export default function Users() {
@@ -64,7 +64,7 @@ export default function Users() {
                 <td><Badge appearance="tint" color={ROLE_COLOR[s.role]}>{ROLE_LABEL[s.role]}</Badge></td>
                 <td>{time(s.signed_in_at)}</td>
                 <td>{ago(s.last_seen)}</td>
-                <td>{time(new Date(Math.min(new Date(s.expires_at).getTime(), new Date(s.idle_ends_at).getTime())).toISOString())}</td>
+                <td>{time(new Date(Math.min(toDate(s.expires_at)!.getTime(), toDate(s.idle_ends_at)!.getTime())).toISOString())}</td>
                 <td>{!s.this_session && (
                   <Button size="small" disabled={end.isPending}
                           onClick={() => window.confirm(`Sign out ${s.display_name}? They will see the login page on their next click.`) && end.mutate(s.id)}>

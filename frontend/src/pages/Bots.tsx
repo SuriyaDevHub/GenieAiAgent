@@ -1,3 +1,4 @@
+import { When } from "../time";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Input, Switch } from "@fluentui/react-components";
@@ -64,7 +65,7 @@ function Row({ b, canEdit, defaults }: { b: BotTask; canEdit: boolean; defaults:
       </td>
       <td>{b.runs}</td>
       <td>{b.incidents}</td>
-      <td>{new Date(b.last_seen).toLocaleString()}</td>
+      <td><When at={b.last_seen} /></td>
       <td style={{ minWidth: 320 }}>
         {canEdit ? (
           <div className="row">

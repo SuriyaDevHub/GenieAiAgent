@@ -1,3 +1,4 @@
+import { fmtDate } from "../time";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Badge, Button, Dropdown, Field, Input, Option, Textarea } from "@fluentui/react-components";
@@ -77,7 +78,7 @@ export function MatchEditor({ value, onChange, readOnly = false }: { value: Matc
           <thead><tr><th>#</th><th>When</th><th>Bot · task</th><th>Answered then by</th><th>Title</th></tr></thead>
           <tbody>{test.data.incidents.slice(0, 10).map((i) => (
             <tr key={i.id}><td><a href={`/incidents/${i.id}`} target="_blank" rel="noreferrer">#{i.id}</a></td>
-              <td>{new Date(i.created_at).toLocaleDateString()}</td><td>{i.bot}{i.task ? ` · ${i.task}` : ""}</td>
+              <td>{fmtDate(i.created_at)}</td><td>{i.bot}{i.task ? ` · ${i.task}` : ""}</td>
               <td><Badge appearance="outline">{i.answered_by || SOURCE[i.source] || "–"}</Badge></td><td>{i.title}</td></tr>
           ))}</tbody>
         </table>

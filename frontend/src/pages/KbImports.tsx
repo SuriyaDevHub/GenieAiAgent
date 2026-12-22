@@ -1,3 +1,4 @@
+import { fmt } from "../time";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Checkbox, Dropdown, Field, Input, Option, SpinButton, Text, Textarea } from "@fluentui/react-components";
@@ -47,7 +48,7 @@ export default function KbImports() {
                 <td><Badge color={i.status === "processed" ? "success" : i.status === "failed" ? "danger" : "informative"}>{i.status}</Badge></td>
                 <td>{i.stats?.included ?? "–"}</td>
                 <td>{i.stats?.tiers ? `${i.stats.tiers.A ?? 0} · ${i.stats.tiers.B ?? 0} · ${i.stats.tiers.C ?? 0}` : "–"}</td>
-                <td>{new Date(i.uploaded_at).toLocaleString()} · {i.uploaded_by}</td>
+                <td>{fmt(i.uploaded_at)} · {i.uploaded_by}</td>
                 <td><Button size="small" onClick={() => setSelected(i.id)}>Open</Button></td>
               </tr>
             ))}

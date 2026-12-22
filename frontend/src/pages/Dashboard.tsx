@@ -1,3 +1,4 @@
+import { fmtDate, fmtDay } from "../time";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -108,7 +109,7 @@ export default function Dashboard() {
                     <td style={{ textAlign: "right" }}>{r.users}</td>
                     <td>{r.verified_answer ? "Verified answer" : r.answer_source === "rule" ? "Rule" : r.answer_source === "dependency" ? "Outage detection"
                       : <><span className="muted">{r.answer_source === "none" ? "Nothing yet" : r.answer_source === "ai" ? "AI (unverified)" : "Past ticket"}</span> · <Link to={`/incidents/${r.last_incident_id}`}>approve an answer</Link></>}</td>
-                    <td><Link to={`/incidents/${r.last_incident_id}`}>{new Date(r.last_seen).toLocaleDateString()}</Link></td>
+                    <td><Link to={`/incidents/${r.last_incident_id}`}>{fmtDate(r.last_seen)}</Link></td>
                   </tr>
                 ))}
                 {d.recurring.length === 0 && <tr><td colSpan={7} className="muted">No error has happened twice in this period.</td></tr>}
@@ -153,7 +154,7 @@ function StackedBars({ days }: { days: Day[] }) {
   const slot = (W - L) / Math.max(1, days.length);
   const bw = Math.min(28, slot * 0.6);
   const y = (v: number) => T + (H - T - B) * (1 - v / top);
-  const label = (iso: string) => new Date(iso + "T00:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  const label = (iso: string) => fmtDay(iso);
   const every = Math.ceil(days.length / 10);
   return (
     <>

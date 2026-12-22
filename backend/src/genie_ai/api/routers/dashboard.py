@@ -9,6 +9,7 @@ from statistics import median
 from fastapi import APIRouter, Query
 from sqlalchemy import select
 
+from genie_ai import timezones
 from genie_ai.db import (
     DependencyIncident,
     Incident,
@@ -117,12 +118,12 @@ def dashboard(days: int = Query(14, ge=1, le=90), include_replays: bool = False)
     # daily trend by answer source
     by_day: dict[str, Counter] = defaultdict(Counter)
     for i, _ in rows:
-        by_day[_utc(i.created_at).date().isoformat()][SOURCE_GROUP.get(i.source, "none")] += 1
-    start = since.date()
+        by_day[timezones.day(i.created_at).isoformat()][SOURCE_GROUP.get(i.source, "none")] += 1
+    start = timezones.day(since)
     daily = []
     for k in range(days + 1):
         d = (start + timedelta(days=k)).isoformat()
-        if d > utcnow().date().isoformat():
+        if d > timezones.today().isoformat():
             break
         c = by_day.get(d, Counter())
         daily.append({"date": d, **{g: c.get(g, 0) for g in ("known", "outage", "history", "ai", "none")}})

@@ -13,6 +13,7 @@ from genie_ai.db import DependencyIncident, Incident, KnownIssue, Run, TicketReq
 from genie_ai.integrations.jira import CATEGORY_LABEL
 from genie_ai.notify import emails as em
 from genie_ai.notify.outbox import enqueue
+from genie_ai.timezones import team_day
 
 log = logging.getLogger(__name__)
 
@@ -57,7 +58,7 @@ def ticket_raised(tr_id: int, linked: bool = False) -> None:
     if s.notify_l2_on_ticket and not linked:
         subject, html = em.new_ticket_team(key=key, bot=bot, tasks=[task] if task else [], title=title,
                                            diagnosis=CATEGORY_LABEL.get(category, category), runs=1, users=1,
-                                           first_seen=f"{first:%d %b}" if first else "–",
+                                           first_seen=team_day(first),
                                            console_path=f"/incidents/{iid}", urgent=urgency == "urgent",
                                            requested_by="unattended run" if auto else "user")
         enqueue("ticket_l2", f"ticket_l2:{key}", ["prod_support"], subject, html, incident_id=iid, ref=key)
@@ -277,7 +278,7 @@ def known_issue_ticket_raised(ki_id: int, key: str, regression_of: str = "", rec
                                        tasks=_task_split(rows), title=title,
                                        diagnosis=CATEGORY_LABEL.get(category, category), runs=len(rows),
                                        users=len({r[3] for r in rows if r[3]}),
-                                       first_seen=f"{first:%d %b}" if first else "–",
+                                       first_seen=team_day(first),
                                        console_path=f"/incidents/known/{ki_id}", regression_of=regression_of,
                                        known_issue=f"KI-{ki_id}", record=record, incident_ids=[r[5] for r in rows])
     enqueue("ticket_l2", f"ticket_l2:{key}", ["prod_support"], subject, html, ref=key)

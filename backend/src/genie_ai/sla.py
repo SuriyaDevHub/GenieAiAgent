@@ -2,13 +2,13 @@
 
 Targets live in the database (control setting "sla_targets") so a manager can change them without a restart.
 "Picked up" = Jira assignee set, or status moved off "To do". "Updated" = a status change made in Jira
-(the service never changes a ticket's status) or the ticket done. Business days are Monday–Friday in UTC;
+(the service never changes a ticket's status) or the ticket done. Business days are Monday–Friday in the team zone (India by default);
 public holidays are not known to the service.
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
@@ -46,6 +46,15 @@ def set_targets(values: dict, actor: str) -> dict:
 
 
 def add_business_days(start: datetime, days: int) -> datetime:
+    """Business days in the team's zone (India by default): a ticket raised on Friday evening IST is due Monday."""
+    from genie_ai import timezones
+
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=UTC)
+    return _add_business_days(start.astimezone(timezones.team_zone()), days).astimezone(UTC)
+
+
+def _add_business_days(start: datetime, days: int) -> datetime:
     t = start
     while t.weekday() >= 5:  # raised at the weekend → the clock starts Monday 00:00
         t = (t + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)

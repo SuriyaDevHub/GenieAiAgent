@@ -1,3 +1,4 @@
+import { fmt } from "../time";
 // Types for the Genie Pulse endpoints (/pulse/*, /incidents/{id}/journey).
 export type HealthStatus = "ok" | "warn" | "down" | "off" | "unknown";
 export interface HealthItem { name: string; kind: "component" | "dependency"; label: string; purpose: string; status: HealthStatus;
@@ -33,4 +34,4 @@ export const HEALTH_LABEL: Record<string, { icon: string; label: string }> = {
   off: { icon: "–", label: "Not used" }, unknown: { icon: "?", label: "Not checked" },
 };
 export const SLA_LABEL: Record<SlaState, string> = { met: "Met", breached: "Breached", at_risk: "At risk", on_track: "On track" };
-export const fmtTime = (iso?: string | null) => iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "–";
+export const fmtTime = (iso?: string | null) => fmt(iso); // chosen time zone (top bar)

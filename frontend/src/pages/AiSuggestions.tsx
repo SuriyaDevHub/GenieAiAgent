@@ -1,3 +1,4 @@
+import { fmt } from "../time";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Checkbox, Field, Input, Tab, TabList, Textarea } from "@fluentui/react-components";
@@ -16,7 +17,7 @@ interface Suggestion {
 }
 interface Listing { items: Suggestion[]; counts: Record<string, number>; reused_answers: number }
 
-const when = (t: string | null) => (t ? new Date(t).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) : "");
+const when = (t: string | null) => (t ? fmt(t) : "");
 
 export default function AiSuggestions() {
   const [status, setStatus] = useState("pending");

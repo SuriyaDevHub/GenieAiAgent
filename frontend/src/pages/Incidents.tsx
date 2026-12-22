@@ -1,3 +1,4 @@
+import { ago as timeAgo, fmt, zonesTitle } from "../time";
 import { useEffect, useState } from "react";
 import { StageBadge } from "./StageBadge";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -27,10 +28,7 @@ const EMPTY: Record<StatusBucket, { title: string; text: string }> = {
 };
 
 const SORTS = { newest: "Newest first", oldest: "Oldest first" } as const;
-const ago = (iso: string) => {
-  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
-  return m < 60 ? `${Math.max(m, 0)} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
-};
+const ago = (iso: string) => timeAgo(iso);
 
 /** Incidents workspace: KPI strip, the list on the left and the selected incident on the right (one column on small screens). */
 // incident number (123, #123, INC-123), known issue (KI-12) or Jira key: look in every status, not only the selected tab
@@ -112,7 +110,7 @@ export default function Incidents() {
                   <Link to={`/incidents/${i.id}${keep}`} className={String(i.id) === id ? "sel" : ""} aria-current={String(i.id) === id ? "true" : undefined}>
                     <div className="inc-top"><span className="inc-id">#{i.id}</span>
                       <span className={`sev sev-${CATEGORY[i.category].color}`}>{CATEGORY[i.category].label}</span>
-                      <span className="muted small" title={new Date(i.created_at).toLocaleString()}>{ago(i.created_at)}</span></div>
+                      <span className="muted small" title={`${fmt(i.created_at)}\n\n${zonesTitle(i.created_at)}`}>{ago(i.created_at)}</span></div>
                     <div className="inc-title">{i.title || i.exception_type || "Failed run"}</div>
                     <div className="inc-meta muted small">{i.bot || "–"}{i.task ? ` · ${i.task}` : ""}
                       {i.user_id && i.user_id !== "hidden" ? <> · <span className="mono">{i.user_id}</span></> : ""}</div>

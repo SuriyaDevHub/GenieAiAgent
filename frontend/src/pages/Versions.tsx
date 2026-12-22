@@ -1,3 +1,4 @@
+import { fmt } from "../time";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Button } from "@fluentui/react-components";
 import { api } from "../api/client";
@@ -17,7 +18,7 @@ export function Versions({ kind, id, canRestore, onRestored }: { kind: "rules" |
         <thead><tr><th>Version</th><th>What</th><th>By</th><th>When</th><th /></tr></thead>
         <tbody>{q.data?.versions.map((v, i) => (
           <tr key={v.version}><td>v{v.version}</td><td>{v.action}{v.active ? "" : " (off)"}</td><td>{v.changed_by}</td>
-            <td>{new Date(v.at).toLocaleString()}</td>
+            <td>{fmt(v.at)}</td>
             <td>{canRestore && i > 0 && <Button size="small" onClick={() => restore.mutate(v.version)}>Go back to this</Button>}</td></tr>
         ))}</tbody>
       </table>

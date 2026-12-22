@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, SecretStr
 from sqlalchemy import case, func, select
 
-from genie_ai import ai_log, health, sla
+from genie_ai import ai_log, health, sla, timezones
 from genie_ai.api.deps import User, current_user, sees_user_ids
 from genie_ai.config import get_settings
 from genie_ai.db import (
@@ -315,14 +315,16 @@ def metrics(days: int = Query(14, ge=1, le=90)) -> dict:
     with session_scope() as s:
         daily: dict[str, dict] = {}
         for at, src in s.execute(select(Incident.created_at, Incident.source).where(Incident.created_at >= since)):
-            d = daily.setdefault(at.date().isoformat(), {"date": at.date().isoformat(), "total": 0, "by_source": {}})
+            dd = timezones.day(at).isoformat()
+            d = daily.setdefault(dd, {"date": dd, "total": 0, "by_source": {}})
             d["total"] += 1
             d["by_source"][src] = d["by_source"].get(src, 0) + 1
         cost: dict[str, dict] = {}
         for at, purpose, ti, to, c in s.execute(select(TokenUsage.at, TokenUsage.purpose, TokenUsage.tokens_in,
                                                        TokenUsage.tokens_out, TokenUsage.cost_usd)
                                                 .where(TokenUsage.at >= since)):
-            d = cost.setdefault(at.date().isoformat(), {"date": at.date().isoformat(), "tokens": 0, "cost_usd": 0.0,
+            dd = timezones.day(at).isoformat()
+            d = cost.setdefault(dd, {"date": dd, "tokens": 0, "cost_usd": 0.0,
                                                         "by_purpose": {}})
             d["tokens"] += (ti or 0) + (to or 0)
             d["cost_usd"] += c or 0
@@ -413,7 +415,8 @@ def platform() -> dict:
                        "llm_max_input_tokens": s.llm_max_input_tokens, "llm_max_output_tokens": s.llm_max_output_tokens,
                        "llm_daily_token_cap": s.llm_daily_token_cap},
             "role_groups": s.role_groups, "settings": values, "prompts": prompts,
-            "note": "Read-only. Settings change in .env / the service definition and need a restart."}
+            "note": "Settings below are read-only: they change in .env / the service definition and need a restart. "
+                    "Time zones are saved in the database and change straight away."}
 
 
 # ---------------------------------------------------------------- command centre
@@ -488,17 +491,17 @@ def command_centre(period: str = Query("7d", pattern="^(24h|7d|30d)$"), user: Us
              "trend": (c["rate"] - p["rate"]) if c["rate"] is not None and p["rate"] is not None else None, "trend_unit": "pt",
              "good": "up", "to": "/metrics", "hint": f"Share of the last {period}'s incidents resolved or closed"},
         ]
-        days = [(now - timedelta(days=i)).date() for i in range(trend_days - 1, -1, -1)]
+        days = [timezones.day(now - timedelta(days=i)) for i in range(trend_days - 1, -1, -1)]
         trend = []
         for d in days:
-            day_rows = [r for r in trend_rows if aware(r.created_at).date() == d]
+            day_rows = [r for r in trend_rows if timezones.day(r.created_at) == d]
             g: dict[str, int] = {}
             for r in day_rows:
                 k = ANSWER_GROUP.get(r.source, "none")
                 g[k] = g.get(k, 0) + 1
             done = sum(1 for r in day_rows if r.state in ("RESOLVED", "CLOSED"))
             trend.append({"day": d.isoformat(), "total": len(day_rows), **g,
-                          "resolved": sum(1 for r in rows if r.closed_at and aware(r.closed_at).date() == d
+                          "resolved": sum(1 for r in rows if r.closed_at and timezones.day(r.closed_at) == d
                                           and r.state in ("RESOLVED", "CLOSED")),
                           "rate": round(done / len(day_rows) * 100) if day_rows else None})
         cats: dict[str, int] = {}
@@ -655,3 +658,17 @@ def command_centre(period: str = Query("7d", pattern="^(24h|7d|30d)$"), user: Us
                    "failed": ai_failed, "cost_usd": round(cost, 4)},
             "pipeline": pipeline, "outputs": outputs, "stages": stages, "period": period,
             "service": snap.get("service", "unknown"), "dependencies": snap.get("dependencies", "unknown")}
+
+
+@router.get("/pulse/time-zones")
+def get_time_zones() -> dict:
+    """Team zone (Jira, team e-mails, SLA business days) and each bot's default PC zone. Everyone can read it."""
+    return {**timezones.settings(), "choices": timezones.CHOICES}
+
+
+@router.put("/pulse/time-zones")
+def put_time_zones(body: dict, user: User = Depends(current_user)) -> dict:
+    try:
+        return timezones.save(body, user.id)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e

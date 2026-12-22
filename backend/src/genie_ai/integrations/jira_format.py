@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from genie_ai.config import get_settings
+from genie_ai.timezones import team_time
 
 LAYOUT = "v2"
 DEFAULT_LABEL = "GENIE-AI-Support"
@@ -183,10 +184,10 @@ def users_section(members: list[Member], ki_ref: str = "") -> str:
         lines.append("||Bot||Task||Users||Employee numbers||Failed runs||First seen||Last seen||")
         lines += [f"|{r['bot'] or '–'}|{r['task'] or '–'}|{r['users']}|"
                   f"{_ids(r['ids'], recovered=r.get('recovered'), auto=r.get('auto'))}|{r['runs']}|"
-                  f"{r['first']:%d %b %Y %H:%M}|{r['last']:%d %b %Y %H:%M}|" for r in rows]
+                  f"{team_time(r['first'])}|{team_time(r['last'])}|" for r in rows]
         n_tasks = len({(r["bot"], r["task"]) for r in rows})
         lines.append(f"|*Total*|*{n_tasks} task{'s' if n_tasks != 1 else ''}*|*{len(users)}*| |*{len(on)}*|"
-                     f"{first:%d %b %Y %H:%M}|{last:%d %b %Y %H:%M}|")
+                     f"{team_time(first)}|{team_time(last)}|")
         lines.append("_Listed = the user clicked Raise ticket or Add me in GenieGuard, or the run was overnight. "
                      "Listed users get the e-mails about this ticket._")
         rec = _recovered(on)
@@ -229,7 +230,7 @@ def logs_section(members: list[Member]) -> str:
         return f"_{len(others)} failed run(s) – none added to this ticket yet (users join with Raise ticket / Add me)._"
     latest = sorted(on, key=lambda m: m.created_at, reverse=True)
     lines = ["||Incident||Date / time||Task||Log||"]
-    lines += [f"|INC-{m.incident_id}|{m.created_at:%d %b %Y %H:%M}|{m.task or '–'}|"
+    lines += [f"|INC-{m.incident_id}|{team_time(m.created_at)}|{m.task or '–'}|"
               + (f"[Open in console|{link}/incidents/{m.incident_id}]" if link else "Console – incident page") + "|"
               for m in latest[:MAX_LOG_LINES]]
     if len(latest) > MAX_LOG_LINES:

@@ -125,7 +125,8 @@ class Guard:
                 "bot_version": sc.VERSION, "user_id": run["user"], "machine": "PC-SIM-01", "mode": run["mode"],
                 "failure_type": run["failure_type"], "exit_code": run["exit_code"], "last_step": run["last_step"],
                 "write_step_reached": run["write_step"], "started_at": run["started_at"],
-                "ended_at": run["ended_at"], "simulated": True}
+                "ended_at": run["ended_at"], "simulated": True,
+                "utc_offset": datetime.now().astimezone().strftime("%z")}  # the PC's zone (FR-24)
         keys = [f"incidents/incoming/{rid}/log.txt", f"incidents/incoming/{rid}/meta.json"]
         self.store.put(keys[0], run["log"], "text/plain")  # log first …
         self.store.put(keys[1], json.dumps(meta, indent=1).encode())  # … meta.json last: "upload complete"

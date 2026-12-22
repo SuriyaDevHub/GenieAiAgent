@@ -1,3 +1,4 @@
+import { fmt } from "../time";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Input, MessageBar, MessageBarBody } from "@fluentui/react-components";
@@ -47,8 +48,8 @@ export default function Integrations() {
           <Badge appearance="outline">{s.worker.running ? "worker running" : "worker stopped – no Jira, e-mail or log intake configured"}</Badge>
           <Button onClick={() => run.mutate()} disabled={run.isPending}>Run now (tickets, Jira sync, emails)</Button>
         </div>
-        <p className="muted">Last run {s.worker.last_run ? new Date(s.worker.last_run).toLocaleString() : "never"}
-          {s.worker.last_sync ? ` · last Jira sync ${new Date(s.worker.last_sync).toLocaleString()}` : ""}</p>
+        <p className="muted">Last run {s.worker.last_run ? fmt(s.worker.last_run) : "never"}
+          {s.worker.last_sync ? ` · last Jira sync ${fmt(s.worker.last_sync)}` : ""}</p>
         {s.worker.last_error && <MessageBar intent="warning"><MessageBarBody>{s.worker.last_error}</MessageBarBody></MessageBar>}
         <ErrorBar error={run.error} />
       </div>
@@ -75,7 +76,7 @@ export default function Integrations() {
                   <tr key={x.setting}><td className="mono">{x.setting}</td><td className="mono">{x.passkey}</td>
                     <td><Badge color={STATE[x.state as keyof typeof STATE] ?? "subtle"}>{x.state}</Badge>
                       {x.error && <div className="muted small">{x.error}</div>}</td>
-                    <td>{x.fetched_at ? new Date(x.fetched_at).toLocaleString() : "–"}</td></tr>))}
+                    <td>{x.fetched_at ? fmt(x.fetched_at) : "–"}</td></tr>))}
                 </tbody>
               </table>
             </>

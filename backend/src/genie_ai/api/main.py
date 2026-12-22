@@ -89,12 +89,28 @@ async def lifespan(_: FastAPI):
     worker.stop()
 
 
+class ViewerZone:
+    """Takes the console's chosen time zone (X-Genie-TZ) so per-day charts count days in that zone."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            from genie_ai import timezones
+
+            tz = next((v.decode("latin-1") for k, v in scope.get("headers") or [] if k == b"x-genie-tz"), "")
+            timezones.set_viewer(tz)
+        await self.app(scope, receive, send)
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(title="Genie AI Support Service", version=settings.app_version, lifespan=lifespan,
                   docs_url="/api/docs", openapi_url="/api/openapi.json")
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["*"],
                        allow_headers=["*"])
+    app.add_middleware(ViewerZone)
     app.include_router(system.health_router, prefix="/api/v1")
     app.include_router(auth_router.router, prefix="/api/v1")  # login page; /auth/me and logout check the session
     signed_in = [Depends(authorize)]  # every console endpoint: signed-in user (+ role check in login mode)

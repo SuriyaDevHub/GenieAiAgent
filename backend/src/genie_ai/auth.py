@@ -36,6 +36,7 @@ POLICY: list[tuple[set[str], re.Pattern[str], str]] = [
     ({"GET"}, re.compile(r"^/incidents/\d+/log$"), "admin"),  # original log with personal data: L2 and managers
     ({"GET"}, re.compile(r"^/(dependencies|usage/summary|bots)$"), "viewer"),
     ({"GET"}, re.compile(r"^/(correlation|known-issues/\d+/related)$"), "viewer"),  # counts only, no user IDs
+    ({"GET"}, re.compile(r"^/pulse/time-zones$"), "viewer"),
     ({"POST"}, re.compile(r"^/correlation/links$"), "admin"),
     ({"GET"}, re.compile(r"^/known-issues(/\d+)?$"), "viewer"),
     ({"GET"}, re.compile(r"^/work$"), "admin"),

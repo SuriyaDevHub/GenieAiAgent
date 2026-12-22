@@ -1,3 +1,4 @@
+import { When } from "../time";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -54,7 +55,7 @@ export default function Notifications({ incidentId }: { incidentId?: number }) {
               </div>
               <div className="mail-meta muted">
                 <span>#{n.id}</span>
-                <span>{new Date(n.created_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</span>
+                <span><When at={n.created_at} /></span>
                 <span>{NOTE_KIND[n.kind] ?? n.kind}</span>
                 {n.incident_id && !incidentId ? <Link to={`/incidents/${n.incident_id}`}>Incident {n.incident_id}</Link> : null}
               </div>
