@@ -40,7 +40,9 @@ interface Detail extends Omit<Row, "conflicts"> {
   tickets_detail: Ticket[]; versions: { version: number; action: string; by: string; at: string | null }[]; why: string[];
   ai_fix: AiFix | null; users_see_solutions: boolean;
 }
-type DetailOut = Omit<Detail, "solutions"> & { solutions: Sol[] };
+type DetailOut = Omit<Detail, "solutions"> & { solutions: Sol[];
+  quality?: { checks: { key: string; label: string; ok: boolean; must: boolean }[]; score: number; can_approve: boolean };
+  family?: { id: number; name: string } | null };
 interface Overview {
   tickets: number; in_articles: number; ai_extracted: number; articles: number; by_status: Record<string, number>;
   published: number; to_review: number; gaps: number; needs_check: number; multi_ticket: number; exact_duplicates: number;
@@ -161,7 +163,6 @@ const REVIEW_VIEWS: Record<string, { label: string; params: string }> = {
   auto: { label: "Auto-published", params: "view=auto" },
 };
 
-export function KbReviewPage() { return <ArticleWorkspace mode="review" />; }
 export function KbArticlesPage() { return <ArticleWorkspace mode="all" />; }
 
 function ArticleWorkspace({ mode }: { mode: "review" | "all" }) {
@@ -219,7 +220,7 @@ function ArticleWorkspace({ mode }: { mode: "review" | "all" }) {
   );
 }
 
-function ArticleView({ id, onGone, onOpen }: { id: number; onGone: () => void; onOpen: (id: number) => void }) {
+export function ArticleView({ id, onGone, onOpen }: { id: number; onGone: () => void; onOpen: (id: number) => void }) {
   const qc = useQueryClient();
   const canAct = useCan("admin");
   const q = useQuery({ queryKey: ["kb-article", id], queryFn: () => api.get<DetailOut>(`/kb/articles/${id}`) });
@@ -262,6 +263,12 @@ function ArticleView({ id, onGone, onOpen }: { id: number; onGone: () => void; o
             {a.auto_published && <Badge appearance="outline" color="informative" title={a.published_by}>auto-published from Jira's Resolution description</Badge>}
             <span className="muted small">{a.bot || "bot unknown"} · {a.tickets} Jira ticket{a.tickets === 1 ? "" : "s"} · v{a.version}</span>
           </div>
+          {a.family && <p className="muted small">Family: <Masked text={a.family.name} /></p>}
+          {a.quality && (
+            <ul className="qchecks" aria-label="Quality checklist">
+              {a.quality.checks.map((c) => (
+                <li key={c.key} className={c.ok ? "ok" : c.must ? "must" : "miss"}>{c.ok ? "✓" : c.must ? "✗" : "○"} {c.label}{!c.ok && c.must ? " (needed to approve)" : ""}</li>))}
+            </ul>)}
           {a.status === "revalidate" && <p className="warn-line">Revalidate: {a.revalidate_reason}</p>}
           {a.needs_check && <p className="warn-line">Check grouping: {a.check_reason}</p>}
           {a.conflicts.map((c, i) => <p key={i} className="warn-line">{c.text}{c.items.length ? `: ${c.items.join(" · ")}` : ""}</p>)}

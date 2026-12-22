@@ -263,3 +263,94 @@ class SyncIn(BaseModel):
 def sync(import_id: int, body: SyncIn, user: User = Depends(current_user)) -> dict:
     """Read what changed in Jira since the last sync (full=True: everything again), then regroup."""
     return {"job_id": _a(service.jira_sync, import_id, user.id, body.full)}
+
+
+# ── Review board: problem families, lanes, approve a family, AI drafts ───────────────
+from genie_ai.kb import families  # noqa: E402
+
+
+@router.get("/board")
+def review_board(bot: str = "", family: int | None = None, lane: str = "") -> dict:
+    return families.board(bot, family, lane)
+
+
+class RebuildIn(BaseModel):
+    size: str | None = None  # tight | normal | broad
+
+
+@router.post("/families/rebuild")
+def families_rebuild(body: RebuildIn | None = None, user: User = Depends(current_user)) -> dict:
+    if body and body.size:
+        return _a(families.set_family_size, body.size, user.id)
+    return families.rebuild(user.id)
+
+
+class FamilyIn(BaseModel):
+    name: str
+
+
+@router.put("/families/{fid}")
+def family_rename(fid: int, body: FamilyIn, user: User = Depends(current_user)) -> dict:
+    return _a(families.rename, fid, body.name, user.id)
+
+
+@router.post("/families/{fid}/approve")
+def family_approve(fid: int, user: User = Depends(current_user)) -> dict:
+    return _a(families.approve_family, fid, user.id)
+
+
+@router.post("/approve-batches/{batch}/undo")
+def family_approve_undo(batch: str, user: User = Depends(current_user)) -> dict:
+    return _a(families.undo_approve, batch[:40], user.id)
+
+
+class BotIn(BaseModel):
+    bot: str = ""
+
+
+@router.post("/families/name/estimate")
+def families_name_estimate(body: BotIn) -> dict:
+    return families.name_estimate(body.bot)
+
+
+@router.post("/families/name")
+def families_name(body: BotIn, user: User = Depends(current_user)) -> dict:
+    return _a(families.name_with_ai, body.bot, user.id)
+
+
+class DraftIn(BaseModel):
+    family: int | None = None
+    bot: str = ""
+    lane: str = "fix"
+    max_cost: float | None = None  # stop when the spend reaches this (L2 accepted it after the estimate)
+
+
+def _draft_ids(body: DraftIn) -> list[int]:
+    if body.lane not in families.LANES:
+        raise HTTPException(400, "Unknown lane")
+    return families.draft_ids(body.family, body.bot, body.lane)[:200]
+
+
+@router.post("/families/draft/estimate")
+def families_draft_estimate(body: DraftIn) -> dict:
+    ids = _draft_ids(body)
+    return {**ai_fix.bulk_estimate(len(ids) or 1, ids), "lane": body.lane, "family": body.family}
+
+
+@router.post("/families/draft")
+def families_draft(body: DraftIn, user: User = Depends(current_user)) -> dict:
+    """AI drafts of a workaround and fix for each article in the lane – one background job, stops at the cost limit."""
+    try:
+        ai_fix._ai_on()
+    except SuggestError as e:
+        raise HTTPException(409, str(e)) from e
+    ids = _draft_ids(body)
+    if not ids:
+        raise HTTPException(400, "Nothing to draft here")
+    cap = body.max_cost if body.max_cost is not None and body.max_cost >= 0 else None
+
+    def work(job_id: int) -> dict:
+        return ai_fix.bulk(user.id, len(ids), lambda i, n: service._update_job(job_id, progress=i / max(1, n),
+                                                                                 message=f"{i}/{n} articles"),
+                           ids=ids, max_cost=cap)
+    return {"job_id": service.submit_job("kb.ai_fix", user.id, work), "articles": len(ids)}

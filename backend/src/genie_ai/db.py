@@ -181,10 +181,27 @@ class KbArticle(Base):
     edited: Mapped[bool] = mapped_column(Boolean, default=False)  # L2 changed the text: regroup keeps it
     version: Mapped[int] = mapped_column(Integer, default=1)
     card_doc_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    family_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)  # KbFamily
+    approve_batch: Mapped[str | None] = mapped_column(String(40), nullable=True)  # "approve family" – for undo
     published_by: Mapped[str] = mapped_column(String(100), default="")
     published_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
+
+
+class KbFamily(Base):
+    """A problem family: articles of one bot about the same kind of problem (e.g. "IM – ICON login failures").
+    Built from the articles' text; L2 reviews and approves a family at a time."""
+
+    __tablename__ = "kb_families"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    bot: Mapped[str] = mapped_column(String(100), default="", index=True)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    named_by: Mapped[str] = mapped_column(String(20), default="auto")  # auto | ai | L2 – ai / L2 names are kept
+    keywords: Mapped[list] = mapped_column(JSON, default=list)
+    size: Mapped[int] = mapped_column(Integer, default=0)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
 
 

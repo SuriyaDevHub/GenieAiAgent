@@ -6,7 +6,8 @@ import { Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Popover, PopoverSur
 import { atLeast, resetSession, ROLE_LABEL, useMe } from "./api/auth";
 import Login from "./pages/Login";
 import LogLab from "./pages/LogLab";
-import { KbArticlesPage, KbAsk, KbOverview, KbReviewPage, KbSources } from "./pages/Knowledge";
+import { KbArticlesPage, KbAsk, KbOverview, KbSources } from "./pages/Knowledge";
+import ReviewBoard from "./pages/KbBoard";
 import Placeholder from "./pages/Placeholder";
 import { Correlation } from "./pages/Correlation";
 import AuditPage from "./pages/AuditPage";
@@ -275,7 +276,7 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
           <Route element={<SectionPage section={sec("/kb")} />}>
             <Route path="/incidents/suggestions" element={page("/incidents/suggestions", <AiSuggestions />)} />
             <Route path="/kb/overview" element={page("/kb/overview", <KbOverview />)} />
-            <Route path="/kb/review" element={page("/kb/review", <KbReviewPage />)} />
+            <Route path="/kb/review" element={page("/kb/review", <ReviewBoard />)} />
             <Route path="/kb/articles" element={page("/kb/articles", <KbArticlesPage />)} />
             <Route path="/kb/ask" element={page("/kb/ask", <KbAsk />)} />
             <Route path="/kb/sources" element={page("/kb/sources", <KbSources />)} />

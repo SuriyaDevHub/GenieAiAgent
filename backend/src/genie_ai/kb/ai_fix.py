@@ -30,6 +30,10 @@ Reply with ONE JSON object only:
  "user_steps": ["max 3 plain steps the user can do themselves"],
  "verification": ["max 3 checks that show the fix worked"], "confidence": 0.0-1.0,
  "based_on": ["ticket keys or KB keys you used"]}
+Look for the fix in each ticket's resolution_in_description, what_was_tried and comments – it is often written
+informally in a comment ("restarted the service", "asked user to re-download the file"). Keep the workaround (what the
+user does now to get going) apart from the fix (what L2 / developers change so it stops happening). Put in based_on
+the ticket keys (and comment numbers, e.g. "GIAT-12#3") the fix came from.
 Rules: be specific to the evidence. If the evidence is thin, set enough_evidence false, leave fix empty and say in
 verification what to check. Never invent system names, people or facts. Never ask the user to report or send anything."""
 
@@ -50,12 +54,17 @@ def _context(s, a: KbArticle) -> dict:
     from genie_ai.kb.articles import _cause, _latest_tickets
 
     keys = [m.jira_key for m in s.scalars(select(KbMember).where(KbMember.article_id == a.id))]
-    docs = [d for d in _latest_tickets(s) if d.jira_key in set(keys)][:8]
+    docs = [d for d in _latest_tickets(s) if d.jira_key in set(keys)][:6]
     tickets = []
     for d in docs:
         cause, status, _ = _cause(d)
+        sec = d.sections or {}
+        best = sorted((c for c in d.comments or [] if c.get("text")), key=lambda c: -float(c.get("score") or 0))[:3]
         tickets.append({"key": d.jira_key, "summary": (d.summary or "")[:200], "status": d.status,
-                        "cause": cause[:300], "cause_status": status, "what_was_tried": (d.resolution or "")[:400]})
+                        "cause": cause[:300], "cause_status": status, "what_was_tried": (d.resolution or "")[:400],
+                        # the fix is written in different places: the description's resolution section, or comments
+                        "resolution_in_description": str(sec.get("resolution") or "")[:400],
+                        "comments": [{"n": c.get("n"), "text": str(c.get("text"))[:300]} for c in best]})
     similar = []
     try:  # up to 3 published articles that look alike (one small embedding call)
         from genie_ai.kb.service import search
@@ -146,15 +155,17 @@ def suggest(aid: int, actor: str, force: bool = False) -> dict:
     return out
 
 
-def _without_fix(s) -> list[KbArticle]:
-    return [a for a in s.scalars(select(KbArticle).where(KbArticle.status.notin_(("retired", "rejected")))
-                                 .order_by(KbArticle.id))
-            if not a.solutions and not a.ai_fix]
+def _without_fix(s, ids: list[int] | None = None) -> list[KbArticle]:
+    q = select(KbArticle).where(KbArticle.status.notin_(("retired", "rejected")))
+    if ids is not None:
+        q = q.where(KbArticle.id.in_(ids or [-1]))
+        return [a for a in s.scalars(q.order_by(KbArticle.id)) if not a.ai_fix]
+    return [a for a in s.scalars(q.order_by(KbArticle.id)) if not a.solutions and not a.ai_fix]
 
 
-def bulk_estimate(limit: int = 50) -> dict:
+def bulk_estimate(limit: int = 50, ids: list[int] | None = None) -> dict:
     with session_scope() as s:
-        arts = _without_fix(s)
+        arts = _without_fix(s, ids)
         todo = arts[:limit]
         t_in = sum((len(SYSTEM) + len(_prompt(s, a)[0])) // 4 for a in todo)
     return {"articles": len(arts), "will_ask": len(todo), "tokens": t_in + OUT * len(todo),
@@ -162,17 +173,22 @@ def bulk_estimate(limit: int = 50) -> dict:
             "ai_enabled": get_settings().llm_provider != "none"}
 
 
-def bulk(actor: str, limit: int = 50, progress=None) -> dict:
-    """Suggest fixes for the articles that have none (and no suggestion yet). Stops at the daily AI share."""
+def bulk(actor: str, limit: int = 50, progress=None, ids: list[int] | None = None,
+         max_cost: float | None = None) -> dict:
+    """Suggest fixes for the articles that have none (and no suggestion yet). Stops at the daily AI share, or when
+    the spend reaches max_cost (the limit L2 accepted after seeing the estimate)."""
     _ai_on()
     with session_scope() as s:
-        ids = [a.id for a in _without_fix(s)][:limit]
-    done, failed, stopped = 0, [], ""
+        ids = [a.id for a in _without_fix(s, ids)][:limit]
+    done, failed, stopped, spent = 0, [], "", 0.0
     for n, aid in enumerate(ids):
         if progress:
             progress(n, len(ids))
+        if max_cost is not None and spent >= max_cost:
+            stopped = f"Stopped at the cost limit (${max_cost:.4f})"
+            break
         try:
-            suggest(aid, actor)
+            spent += float(suggest(aid, actor).get("cost_usd") or 0)
             done += 1
         except SuggestError as e:
             if "token share" in str(e) or "switched off" in str(e):

@@ -92,13 +92,54 @@ it is empty, users get the standard plain text for that problem type.
 | Tab | Who | Use it to |
 |---|---|---|
 | **Overview** | L2, managers | See the pipeline (tickets → read → grouped → reviewed → published), gaps and grouping quality; answer optional "same problem?" pairs. |
-| **Review** | L2, managers | Work the queue: *To review*, *Check grouping*, *Gaps* (no fix yet), *Auto-published*. Three panels: list, article, tickets. |
+| **Review** | L2, managers | The review board: pick a bot, then a *problem family*, then a *lane*. Approve a whole family at once, or draft missing fixes with the AI. See **Review board** below. |
 | **Articles** | L2, managers | Browse and edit every article; search by title, error, `KB-12` or a Jira key. |
 | **Ask** | L2, managers | Paste an error and see matching articles (free). **Explain with AI** writes an answer from the articles found, with the cost shown first. |
 | **Sources** | managers | Jira sync, AI read, grouping settings, imports and the index. |
 
 Grouping actions on an article: **Grouping is right**, **Split ticked tickets** into a new article, **Merge into
 KB-n**, and per ticket **Move to KB-n / a new article**. All are reversible and audited.
+
+## 5a · Review board – problem families and lanes (Dec 2026)
+
+With ~500 Jira tickets the list of articles is too long to review one by one. The board adds one level above
+articles, following KCS (one article per problem, fix it while you use it), ITIL known-error practice (a
+*workaround* for the user today, a *fix* for the developers) and two-level topic grouping (problem → root cause).
+
+**Problem families.** Inside each bot, articles about the same kind of problem form a family, e.g. *ICON login
+timeout (+1 related)* holds "ICON session expired" and "ICON login timeout" – two causes, two articles, one family.
+- Built after every grouping run (or **Regroup families**), with the embedding model, or word overlap when none.
+- **Families: Tight / Normal / Broad** sets how alike articles must be (Broad = fewer, bigger families). Stored in
+  the database, no env change.
+- Names: automatic (the exception type or the biggest article's title). **Name families with AI…** names every
+  family of the bot in *one* AI call – the estimated tokens and cost are on the button before you click. A name
+  L2 types (**Rename**) is never overwritten; AI and L2 names survive a regroup while the family stays mostly the same.
+
+**Lanes** (per family or for the whole bot):
+
+| Lane | What is in it | What to do |
+|---|---|---|
+| Ready to approve | Grouped with confidence and has a workaround or fix from Jira or L2 | **Approve all N in this family** – one click, with **Undo** |
+| Needs a decision | Causes that disagree, a weak grouping, or an article to revalidate | Open it: split, merge or confirm the grouping |
+| Needs a fix | No workaround or fix in Jira yet | **Draft N with AI · ~tokens · $** or write it |
+| One-offs | A single ticket nothing else matched | Approve when it has a fix, or reject |
+| Done | Published, retired, rejected | – |
+
+**Quality checklist** on every article (and as a bar on each row). Must-haves to approve: a title, the problem,
+and a workaround or fix. Should-haves: cause confirmed, a workaround for the user, a permanent fix, a fix from Jira
+or L2 (not only AI), seen in 2+ tickets, bot known, plain user text. *Approve all* only takes articles with the
+must-haves; the others stay in their lane. Approving a family also confirms its grouping.
+
+**AI drafts for a lane.** The AI reads each article's tickets – the *Resolution description* in the Jira
+description when there is one, the comments (informal fixes such as "cleared cache, rerun worked"), and what
+was tried – and drafts a separate workaround and fix, naming the tickets and comments it used (e.g. GIAT-12#3).
+- Runs on click only; the estimate (tokens, $) is on the button. A **Stop at $** limit (default estimate + 20 %)
+  ends the job when the spend reaches it; it also stops at today's AI share for L2 advice.
+- At the platform price (~$1 per 1M input tokens, ~$1.2 per 1M output) a draft costs about $0.001–0.003, so all
+  ~500 tickets (fewer articles) cost well under $2. Each draft is saved: an article is never sent twice unless
+  L2 asks again on the article.
+- Drafts are advice for L2 ("AI draft ready" on the row): **Use as draft** on the article, edit, then publish.
+  An AI-only fix stays L2-only until a real rerun proves it, as before.
 
 ## 6 · Ask
 

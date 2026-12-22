@@ -40,6 +40,7 @@ from genie_ai.db import (
     EmbeddingCache,
     KbArticle,
     KbDocument,
+    KbFamily,
     KbImport,
     KbMember,
     KbPairLabel,
@@ -524,6 +525,12 @@ def regroup(user: str = "genie-ai", index: bool = True) -> dict:
     """Match, group and consolidate all tickets into articles. Safe to run any time; L2's work is kept."""
     with _lock:
         out = _regroup(user)
+        try:  # problem families for the Review board
+            from genie_ai.kb import families
+
+            out["families"] = families.rebuild(user)
+        except Exception as e:  # noqa: BLE001 – the board still works; families come back at the next regroup
+            log.warning("families not rebuilt: %s", e)
     if index and out.get("changed_cards"):
         schedule_index(user)
     return out
@@ -915,6 +922,11 @@ def detail(aid: int) -> dict:
                          "status": rel[r["id"]].status} for r in a.related or [] if r.get("id") in rel],
             "tickets_detail": tickets, "versions": versions,
             "why": _why(a, tickets)})
+        from genie_ai.kb import families
+
+        f = s.get(KbFamily, a.family_id) if a.family_id else None
+        out.update(quality=families.quality(a, len(ms)), lane=families.lane(a, len(ms)),
+                   family={"id": f.id, "name": f.name} if f else None)
         return out
 
 
@@ -1188,7 +1200,7 @@ def split(aid: int, keys: list[str], user: str) -> dict:
         keys = [k for k in keys if k in current]
         if not keys or len(keys) == len(current):
             raise ArticleError("Choose some, not all, of the article's tickets")
-        a = KbArticle(status="review", created_at=utcnow())
+        a = KbArticle(status="review", created_at=utcnow(), family_id=s.get(KbArticle, aid).family_id)
         s.add(a)
         s.flush()
         _version(s, a, user, "created")
