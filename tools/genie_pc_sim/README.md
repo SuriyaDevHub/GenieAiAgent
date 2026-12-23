@@ -64,7 +64,25 @@ and what Genie Pulse should do); right: **Arm**, what is armed now, **Everything
 | System down for several users | Pricing API 503 for everyone | **System back** – users rerun, incidents resolve |
 | Bot defect: raise, Add me, fix ready | Defect for the chosen task | **Fix released** – after moving the Jira ticket to In Testing |
 | User can fix it (file in use) | File in use for the chosen user and task | **User closed the file** – then Rerun |
+| Form task: waiting, wrong selection, cancel | Wrong selection for the chosen form task | **Everything clean** – then leave the form open, and press Cancel once |
 | Two tasks at once: busy vs stuck | Large file on one task, frozen bot on another (one user) | **Everything clean** |
+
+**Tasks that ask for input.** Some tasks show a form (drop-downs, a date, text fields) or a list of input files
+before they start, with **Run** and **Cancel**. All values are generic dummy data (Sample Fund A, ACC-0001,
+XS0000000001 …). A form left open is *waiting for the user*: GenieGuard never stops it, and the Run monitor shows
+**Waiting for the user**. **Cancel** ends the run as *cancelled* – no incident. The **Wrong selection** card makes
+the bot find no records for what was picked; Genie Pulse answers "Nothing was found for your selection".
+
+**Test controls → Users & tasks** (DEV/UAT testers, needs the saved key):
+- **Users:** add or remove 452xxxx test users.
+- **Tasks:** the catalog of bots and tasks Genie Pulse knows. **Refresh from S3** reads the BOT_LOG folders again.
+  Tick tasks and **Save this user's tasks** to change a user's task menu; the Genie Bot window's **Refresh tasks**
+  picks it up.
+- **How the task asks for input:** batch, form or file; the form fields (`Name | choice | A, B` or `Name | text`),
+  the file list and the number of rows. **Back to default** restores the guess from the task's name.
+- *Bots write "Waiting for user input"* (optional, FR-28): for checks on PCs where the window check isn't available.
+
+How GenieGuard works with the bot, S3 and Genie Pulse is explained in `docs/GENIEGUARD_PYTHON.md`.
 
 The list at the bottom shows the runs on this PC as they happen: result, the answer GenieGuard showed, and whether the
 run counted as the rerun of an open failure.

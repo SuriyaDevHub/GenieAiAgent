@@ -5,6 +5,10 @@ what a real user would see – the scenario's name never appears on their screen
 and tell you what to click next. The bottom list shows the runs on this PC as they happen.
 
 Nothing goes over the network for a failure: an API failure happens inside the bot, exactly as the .NET call fails.
+
+Users & tasks (second tab): add or remove test users (452xxxx), tick their tasks from the catalog (Genie Pulse's Bots &
+tasks plus the BOT_LOG folders – Refresh from S3 reads folder names only), and set how each task asks for input:
+straight away, a form with drop-downs, or an input-file list. The form data is completely dummy and stays on this PC.
 """
 
 from __future__ import annotations
@@ -12,13 +16,13 @@ from __future__ import annotations
 import sys
 import tkinter as tk
 from pathlib import Path
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common  # noqa: E402
 
 ALL_USERS, ALL_TASKS = "All users", "All tasks"
-STEPS = {"At the ICON login": "login", "At the Pricing API call": "pricing", "While creating ICON records": "icon"}
+STEPS = {"Right after the form is filled": "form", "At the ICON login": "login", "At the Pricing API call": "pricing", "While creating ICON records": "icon"}
 
 
 def load_users() -> list[dict]:
@@ -52,8 +56,13 @@ class Controls:
                  "and Arm. It stays until you change it. Users only see what a real user would see.").pack(anchor="w")
 
         self.runs_panel()  # packed first at the bottom, so it always stays visible
-        body = tk.Frame(self.root, padx=14)
-        body.pack(fill="both", expand=True)
+        tabs = ttk.Notebook(self.root)
+        tabs.pack(fill="both", expand=True, padx=14)
+        body = tk.Frame(tabs, padx=4, pady=6)
+        tabs.add(body, text="  Scenarios  ")
+        people = tk.Frame(tabs, padx=4, pady=6)
+        tabs.add(people, text="  Users & tasks  ")
+        self.editor = UsersAndTasks(people, self)
         self.who_panel(body)
         self.armed_panel(body)
         self.cards_panel(body)
@@ -129,7 +138,7 @@ class Controls:
                      fg="#555").pack(anchor="w", padx=22)
             if sid == "frozen":
                 self.step = ttk.Combobox(card, state="readonly", width=28, values=list(STEPS))
-                self.step.current(2)
+                self.step.current(3)
                 self.step.pack(anchor="w", padx=22, pady=2)
 
     # ── right: armed now + stories ────────────────────────────────────────────────────────────────
@@ -215,6 +224,249 @@ class Controls:
         self.root.after(3000, self.refresh_runs)
 
 
+# ── Users & tasks ───────────────────────────────────────────────────────────────────────────────────
+class UsersAndTasks:
+    """Left: test users. Middle: the task catalog – tick the user's tasks. Right: how the selected task asks for input."""
+
+    def __init__(self, parent: tk.Frame, controls: Controls):
+        self.c = controls
+        self.cat: list[dict] = []
+        self.users: list[dict] = []
+        self.shown: list[dict] = []
+        self.ticked: set[str] = set()
+
+        top = tk.Frame(parent)
+        top.pack(fill="x", pady=(0, 6))
+        self.note = tk.Label(top, text="", fg="#555", anchor="w")
+        self.note.pack(side="left", fill="x", expand=True)
+        ttk.Button(top, text="Refresh from S3 (BOT_LOG folders)", command=self.refresh_s3).pack(side="right")
+        ttk.Button(top, text="Reload", command=self.load).pack(side="right", padx=6)
+
+        # users
+        left = tk.LabelFrame(parent, text=" Test users ", padx=8, pady=6)
+        left.pack(side="left", fill="y")
+        self.ulist = tk.Listbox(left, height=16, width=30, exportselection=False)
+        self.ulist.pack(fill="y", expand=True)
+        self.ulist.bind("<<ListboxSelect>>", lambda _e: self.pick_user())
+        add = tk.Frame(left)
+        add.pack(fill="x", pady=(6, 0))
+        tk.Label(add, text="Employee no.").grid(row=0, column=0, sticky="w")
+        self.new_no = ttk.Entry(add, width=12)
+        self.new_no.insert(0, "452")
+        self.new_no.grid(row=0, column=1, sticky="w")
+        tk.Label(add, text="Name").grid(row=1, column=0, sticky="w")
+        self.new_name = ttk.Entry(add, width=18)
+        self.new_name.grid(row=1, column=1, sticky="w")
+        b = tk.Frame(left)
+        b.pack(fill="x", pady=4)
+        ttk.Button(b, text="Add user", command=self.add_user).pack(side="left")
+        ttk.Button(b, text="Remove", command=self.remove_user).pack(side="left", padx=6)
+        tk.Label(left, text="Test numbers only: 452xxxx.", fg="#777").pack(anchor="w")
+
+        # catalog
+        mid = tk.LabelFrame(parent, text=" Tasks – tick the user's tasks ", padx=8, pady=6)
+        mid.pack(side="left", fill="both", expand=True, padx=10)
+        sr = tk.Frame(mid)
+        sr.pack(fill="x")
+        tk.Label(sr, text="Search").pack(side="left")
+        self.q = tk.StringVar()
+        self.q.trace_add("write", lambda *_: self.fill_catalog())
+        ttk.Entry(sr, textvariable=self.q, width=30).pack(side="left", padx=6)
+        self.only_mine = tk.BooleanVar(value=False)
+        ttk.Checkbutton(sr, text="Only this user's", variable=self.only_mine, command=self.fill_catalog).pack(side="left")
+        self.tlist = tk.Listbox(mid, selectmode="multiple", exportselection=False, height=16)
+        self.tlist.pack(fill="both", expand=True, pady=4)
+        self.tlist.bind("<<ListboxSelect>>", lambda _e: self.tick_changed())
+        bb = tk.Frame(mid)
+        bb.pack(fill="x")
+        ttk.Button(bb, text="Save this user's tasks", command=self.save_tasks).pack(side="left")
+        self.count = tk.Label(bb, text="", fg="#555")
+        self.count.pack(side="left", padx=8)
+
+        # how the task asks for input
+        right = tk.LabelFrame(parent, text=" How the task asks for input (dummy data) ", padx=8, pady=6)
+        right.pack(side="left", fill="y")
+        self.which = tk.Label(right, text="Click a task in the list.", fg="#555", wraplength=330, justify="left")
+        self.which.pack(anchor="w")
+        self.kind = tk.StringVar(value="batch")
+        for k, label in common.TASK_TYPES.items():
+            ttk.Radiobutton(right, text=label, value=k, variable=self.kind).pack(anchor="w")
+        r = tk.Frame(right)
+        r.pack(anchor="w", pady=4)
+        tk.Label(r, text="Input rows").pack(side="left")
+        self.rows = ttk.Spinbox(r, from_=1, to=100000, width=8)
+        self.rows.pack(side="left", padx=6)
+        tk.Label(right, text="Form fields – one per line:  Name | choice | A, B, C\n(or Name | date, Name | text | default)",
+                 fg="#555", justify="left").pack(anchor="w", pady=(6, 0))
+        self.fields = tk.Text(right, width=44, height=7, font=("Consolas", 9))
+        self.fields.pack(anchor="w")
+        tk.Label(right, text="Input files – one name per line", fg="#555").pack(anchor="w", pady=(6, 0))
+        self.files = tk.Text(right, width=44, height=4, font=("Consolas", 9))
+        self.files.pack(anchor="w")
+        rb = tk.Frame(right)
+        rb.pack(anchor="w", pady=6)
+        ttk.Button(rb, text="Save", command=self.save_profile).pack(side="left")
+        ttk.Button(rb, text="Back to the default", command=self.reset_profile).pack(side="left", padx=6)
+        self.wait_line = tk.BooleanVar(value=common.log_waiting_line())
+        ttk.Checkbutton(right, text="Bots write 'Waiting for user input' when a form\nis open (FR-28 – optional; "
+                        "today's bots don't)", variable=self.wait_line, command=self.save_wait_line).pack(anchor="w", pady=(8, 0))
+        self.current_task: dict | None = None
+        self.load()
+
+    # Genie Pulse calls (key saved by the Genie Bot window when a tester signed in)
+    def _conn(self) -> tuple[str, str] | None:
+        key = common.load_key()
+        if not key:
+            self.note.config(text="Sign in once in the Genie Bot window (GenieBot.bat) – it saves the simulator key.", fg="#b00020")
+            return None
+        return common.settings()["pulse_url"], key
+
+    def _call(self, fn, *args):
+        conn = self._conn()
+        if conn is None:
+            return None
+        try:
+            return fn(*conn, *args)
+        except common.PulseError as e:
+            self.note.config(text=str(e)[:160], fg="#b00020")
+            return None
+
+    def load(self) -> None:
+        cat = self._call(common.catalog)
+        hello = self._call(common.hello)
+        if cat is None or hello is None:
+            return
+        self.cat = cat["tasks"]
+        info = cat.get("bot_log") or {}
+        self.users = [{"user": u["user"], "name": u.get("name", u["user"]),
+                       "tasks": [f"{t['bot']}/{t['task']}" for t in u.get("tasks", [])]} for u in hello["users"]]
+        self.note.config(fg="#555", text=f"{len(self.cat)} tasks: Genie Pulse's Bots & tasks + {info.get('tasks', 0)} from "
+                         f"BOT_LOG{(' (refreshed ' + info['at'][:16].replace('T', ' ') + ' UTC)') if info.get('at') else ''}.")
+        self.ulist.delete(0, "end")
+        for u in self.users:
+            self.ulist.insert("end", f"{u['user']} · {u['name']}  ({len(u['tasks'])} tasks)")
+        if self.users:
+            self.ulist.selection_set(0)
+        self.pick_user()
+
+    def refresh_s3(self) -> None:
+        self.note.config(text="Listing BOT_LOG folders…", fg="#555")
+        self.note.update()
+        found = self._call(common.refresh_catalog)
+        if found is not None:
+            self.load()
+            self.note.config(text=f"BOT_LOG: {found['bots']} bots, {found['tasks']} tasks found – folder names only, "
+                             "no log was read.", fg="#107c10")
+
+    def user(self) -> dict | None:
+        sel = self.ulist.curselection()
+        return self.users[sel[0]] if sel and sel[0] < len(self.users) else None
+
+    def pick_user(self) -> None:
+        u = self.user()
+        self.ticked = set(u["tasks"]) if u else set()
+        self.fill_catalog()
+
+    def fill_catalog(self) -> None:
+        q = self.q.get().strip().lower()
+        self.shown = [t for t in self.cat if (not q or q in t["ref"].lower())
+                      and (not self.only_mine.get() or t["ref"] in self.ticked)]
+        self.tlist.delete(0, "end")
+        for n, t in enumerate(self.shown):
+            kind = common.task_profile(t["bot"], t["task"])["type"]
+            self.tlist.insert("end", f"{t['bot']} · {t['task']}   [{kind}]   {t['source']}")
+            if t["ref"] in self.ticked:
+                self.tlist.selection_set(n)
+        self.count.config(text=f"{len(self.ticked)} ticked")
+
+    def tick_changed(self) -> None:
+        sel = set(self.tlist.curselection())
+        for n, t in enumerate(self.shown):
+            (self.ticked.add if n in sel else self.ticked.discard)(t["ref"])
+        self.count.config(text=f"{len(self.ticked)} ticked – Save to keep")
+        active = self.tlist.index("active")
+        if 0 <= active < len(self.shown):
+            self.show_profile(self.shown[active])
+
+    def save_tasks(self) -> None:
+        u = self.user()
+        if not u:
+            return
+        done = self._call(common.save_user, u["user"], u["name"], sorted(self.ticked))
+        if done is not None:
+            self.note.config(text=f"Saved: {u['user']} has {len(done['tasks'])} tasks. The Genie Bot window shows them "
+                             "after 'Refresh tasks'.", fg="#107c10")
+            self.load()
+            self.c.reload_users()
+
+    def add_user(self) -> None:
+        no, name = self.new_no.get().strip(), self.new_name.get().strip()
+        if not common.USER_RE.match(no):
+            messagebox.showwarning("Test users", "Test users are employee numbers 452xxxx (7 digits).")
+            return
+        if self._call(common.save_user, no, name or no, []) is not None:
+            self.load()
+            self.c.reload_users()
+
+    def remove_user(self) -> None:
+        u = self.user()
+        if u and messagebox.askyesno("Test users", f"Remove test user {u['user']}? Their runs stay in Genie Pulse."):
+            self._call(common.remove_user, u["user"])
+            self.load()
+            self.c.reload_users()
+
+    # the selected task's input profile (on this PC only)
+    def show_profile(self, t: dict) -> None:
+        self.current_task = t
+        p = common.task_profile(t["bot"], t["task"])
+        self.which.config(text=f"{t['bot']} · {t['task']}", fg="#111")
+        self.kind.set(p["type"])
+        self.rows.delete(0, "end")
+        self.rows.insert(0, str(p["rows"]))
+        self.fields.delete("1.0", "end")
+        for f in p["fields"]:
+            extra = ", ".join(f["choices"]) if f["kind"] == "choice" else f.get("default", "")
+            self.fields.insert("end", f"{f['name']} | {f['kind']}{(' | ' + extra) if extra else ''}\n")
+        self.files.delete("1.0", "end")
+        self.files.insert("end", "\n".join(p["files"]))
+
+    def save_profile(self) -> None:
+        t = self.current_task
+        if not t:
+            return
+        fields = []
+        for line in self.fields.get("1.0", "end").splitlines():
+            parts = [x.strip() for x in line.split("|")]
+            if not parts[0]:
+                continue
+            kind = parts[1] if len(parts) > 1 and parts[1] in ("choice", "date", "text") else "text"
+            extra = parts[2] if len(parts) > 2 else ""
+            fields.append({"name": parts[0], "kind": kind, "default": "" if kind == "choice" else extra,
+                           "choices": [x.strip() for x in extra.split(",") if x.strip()] if kind == "choice" else []})
+        files = [x.strip() for x in self.files.get("1.0", "end").splitlines() if x.strip()]
+        kind = self.kind.get()
+        if kind == "form" and not fields:
+            messagebox.showwarning("Form", "A form task needs at least one field.")
+            return
+        if kind == "file" and not files:
+            messagebox.showwarning("Input files", "A file task needs at least one file name.")
+            return
+        common.save_profile(t["bot"], t["task"], {"type": kind, "rows": self.rows.get(), "fields": fields, "files": files})
+        self.note.config(text=f"Saved how {t['task']} asks for input – used from its next run.", fg="#107c10")
+        self.fill_catalog()
+
+    def reset_profile(self) -> None:
+        if self.current_task:
+            common.save_profile(self.current_task["bot"], self.current_task["task"], None)
+            self.show_profile(self.current_task)
+            self.fill_catalog()
+
+    def save_wait_line(self) -> None:
+        s = common.settings()
+        s["log_waiting_line"] = bool(self.wait_line.get())
+        common.save_settings(s)
+
+
 # ── stories: (arm now, what to do, optional next-step button) ───────────────────────────────────────
 def _task_or_all(c: Controls) -> str:
     return c.target_task()
@@ -261,7 +513,18 @@ def story_busy_or_stuck(c: Controls):
             "shorter demo.)", "Everything clean", lambda: common.save_armed([]))
 
 
+def story_form(c: Controls):
+    u, task = c.target_user(), _task_or_all(c)
+    return (lambda: common.arm(u, task, "wrong_selection"),
+            "A task with a form (set it in Users & tasks).\n1. Start it: the bot asks for fund, date… – leave the form "
+            "open for a minute: GenieGuard shows 'waiting for the user's input', the Run monitor shows Waiting – never "
+            "stopped.\n2. Press Run: nothing is found for the selection → answer: check the selection.\n3. Click "
+            "'Selection fixed', rerun – resolved. (Cancel on the form = Cancelled, no incident.)",
+            "Selection fixed", lambda: common.arm(u, task, "clean"))
+
+
 STORIES = {
+    "Form task: waiting, wrong selection, cancel": story_form,
     "System down for several users": story_outage,
     "Bot defect: raise, Add me, fix ready": story_defect,
     "User can fix it (file in use)": story_user_fix,

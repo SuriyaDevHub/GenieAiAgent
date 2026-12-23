@@ -40,7 +40,7 @@ POLICY: list[tuple[set[str], re.Pattern[str], str]] = [
     ({"POST"}, re.compile(r"^/correlation/links$"), "admin"),
     ({"GET"}, re.compile(r"^/long-runs(/\d+|/limits)?$"), "admin"),  # user IDs: L2 only
     ({"PUT"}, re.compile(r"^/long-runs/limits$"), "manager"),
-    ({"GET"}, re.compile(r"^/monitor/bots$"), "viewer"),  # counts per bot and task; user IDs for L2 only
+    ({"GET"}, re.compile(r"^/monitor/(bots|trends)$"), "viewer"),  # counts; user lanes / filter for L2 only  # counts per bot and task; user IDs for L2 only
     ({"GET"}, re.compile(r"^/monitor/(live|users|runs|runs/[\w-]+)$"), "admin"),
     ({"GET"}, re.compile(r"^/known-issues(/\d+)?$"), "viewer"),
     ({"GET"}, re.compile(r"^/work$"), "admin"),

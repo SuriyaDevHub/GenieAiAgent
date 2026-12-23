@@ -202,6 +202,8 @@ export interface IncidentDetail extends IncidentSummary {
   review: { by: string; at: string | null; verdict: string; corrected_category: string; note: string };
   closed_reason: string;
   ticket_request: TicketRequest | null;
+  runs?: { id: number; run_id: string; state: string; result: string; duration: string; first_seen: string; ended_at: string | null;
+    incident_id: number | null; rerun_of: number | null; is_long: boolean; simulated: boolean; last_step: string }[];
   long_run?: { id: number; state: string; minutes_running: number; silent_minutes: number; last_step: string; progress: string; reports: number; first_seen: string } | null;
   jira?: { key: string; status: string; status_category: string; assignee: string; via_known_issue: boolean; known_issue_status: string; previous_keys: string[] } | null;
   error_message: string;

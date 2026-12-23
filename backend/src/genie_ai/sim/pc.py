@@ -221,3 +221,53 @@ def hello() -> dict:
               "tasks": [{"bot": cat[r]["bot"], "task": cat[r]["task"]} for r in u.get("tasks", []) if r in cat]}
              for u in wb.load_users()]
     return {"env": get_settings().env.upper(), "users": users, "at": utcnow().isoformat()}
+
+
+# ── test users and their task menus, edited from Test controls on the test PC (DEV / UAT testers with the key) ─
+def catalog() -> dict:
+    from genie_ai.sim import workbench as wb
+
+    return {"tasks": wb.catalog(), "bot_log": wb.log_catalog_info()}
+
+
+def refresh_catalog() -> dict:
+    """Bot and task FOLDER names from BOT_LOG in the log bucket – no file is read."""
+    from genie_ai.sim import workbench as wb
+
+    try:
+        found = wb.refresh_from_logs()
+    except wb.WorkbenchError as e:
+        raise SimPcError(str(e)) from e
+    with session_scope() as s:
+        audit(s, "sim-pc", "sim_pc.catalog_refreshed", "control", KEY, bots=found["bots"], tasks=found["tasks"])
+    return found
+
+
+def users() -> list[dict]:
+    from genie_ai.sim import workbench as wb
+
+    return wb.load_users()
+
+
+def save_user(user: str, name: str, tasks: list[str]) -> dict:
+    from genie_ai.sim import workbench as wb
+
+    if not isinstance(tasks, list) or len(tasks) > 200 or not all(isinstance(t, str) for t in tasks):
+        raise SimPcError("tasks must be a list of 'bot/task' names")
+    try:
+        entry = wb.save_user(user, name, tasks)
+    except wb.WorkbenchError as e:
+        raise SimPcError(str(e)) from e
+    with session_scope() as s:
+        audit(s, "sim-pc", "sim_pc.user_saved", "control", KEY, user=entry["user"], tasks=len(entry["tasks"]))
+    return entry
+
+
+def remove_user(user: str) -> None:
+    from genie_ai.sim import workbench as wb
+
+    if not wb.USER_RE.match(user or ""):
+        raise SimPcError("test users are employee numbers 452xxxx")
+    wb.remove_user(user)
+    with session_scope() as s:
+        audit(s, "sim-pc", "sim_pc.user_removed", "control", KEY, user=user)

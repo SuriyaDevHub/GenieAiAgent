@@ -81,7 +81,13 @@ Use the **Stories** in Test controls – each arms the scenario and shows the ne
 4. **"Busy or stuck?"** – story *Two tasks at once* for one user. Start both tasks: GenieGuard's strip shows both; the
    large one is a long run (Run monitor → Long runs), only the frozen one is stopped. (Lower the task limits first if
    you can't wait 15 / 30 minutes.)
-5. **"Today vs tomorrow"** – arm *Frozen bot*, start once **without** GenieGuard (nothing reaches anyone) and once
+5. **"A form waits for the user"** – story *Form task*. Start a form task (e.g. MF Task) and leave the form open
+   past the hang limit: the Run monitor shows **Waiting for the user** and nothing is stopped. Fill it in and press
+   **Run**: the bot finds no records ("Nothing was found for your selection" – check the fund or date). Start it
+   again and press **Cancel**: the run ends as *cancelled*, with no incident.
+6. **"How did the bots do this week?"** – open **Run monitor → Overview**: runs per day, what ran when (one lane per
+   user for L2), how long each task takes, when bots run, and where they fail. Click a bar to open those runs.
+7. **"Today vs tomorrow"** – arm *Frozen bot*, start once **without** GenieGuard (nothing reaches anyone) and once
    with it (stopped after the hang limit, uploaded, answered).
 
 ## Start again

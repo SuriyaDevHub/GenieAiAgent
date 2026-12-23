@@ -429,7 +429,7 @@ def draft_rule(inc, answer: dict | None = None) -> dict:
 
 
 # ── new built-in rules (once per rule-set version) ───────────────────────────────────────
-BUILTIN_KEY = "builtin_rules_v2"  # bump when config/rules.yaml gains rules
+BUILTIN_KEY = "builtin_rules_v3"  # bump when config/rules.yaml gains rules
 
 
 def add_new_builtin_rules(settings: Settings) -> list[str]:

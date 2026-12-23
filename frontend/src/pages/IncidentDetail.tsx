@@ -19,6 +19,9 @@ import { KnownIssue, L2Suggestion } from "../api/client";
 type DetailTab = "resolution" | "impact" | "timeline" | "evidence" | "similar" | "ticket" | "notes";
 
 /** One incident: header with status and key numbers, tabs for the details, and the L1 assistant column. */
+const RUN_RESULT: Record<string, string> = { completed: "Completed", partial: "Partially completed", failed: "Failed",
+  hung: "Stopped – not responding", lost: "Lost contact", cancelled: "Cancelled by the user" };
+
 export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { id?: string; backTo?: string }) {
   const params = useParams();
   const id = propId ?? params.id;
@@ -145,6 +148,21 @@ export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { 
           </div>}
 
           {tab === "timeline" && <Journey id={i.id} />}
+          {tab === "timeline" && !!i.runs?.length && <div className="card">
+            <h3 className="h">Runs of this problem</h3>
+            <p className="muted small">The failed run and every rerun of the same task after it, as GenieGuard reported them.</p>
+            <table className="t"><thead><tr><th>Started</th><th>Run</th><th>Result</th><th>Took</th><th>Last step</th><th></th></tr></thead>
+              <tbody>{i.runs.map((r) => (
+                <tr key={r.id}>
+                  <td className="small">{fmt(r.first_seen)}</td>
+                  <td>{r.run_id === i.run_id ? "This failure" : "Rerun"}{r.simulated && <span className="muted small"> · simulated</span>}</td>
+                  <td>{RUN_RESULT[r.result] ?? (r.state === "FINISHED" || r.state === "FAILED" ? r.state.toLowerCase() : "running")}</td>
+                  <td className="small">{r.duration}</td>
+                  <td className="small">{r.last_step || "–"}</td>
+                  <td className="small">{r.incident_id && r.incident_id !== i.id ? <Link to={`/incidents/${r.incident_id}`}>failed again – #{r.incident_id}</Link>
+                    : <Link to={r.is_long ? `/incidents/long-runs/${r.id}` : `/monitor/runs/${r.id}`}>run record</Link>}</td>
+                </tr>))}</tbody></table>
+          </div>}
           {tab === "timeline" && <div className="card">
             <h3 className="h">Summary</h3>
             <ol className="timeline">

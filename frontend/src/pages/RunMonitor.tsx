@@ -1,8 +1,9 @@
-import { fmt } from "../time";
+import { activeZone, fmt } from "../time";
+import { ChartCard, DayRow, DayTimeline, Durations, DurTask, Cell, Failing, GROUPS, Legend as ResultLegend, RunsPerDay, Timeline, WeekGrid, WhereItFails } from "./RunCharts";
 import { Fragment, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Badge, Input, Select } from "@fluentui/react-components";
+import { Badge, Button, Checkbox, Input, Select } from "@fluentui/react-components";
 import { api } from "../api/client";
 import { useCan } from "../api/auth";
 import { Empty, ErrorBar, Hint, Kpi } from "./common";
@@ -15,6 +16,17 @@ interface MonRun {
   is_long: boolean; minutes: number; duration: string; silent_minutes: number; busy: boolean; last_step: string;
   progress: string; started_at: string; first_seen: string; last_seen: string; ended_at: string | null;
   incident_id: number | null; simulated: boolean; rerun: boolean; usual_minutes: number | null; longer_than_usual: boolean;
+  rerun_of?: number | null; open_incident?: number | null;
+}
+
+/** "rerun of #12" / "#12 open for this task": the link between a run and the problem it belongs to. */
+function RunLinks({ r }: { r: MonRun }) {
+  const stop = (e: React.MouseEvent) => e.stopPropagation();
+  return <>
+    {r.rerun_of ? <Link to={`/incidents/${r.rerun_of}`} onClick={stop} className="small rm-link"> rerun of #{r.rerun_of}</Link>
+      : r.rerun && <Badge size="small" appearance="outline"> rerun</Badge>}
+    {r.open_incident && r.open_incident !== r.rerun_of && <Link to={`/incidents/${r.open_incident}`} onClick={stop} className="small rm-link"> #{r.open_incident} open for this task</Link>}
+  </>;
 }
 interface Stats { runs: number; completed: number; partial: number; failed: number; hung: number; lost: number; running: number;
   long: number; success_pct: number | null; usual: string; longest: string; last_run: string | null }
@@ -23,6 +35,7 @@ interface UserRow extends Stats { user_id: string; open_incidents: number; tasks
 
 const STATE: Record<string, { label: string; color: "brand" | "warning" | "danger" | "success" | "informative" | "subtle" }> = {
   RUNNING: { label: "Running", color: "brand" },
+  WAITING: { label: "Waiting for the user", color: "informative" },
   WATCHING: { label: "Long run – busy", color: "informative" },
   QUIET: { label: "Quiet – may be stuck", color: "warning" },
   LOST: { label: "Lost contact", color: "danger" },
@@ -33,6 +46,7 @@ const RESULT: Record<string, { label: string; color: "success" | "warning" | "da
   failed: { label: "Failed", color: "danger" },
   hung: { label: "Stopped – not responding", color: "danger" },
   lost: { label: "Lost contact", color: "subtle" },
+  cancelled: { label: "Cancelled by the user", color: "subtle" },
 };
 
 export function RunState({ r }: { r: Pick<MonRun, "state" | "result"> }) {
@@ -86,7 +100,7 @@ export function MonitorLive() {
           <thead><tr><th>Status</th><th>User</th><th>Bot · task</th><th>Started</th><th>Running for</th><th>Usual</th><th>Log silent</th><th>Last step</th><th>Last report</th></tr></thead>
           <tbody>{q.data.items.map((r) => (
             <tr key={r.id} className="lr-row" onClick={() => nav(runLink(r))}>
-              <td><RunState r={r} />{r.rerun && <Badge size="small" appearance="outline"> rerun</Badge>}{r.simulated && <Badge size="small" appearance="outline"> simulated</Badge>}</td>
+              <td><RunState r={r} /><RunLinks r={r} />{r.simulated && <Badge size="small" appearance="outline"> simulated</Badge>}</td>
               <td className="mono">{r.user_id}</td>
               <td>{r.bot}{r.task && <span className="muted"> · {r.task}</span>}</td>
               <td className="small">{fmt(r.first_seen)}</td>
@@ -176,13 +190,21 @@ export function MonitorUsers() {
   );
 }
 
+const CHART_KEYS = ["bot", "task", "day", "hour", "weekday", "user_id"] as const;
+
 export function MonitorHistory() {
   const nav = useNavigate();
-  const [q, setQ] = useState(new URLSearchParams(location.search).get("q") ?? "");
-  const [result, setResult] = useState("");
-  const [days, setDays] = useState("7");
-  const d = useQuery({ queryKey: ["monitor-runs", q, result, days], refetchInterval: 30000,
-    queryFn: () => api.get<{ items: MonRun[] }>(`/monitor/runs?q=${encodeURIComponent(q)}&result=${result}&days=${days}&limit=300`) });
+  const url = new URLSearchParams(location.search);
+  const [q, setQ] = useState(url.get("q") ?? url.get("user_id") ?? "");
+  const [result, setResult] = useState(url.get("result") ?? "");
+  const [days, setDays] = useState(url.get("days") ?? "7");
+  const [chart, setChart] = useState(() => Object.fromEntries(CHART_KEYS.filter((k) => k !== "user_id" && url.get(k)).map((k) => [k, url.get(k)!])));
+  const extra = Object.entries(chart).map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join("");
+  const d = useQuery({ queryKey: ["monitor-runs", q, result, days, extra], refetchInterval: 30000,
+    queryFn: () => api.get<{ items: MonRun[] }>(`/monitor/runs?q=${encodeURIComponent(q)}&result=${result}&days=${days}&limit=300&tz=${encodeURIComponent(activeZone())}${extra}`) });
+  const WEEK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const chip = Object.keys(chart).length > 0 && [chart.bot && `${chart.bot}${chart.task ? ` · ${chart.task}` : ""}`, chart.day && chart.day,
+    chart.weekday && `${WEEK[Number(chart.weekday)]}`, chart.hour && `${chart.hour.padStart(2, "0")}:00–${chart.hour.padStart(2, "0")}:59`].filter(Boolean).join(", ");
   return (
     <div className="page">
       <Hint text="Every run, newest first. A failed run links to its incident; a long run to its long-run history. Kept for 90 days." />
@@ -191,9 +213,10 @@ export function MonitorHistory() {
         <Select value={result} onChange={(_, x) => setResult(x.value)} aria-label="Result">
           <option value="">All results</option><option value="running">Running now</option><option value="completed">Completed</option>
           <option value="partial">Partially completed</option><option value="failed">Failed</option><option value="hung">Stopped – not responding</option>
-          <option value="lost">Lost contact</option><option value="long">Long runs</option>
+          <option value="lost">Lost contact</option><option value="cancelled">Cancelled by the user</option><option value="long">Long runs</option>
         </Select>
         <Days v={days} set={setDays} />
+        {chip && <Button size="small" appearance="outline" onClick={() => { setChart({}); history.replaceState(null, "", "/monitor/history"); }}>From the chart: {chip} ✕</Button>}
       </div>
       <ErrorBar error={d.error} />
       {d.data && d.data.items.length === 0 && <Empty title="No runs match" />}
@@ -203,7 +226,7 @@ export function MonitorHistory() {
           <tbody>{d.data.items.map((r) => (
             <tr key={r.id} className="lr-row" onClick={() => nav(runLink(r))}>
               <td className="small">{fmt(r.first_seen)}</td>
-              <td><RunState r={r} />{r.is_long && <Badge size="small" appearance="outline"> long run</Badge>}{r.rerun && <Badge size="small" appearance="outline"> rerun</Badge>}{r.simulated && <Badge size="small" appearance="outline"> simulated</Badge>}</td>
+              <td><RunState r={r} />{r.is_long && <Badge size="small" appearance="outline"> long run</Badge>}<RunLinks r={r} />{r.simulated && <Badge size="small" appearance="outline"> simulated</Badge>}</td>
               <td className="mono">{r.user_id}</td>
               <td>{r.bot}{r.task && <span className="muted"> · {r.task}</span>}</td>
               <td>{r.duration}{r.longer_than_usual && <div className="small rm-slow">longer than usual</div>}</td>
@@ -212,6 +235,88 @@ export function MonitorHistory() {
               <td>{r.incident_id ? <Link to={`/incidents/${r.incident_id}`} onClick={(e) => e.stopPropagation()}>#{r.incident_id}</Link> : "–"}</td>
             </tr>))}</tbody>
         </table></div>)}
+    </div>
+  );
+}
+
+
+// ── Overview: the run history as charts ─────────────────────────────────────────────────────────────
+interface Trends {
+  kpi: { runs: number; success_pct: number | null; median: string; long: number; slower: number; cancelled: number };
+  per_day: DayRow[]; timeline: Timeline; durations: DurTask[]; grid: Cell[][]; failing: Failing[];
+  options: { bots: string[]; tasks: string[]; users?: string[] }; users_shown: boolean;
+}
+
+export function MonitorOverview() {
+  const nav = useNavigate();
+  const l2 = useCan("admin");
+  const [days, setDays] = useState("7");
+  const [bot, setBot] = useState("");
+  const [task, setTask] = useState("");
+  const [user, setUser] = useState("");
+  const [sim, setSim] = useState(true);
+  const [day, setDay] = useState("");
+  const tz = activeZone();
+  const qs = `days=${days}&bot=${encodeURIComponent(bot)}&task=${encodeURIComponent(task)}&user_id=${encodeURIComponent(user)}&sim=${sim}&tz=${encodeURIComponent(tz)}&day=${day}`;
+  const q = useQuery({ queryKey: ["monitor-trends", qs], refetchInterval: 60000, queryFn: () => api.get<Trends>(`/monitor/trends?${qs}`) });
+  const t = q.data;
+  const toHistory = (p: Record<string, string | number>) => {
+    const base: Record<string, string> = { days, ...(bot ? { bot } : {}), ...(task ? { task } : {}), ...(user ? { user_id: user } : {}) };
+    nav(`/monitor/history?${new URLSearchParams({ ...base, ...Object.fromEntries(Object.entries(p).map(([k, v]) => [k, String(v)])) })}`);
+  };
+  const tasks = (t?.options.tasks ?? []).filter((x) => !bot || x.startsWith(`${bot}|`));
+  return (
+    <div className="page">
+      <Hint text="The run history as pictures: how runs went per day, what ran when, how long each task takes, when bots are used and where they fail. Hover for numbers, click to list the runs. Times in the zone chosen at the top." />
+      <div className="row filters">
+        <Days v={days} set={(v) => { setDays(v); setDay(""); }} />
+        <Select value={bot} onChange={(_, d) => { setBot(d.value); setTask(""); }} aria-label="Bot"><option value="">All bots</option>{t?.options.bots.map((b) => <option key={b}>{b}</option>)}</Select>
+        <Select value={task} onChange={(_, d) => setTask(d.value)} aria-label="Task"><option value="">All tasks</option>{tasks.map((x) => <option key={x} value={x.split("|")[1]}>{x.replace("|", " · ")}</option>)}</Select>
+        {l2 && <Select value={user} onChange={(_, d) => setUser(d.value)} aria-label="User"><option value="">All users</option>{t?.options.users?.map((u) => <option key={u}>{u}</option>)}</Select>}
+        <Checkbox label="Include simulated runs" checked={sim} onChange={(_, d) => setSim(!!d.checked)} />
+      </div>
+      <ErrorBar error={q.error} />
+      {t && (<>
+        <div className="kpis">
+          <Kpi label="Runs" value={t.kpi.runs} />
+          <Kpi label="Success" value={t.kpi.success_pct == null ? "–" : `${t.kpi.success_pct} %`} />
+          <Kpi label="Usual time (median)" value={t.kpi.median} />
+          <Kpi label="Long runs" value={t.kpi.long} />
+          <Kpi label="Longer than usual" value={t.kpi.slower} />
+          <Kpi label="Cancelled by the user" value={t.kpi.cancelled} />
+        </div>
+        <div className="rc-grid2">
+          <ChartCard title="Runs per day" ask="Are failures going up or down?" table={
+            <table className="t"><thead><tr><th>Day</th>{GROUPS.map((g) => <th key={g.k}>{g.label}</th>)}</tr></thead>
+              <tbody>{t.per_day.map((r) => <tr key={r.day}><td>{r.day}</td>{GROUPS.map((g) => <td key={g.k}>{r[g.k]}</td>)}</tr>)}</tbody></table>}>
+            <ResultLegend />
+            <RunsPerDay rows={t.per_day} onDay={(d) => toHistory({ day: d })} />
+          </ChartCard>
+          <ChartCard title="Where it fails" ask="Which bot task needs attention? Failed or stopped, out of the runs that ended." table={
+            <table className="t"><thead><tr><th>Bot · task</th><th>Runs</th><th>Failed or stopped</th><th>Rate</th></tr></thead>
+              <tbody>{t.failing.map((r) => <tr key={r.task}><td>{r.task}</td><td>{r.runs}</td><td>{r.failed}</td><td>{r.rate} %</td></tr>)}</tbody></table>}>
+            <WhereItFails rows={t.failing} onTask={(x) => { const [b, ...rest] = x.split(" · "); toHistory({ bot: b, task: rest.join(" · ") }); }} />
+          </ChartCard>
+        </div>
+        <ChartCard title="What ran when" ask={t.users_shown ? "One day, one lane per user: which tasks ran, how long, and what overlapped." : "One day, one lane per bot task: how long runs took and what overlapped."} table={
+          <table className="t"><thead><tr><th>{t.timeline.lane_kind}</th><th>Start</th><th>Took</th><th>Result</th><th>Bot · task</th></tr></thead>
+            <tbody>{t.timeline.lanes.flatMap((l) => l.runs.map((r) => <tr key={r.id}><td>{l.lane}</td><td>{`${String(Math.floor(r.start / 60)).padStart(2, "0")}:${String(Math.floor(r.start % 60)).padStart(2, "0")}`}</td><td>{Math.round(r.minutes)} min</td><td>{r.result}{r.is_long ? " · long run" : ""}</td><td>{r.label || l.lane}</td></tr>))}</tbody></table>}>
+          <ResultLegend />
+          <DayTimeline tl={t.timeline} onDay={setDay} />
+        </ChartCard>
+        <div className="rc-grid2">
+          <ChartCard title="How long each task takes" ask="Finished runs per task, with the usual time – is a run unusually slow?" table={
+            <table className="t"><thead><tr><th>Bot · task</th><th>Finished runs</th><th>Usual</th><th>Slowest 10 % from</th><th>Longest</th></tr></thead>
+              <tbody>{t.durations.map((r) => <tr key={r.task}><td>{r.task}</td><td>{r.runs}</td><td>{r.median} min</td><td>{r.p90} min</td><td>{r.max} min</td></tr>)}</tbody></table>}>
+            <Durations rows={t.durations} />
+          </ChartCard>
+          <ChartCard title="When bots run" ask="Busy hours and days – and when failures cluster." table={
+            <table className="t"><thead><tr><th>Day</th>{Array.from({ length: 24 }, (_, h) => <th key={h}>{h}</th>)}</tr></thead>
+              <tbody>{t.grid.map((row, d) => <tr key={d}><td>{["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][d]}</td>{row.map((c, h) => <td key={h}>{c.runs ? `${c.runs}${c.bad ? ` (${c.bad})` : ""}` : ""}</td>)}</tr>)}</tbody></table>}>
+            <WeekGrid grid={t.grid} onCell={(w, h) => toHistory({ weekday: w, hour: h })} />
+          </ChartCard>
+        </div>
+      </>)}
     </div>
   );
 }

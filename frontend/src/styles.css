@@ -856,3 +856,42 @@ tr.lr-row { cursor: pointer; }
 :root[data-theme="dark"] .rm-slow { color: #f2b950; }
 .linklike { background: none; border: 0; padding: 0; color: inherit; cursor: pointer; font: inherit; text-align: left; }
 .t td .fui-Badge + .fui-Badge { margin-left: 4px; }
+
+/* Run monitor → Overview charts (plain SVG). Result colours as on the rest of the Run monitor; lost = grey + stripes */
+.rc-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 16px; }
+.rc-grid2 > .card { margin-bottom: 0; } .rc-grid2 + .card, .card + .rc-grid2 { margin-top: 16px; }
+.rc-card { min-width: 0; } .rc-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.rc-head h3 { margin: 0 0 2px; } .rc-head p { margin: 0 0 8px; } .rc-tools { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
+.rc-plot { position: relative; } .rc-svg { width: 100%; height: auto; display: block; overflow: visible; }
+.rc-grid { stroke: var(--grid, #eceef3); stroke-width: 1; } .rc-base { stroke: var(--muted); stroke-width: 1; }
+.rc-axis, .rc-val { font-size: 11px; fill: var(--muted); } .rc-lane { font-size: 12px; fill: var(--ink, #1b1b1b); }
+.rc-hit { cursor: pointer; } g.rc-hit:hover rect:not([fill="transparent"]), rect.rc-hit:hover, circle.rc-hit:hover { filter: brightness(1.12); }
+.rc-ok { fill: #13a10e; background: #13a10e; } .rc-part { fill: #e6a700; background: #e6a700; } .rc-bad { fill: #d13438; background: #d13438; }
+.rc-cancel { fill: #0f6cbd; background: #0f6cbd; } .rc-running { fill: #7c4dff; background: #7c4dff; }
+.rc-lost { fill: #8a8a94; background: repeating-linear-gradient(135deg, #8a8a94 0 3px, #b9b9c2 3px 5px); }
+.rc-long { stroke: var(--ink, #1b1b1b); stroke-width: 1.5; stroke-dasharray: 3 2; }
+.rc-track { fill: var(--panel-2); stroke: var(--line); }
+.rc-dot { fill: #0f6cbd; fill-opacity: .55; stroke: var(--panel, #fff); stroke-width: 1.5; } .rc-dot.rc-slow { fill: #d13438; fill-opacity: .9; }
+.rc-median { stroke: var(--ink, #1b1b1b); stroke-width: 3; stroke-linecap: round; }
+.rc-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin: 0 0 6px; color: var(--muted); }
+.rc-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.rc-sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
+.rc-dotkey { background: #0f6cbd; opacity: .6; border-radius: 50%; } .rc-slowkey { background: #d13438; border-radius: 50%; } .rc-medkey { width: 3px; height: 14px; background: var(--ink, #1b1b1b); }
+.rc-heat { fill: var(--panel-2); background: var(--panel-2); }
+.rc-heat.rc-h1 { fill: #e6dcfd; background: #e6dcfd; } .rc-heat.rc-h2 { fill: #c3acf8; background: #c3acf8; } .rc-heat.rc-h3 { fill: #9a78f0; background: #9a78f0; }
+.rc-heat.rc-h4 { fill: #7046d9; background: #7046d9; } .rc-heat.rc-h5 { fill: #4a26a8; background: #4a26a8; }
+.rc-heat-bad.rc-h1 { fill: #fbdcdd; background: #fbdcdd; } .rc-heat-bad.rc-h2 { fill: #f3a9ac; background: #f3a9ac; } .rc-heat-bad.rc-h3 { fill: #e5717a; background: #e5717a; }
+.rc-heat-bad.rc-h4 { fill: #c93a45; background: #c93a45; } .rc-heat-bad.rc-h5 { fill: #8f1d27; background: #8f1d27; }
+.rc-daypick { align-items: center; gap: 10px; margin-bottom: 6px; }
+.rc-tip { position: absolute; z-index: 5; pointer-events: none; background: var(--tip, #fff); color: var(--ink, #1b1b1b); border: 1px solid var(--line);
+  border-radius: 6px; padding: 6px 10px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.14); max-width: 220px; white-space: nowrap; }
+.rc-tip-h { font-weight: 600; }
+:root[data-theme="dark"] .rc-cancel { fill: #3a86d8; background: #3a86d8; }
+:root[data-theme="dark"] .rc-dot { fill: #3a86d8; }
+:root[data-theme="dark"] .rc-heat.rc-h1 { fill: #2b2560; background: #2b2560; } :root[data-theme="dark"] .rc-heat.rc-h2 { fill: #45339a; background: #45339a; }
+:root[data-theme="dark"] .rc-heat.rc-h3 { fill: #6447d0; background: #6447d0; } :root[data-theme="dark"] .rc-heat.rc-h4 { fill: #8f74f2; background: #8f74f2; }
+:root[data-theme="dark"] .rc-heat.rc-h5 { fill: #c4b3ff; background: #c4b3ff; }
+:root[data-theme="dark"] .rc-heat-bad.rc-h1 { fill: #4a1d2a; background: #4a1d2a; } :root[data-theme="dark"] .rc-heat-bad.rc-h2 { fill: #7a2633; background: #7a2633; }
+:root[data-theme="dark"] .rc-heat-bad.rc-h3 { fill: #b0313f; background: #b0313f; } :root[data-theme="dark"] .rc-heat-bad.rc-h4 { fill: #e2626d; background: #e2626d; }
+:root[data-theme="dark"] .rc-heat-bad.rc-h5 { fill: #f6a9b0; background: #f6a9b0; }
+.rm-link { margin-left: 6px; white-space: nowrap; }

@@ -11,7 +11,7 @@ import ReviewBoard from "./pages/KbBoard";
 import Placeholder from "./pages/Placeholder";
 import { Correlation } from "./pages/Correlation";
 import { LongRuns } from "./pages/LongRuns";
-import { MonitorBots, MonitorHistory, MonitorLive, MonitorUsers } from "./pages/RunMonitor";
+import { MonitorBots, MonitorHistory, MonitorLive, MonitorOverview, MonitorUsers } from "./pages/RunMonitor";
 import AuditPage from "./pages/AuditPage";
 import DbBrowser from "./pages/DbBrowser";
 import EmailTemplates from "./pages/EmailTemplates";
@@ -66,7 +66,7 @@ const SECTIONS: Section[] = [
     tabs: [{ path: "/incidents", label: "All incidents", min: "viewer" }, { path: "/incidents/known", label: "Grouped by known issue", min: "viewer" }, { path: "/incidents/correlation", label: "Correlation", min: "viewer" }] },
   { group: "Work", path: "/monitor", label: "Run monitor", icon: <DesktopPulse24Regular />,
     purpose: "Every bot run as GenieGuard reports it – live, per bot and task, per user, and the history. Long runs (busy for a long time, not an error) are here too. Users never see this.",
-    tabs: [{ path: "/monitor", label: "Live", min: "admin" }, { path: "/monitor/bots", label: "Bots & tasks", min: "viewer" },
+    tabs: [{ path: "/monitor/overview", label: "Overview", min: "viewer" }, { path: "/monitor", label: "Live", min: "admin" }, { path: "/monitor/bots", label: "Bots & tasks", min: "viewer" },
            { path: "/monitor/users", label: "Users", min: "admin" }, { path: "/monitor/history", label: "History", min: "admin" },
            { path: "/incidents/long-runs", label: "Long runs", min: "admin" }] },
   { group: "Work", path: "/tickets", label: "Tickets & Follow-up", icon: <TicketDiagonal24Regular />,
@@ -262,6 +262,7 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
             <Route path="/incidents/correlation" element={page("/incidents/correlation", <Correlation />)} />
           </Route>
           <Route element={<SectionPage section={sec("/monitor")} />}>
+            <Route path="/monitor/overview" element={page("/monitor/overview", <MonitorOverview />)} />
             <Route path="/monitor" element={page("/monitor", <MonitorLive />)} />
             <Route path="/monitor/bots" element={page("/monitor/bots", <MonitorBots />)} />
             <Route path="/monitor/users" element={page("/monitor/users", <MonitorUsers />)} />

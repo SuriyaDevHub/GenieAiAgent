@@ -56,6 +56,8 @@ MAX_LOG = 20 * 1024 * 1024
 ERROR_LINE = re.compile(r"\t\[(ERROR|FATAL)\]", re.I)
 INFO_LINE = re.compile(r"\t\[INFO\] : (.*?);?$")
 COMPLETED = re.compile(r"Bot Run (Partially )?Completed", re.I)
+CANCELLED = re.compile(r"Bot Run Cancelled", re.I)  # the user pressed Cancel on the task's own form – not a failure
+WAITING = re.compile(r"\t\[INFO\] : Waiting for user input", re.I)  # FR-28 – optional line, not in today's bots
 PROGRESS = re.compile(r"Processed\s+([\d,]+\s*/\s*[\d,]+)", re.I)
 
 
@@ -168,6 +170,30 @@ def _cpu_seconds(pid: int) -> float:
         return 0.0
 
 
+def window_responding(pids: set[int]) -> bool | None:
+    """FR-28: does the bot still answer Windows messages? True = some visible window of the bot (or a process it
+    started) responds – it is waiting for the user, not frozen; False = all its windows are 'Not Responding'; None = no
+    visible window, or not Windows. Read-only (EnumWindows / IsHungAppWindow): GenieGuard never touches the window."""
+    if not WIN or not pids:
+        return None
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    seen: list[bool] = []
+    proto = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+
+    def each(hwnd, _lp):
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value in pids and user32.IsWindowVisible(hwnd):
+            seen.append(not user32.IsHungAppWindow(hwnd))
+        return True
+
+    try:
+        user32.EnumWindows(proto(each), 0)
+    except OSError:
+        return None
+    return any(seen) if seen else None
+
+
 def tree_cpu(root: int) -> tuple[float, list[str]]:
     """CPU seconds used so far by the bot and its child processes, and their names."""
     tree = _tree(root)
@@ -214,6 +240,8 @@ def classify(exit_code: int | None, hung: bool, log: str) -> str | None:
     if hung:
         return "HANG"
     errors = any(ERROR_LINE.search(line) for line in log.splitlines())
+    if not errors and CANCELLED.search(log):
+        return None
     done = bool(COMPLETED.search(log))
     if exit_code != 0 and not errors and not done:
         return "CRASH"
@@ -283,14 +311,15 @@ class Guard:
         code, hung, text, long_run = self.watch(bot, started, run_id, hang, long_after, report_every)
         failure = classify(code, hung, text)
         glog.info("%s run %s ended: exit %s, %s", self.key, run_id[:8], code, failure or "no failure")
-        end = ("hung" if hung else "failed") if failure else ("partial" if code == 2 else "completed")
+        end = (("hung" if hung else "failed") if failure else "cancelled" if CANCELLED.search(text)
+               else ("partial" if code == 2 else "completed"))
         self.report(run_id, started, end, 0, True, 0, [], text)  # FR-26: every run's end, for the Run monitor
         log = text
-        if parent:  # FR-12: report this run against the FAILED run
+        if parent and end != "cancelled":  # FR-12: report this run against the FAILED run (a cancel proves nothing)
             self.box.put_json(f"incidents/outcome/{parent}.json", {
                 "run_id": parent, "result": "failed" if failure else "success", "rerun_run_id": run_id,
                 "trigger": trigger, "exit_code": code})
-        common.note_run({"run_id": run_id, "result": failure or ("partially completed" if code == 2 else "completed"),
+        common.note_run({"run_id": run_id, "result": failure or {"cancelled": "cancelled", "partial": "partially completed"}.get(end, "completed"),
                          "counted_as_rerun": bool(parent)})
         if failure is None:
             self.ui.status(self.key, "finished – nothing to report")
@@ -361,6 +390,8 @@ class Guard:
         sample_every = min(max(hang / 10, 1), 60)
         names: list[str] = []
         log_path: Path | None = None
+        waiting = False  # FR-28: silent and idle, but the window answers (or the log says so) – the user's turn
+        last_wait_check = 0.0
         while bot.poll() is None:
             time.sleep(0.5)
             now = time.time()
@@ -383,18 +414,37 @@ class Guard:
                 self.ui.status(self.key, "long run – busy, Genie support can see it")
             if last_report is None:
                 last_report = started
+            idle_for = now - max(last_grow, last_busy)
+            was = waiting
+            if busy or silent < min(hang, 60):
+                waiting = False
+            elif now - last_wait_check >= sample_every:  # checked at most once per CPU sample
+                last_wait_check = now
+                waiting = self.waiting_for_user(bot.pid, log_path)
+            if waiting != was:
+                self.ui.status(self.key, "waiting for the user's input" if waiting else "running")
+                glog.info("%s run %s %s", self.key, run_id[:8], "waits for the user" if waiting else "runs again")
+                last_report = 0.0  # tell Genie Pulse straight away
             if now - last_report >= report_every:  # FR-26: every run reports every few minutes while it runs
                 last_report = now
-                phase = ("long_run" if busy else "quiet") if long_since is not None else "running"
+                phase = "waiting" if waiting else ("long_run" if busy else "quiet") if long_since is not None else "running"
                 self.report(run_id, started, phase, silent, busy, cpu_since_report, names, read_log(log_path))
                 cpu_since_report = 0.0
             limit = hang if size > 0 else startup
-            if silent > limit and now - max(last_grow, last_busy) > limit:  # silent AND idle: really hung
+            if silent > limit and idle_for > limit and not waiting:  # silent AND idle AND not answering: really hung
                 self.ui.status(self.key, "stopped responding – stopped by GenieGuard")
                 kill_tree(bot)
                 return None, True, read_log(log_path), long_since is not None
         time.sleep(0.3)  # let the last write land
         return bot.returncode, False, read_log(log_path or find_log(self.folder, started)), long_since is not None
+
+    def waiting_for_user(self, pid: int, log_path: Path | None) -> bool:
+        """A form is open: the window still answers Windows, or the bot's last line says it waits (FR-28)."""
+        responding = window_responding({p for p, _ in _tree(pid)})
+        if responding is not None:
+            return responding
+        tail = read_log(log_path).rstrip().splitlines()[-1:] if log_path else []
+        return bool(tail and WAITING.search(tail[0]))
 
     def report(self, run_id: str, started: float, phase: str, silent: float, busy: bool, cpu: float,
                names: list[str], log: str) -> None:

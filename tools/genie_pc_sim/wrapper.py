@@ -90,6 +90,7 @@ class Wrapper:
         top.pack(fill="x")
         tk.Label(top, text="Genie Bot", font=("Segoe UI", 18, "bold")).pack(side="left")
         ttk.Button(top, text="Sign out", command=self.sign_out).pack(side="right")
+        ttk.Button(top, text="Refresh tasks", command=lambda: self.refresh_tasks(name)).pack(side="right", padx=6)
         tk.Label(f, text=f"{name} ({self.user}) · Genie Pulse {self.env}", fg="#555").pack(anchor="w", pady=(0, 12))
         if not self.tasks:
             tk.Label(f, text="No tasks are allocated to you. Add tasks to this user in the workbench.").pack(anchor="w")
@@ -114,7 +115,19 @@ class Wrapper:
         tk.Label(f, text="Running now", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(10, 0))
         self.runs = tk.Listbox(f, height=8, width=70)
         self.runs.pack(anchor="w", fill="x")
-        self.root.after(2000, self.tick)
+        if getattr(self, "_tick_id", None):
+            self.root.after_cancel(self._tick_id)
+        self._tick_id = self.root.after(2000, self.tick)
+
+    def refresh_tasks(self, name: str) -> None:
+        """The task menu again from Genie Pulse – after a tester changed this user's tasks in Test controls."""
+        try:
+            me = next((u for u in common.hello(self.s["pulse_url"], self.key)["users"] if u["user"] == self.user), None)
+        except common.PulseError as e:
+            messagebox.showwarning("Genie Bot", str(e)[:300])
+            return
+        self.tasks = (me or {}).get("tasks", [])
+        self.menu((me or {}).get("name", name))
 
     def sign_out(self) -> None:
         if self.user and common.guard_alive(self.user):  # GenieGuard ends with the session (running tasks finish first)
@@ -195,7 +208,7 @@ class Wrapper:
         busy = t is not None and f"{t['bot']} · {t['task']}" in now
         self.start_btn.config(state="disabled" if busy else "normal", text="Already running" if busy else "Start task")
         if not once:
-            self.root.after(2000, self.tick)
+            self._tick_id = self.root.after(2000, self.tick)
 
 
 def main() -> None:

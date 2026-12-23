@@ -217,6 +217,9 @@ def get_incident(incident_id: int, user: User = Depends(current_user)) -> dict:
                             "silent_minutes": lr.silent_minutes, "last_step": lr.last_step, "progress": lr.progress,
                             "reports": len(lr.points or []), "first_seen": lr.first_seen.isoformat()}
                            if lr and sees_user_ids(user) else None)
+        from genie_ai import run_monitor
+
+        out["runs"] = run_monitor.runs_of_incident(i, sees_user_ids(user)) if sees_user_ids(user) else []
         return out
 
 

@@ -56,3 +56,22 @@ def test_only_contract_files_and_test_users(client):
                    content=b"log", headers=k)
     assert r.status_code == 200 and "_SIM/PC sim task/2026/December/4529101_Log_23Dec2026 10.00.00_AM.txt" in r.json()["key"]
     assert client.post("/api/v1/sim-pc/admin/cleanup", headers=DEV).json()["deleted"] >= 1
+
+
+def test_testers_edit_users_and_task_menus_with_the_key_only(client, monkeypatch):
+    from genie_ai.db import BotTask
+
+    with session_scope() as s:
+        s.merge(BotTask(bot="IM", task="Menu task A", enabled=True))
+        s.merge(BotTask(bot="IM", task="Menu task B", enabled=True))
+    assert client.get("/api/v1/sim-pc/users").status_code == 401  # no key, nothing
+    k = _key(client)
+    refs = {t["ref"] for t in client.get("/api/v1/sim-pc/catalog", headers=k).json()["tasks"]}
+    assert {"IM/Menu task A", "IM/Menu task B"} <= refs
+    r = client.put("/api/v1/sim-pc/users/4529401", json={"name": "Tester One", "tasks": ["IM/Menu task A", "IM/Nope"]}, headers=k)
+    assert r.status_code == 200 and r.json()["tasks"] == ["IM/Menu task A"]  # unknown tasks are dropped
+    hello = client.get("/api/v1/sim-pc/hello", headers=k).json()
+    assert {"bot": "IM", "task": "Menu task A"} in next(u for u in hello["users"] if u["user"] == "4529401")["tasks"]
+    assert client.put("/api/v1/sim-pc/users/1234567", json={"name": "x", "tasks": []}, headers=k).status_code == 400
+    assert client.delete("/api/v1/sim-pc/users/4529401", headers=k).status_code == 200
+    assert all(u["user"] != "4529401" for u in client.get("/api/v1/sim-pc/users", headers=k).json()["users"])

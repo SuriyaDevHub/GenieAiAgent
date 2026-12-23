@@ -30,8 +30,10 @@ DEFAULTS = {"long_after_min": 15, "hang_idle_min": 30, "report_every_min": 5, "h
             "lost_after_min": 15}
 LIMITS = {"long_after_min": (1, 600), "hang_idle_min": (2, 600), "report_every_min": (1, 60),
           "hard_limit_min": (10, 1440), "lost_after_min": (5, 240)}
-ACTIVE = ("RUNNING", "WATCHING", "QUIET", "LOST")
-PHASES = ("started", "running", "long_run", "quiet", "completed", "partial", "failed", "hung")
+ACTIVE = ("RUNNING", "WAITING", "WATCHING", "QUIET", "LOST")
+# waiting: the bot is showing the user a form and waits for an answer (not hung); cancelled: the user closed the form
+PHASES = ("started", "running", "waiting", "long_run", "quiet", "completed", "partial", "cancelled", "failed", "hung")
+END_PHASES = ("completed", "partial", "cancelled", "failed", "hung")
 RETENTION_DAYS = 90
 MAX_POINTS = 300
 PROGRESS_RE = re.compile(r"^\s*\d[\d,]{0,9}\s*/\s*\d[\d,]{0,9}\s*$")
@@ -137,7 +139,7 @@ def ingest(run_id: str, doc: dict, now: datetime | None = None) -> int:
                          parent_run_id=_s(doc, "parent_run_id", 64), state="RUNNING", result="", is_long=False,
                          simulated=bool(doc.get("simulated")), first_seen=now, points=[], alerts={})
             s.add(lr)
-        if lr.state in ("FINISHED", "FAILED") and phase not in ("completed", "partial", "failed", "hung"):
+        if lr.state in ("FINISHED", "FAILED") and phase not in END_PHASES:
             return lr.id  # a late report after the end: ignore
         lim = limits_for(lr.bot, lr.task)
         lr.minutes_running = max(point["min"], lr.minutes_running or 0)
@@ -146,12 +148,14 @@ def ingest(run_id: str, doc: dict, now: datetime | None = None) -> int:
         lr.progress = progress or lr.progress
         lr.processes = procs or lr.processes
         lr.last_seen = now
-        if phase in ("long_run", "quiet") or lr.minutes_running >= lim["long_after_min"]:
+        if phase in ("long_run", "quiet") or (phase != "waiting" and point["busy"] and lr.minutes_running >= lim["long_after_min"]):
             lr.is_long = True
         if phase in ("long_run", "quiet") or lr.is_long or len(lr.points or []) < 50:  # long runs keep every point
             lr.points = (list(lr.points or []) + [point])[-MAX_POINTS:]
-        if phase in ("completed", "partial"):
+        if phase in ("completed", "partial", "cancelled"):
             lr.state, lr.result, lr.ended_at = "FINISHED", phase, now
+        elif phase == "waiting":
+            lr.state = "WAITING"  # a form is open: the user has not answered yet – never an alert
         elif phase in ("failed", "hung"):
             lr.state, lr.result, lr.ended_at = "FAILED", phase, now
         elif lr.is_long:
@@ -165,7 +169,8 @@ def ingest(run_id: str, doc: dict, now: datetime | None = None) -> int:
             lr.ended_at = lr.ended_at or now
         s.flush()
         sent = dict(lr.alerts or {})
-        if lr.state in ACTIVE and lr.is_long:  # team e-mails are for long runs only – never for a normal run
+        if lr.state in ACTIVE and lr.state != "WAITING" and lr.is_long:  # team e-mails: long runs only; never while a
+            # form waits for the user
             if lr.minutes_running >= lim["hard_limit_min"] and "limit" not in sent:
                 sent["limit"] = now.isoformat()
                 events.append(("limit", lr.id))
@@ -198,7 +203,7 @@ def check(now: datetime | None = None) -> dict:
     lim_all = limits()
     lost = []
     with session_scope() as s:
-        for lr in s.scalars(select(LongRun).where(LongRun.state.in_(("RUNNING", "WATCHING", "QUIET")))):
+        for lr in s.scalars(select(LongRun).where(LongRun.state.in_(("RUNNING", "WAITING", "WATCHING", "QUIET")))):
             lim = limits_for(lr.bot, lr.task, lim_all)
             seen = lr.last_seen if lr.last_seen.tzinfo else lr.last_seen.replace(tzinfo=UTC)
             if now - seen >= timedelta(minutes=lim["lost_after_min"] + lim["report_every_min"]):

@@ -53,6 +53,10 @@ SCENARIOS: dict[str, dict] = {
     "bad_rows": {"title": "Bad input rows", "group": "Data problems",
                  "does": "Skips 3 rows with [WARNING] [DATA] lines and ends Partially Completed.",
                  "expect": "Not a failure – no window. L2 sees the data warnings after the BOT_LOG scan."},
+    "wrong_selection": {"title": "Nothing for the selection", "group": "User can fix it",
+                        "does": "Form / file tasks: whatever the user picks, the bot finds no records for it "
+                                "(e.g. no trades for the selected fund on that date) and stops.",
+                        "expect": "Answer: check the selection (fund, date, file) and run again."},
     "defect": {"title": "Bot defect", "group": "The bot needs a fix",
                "does": "NullReferenceException while creating the 3rd ICON record.",
                "expect": "Bot defect answer, Raise ticket. Other users with the same defect: Add me to the ticket."},
@@ -66,7 +70,7 @@ SCENARIOS: dict[str, dict] = {
                "does": "The window freezes at the chosen step: no CPU, no new log line.",
                "expect": "After the hang limit (30 min idle) GenieGuard stops it and uploads a HANG."},
 }
-FREEZE_STEPS = {"login": "Logging in to ICON", "pricing": "Calling Pricing API", "icon": "Creating ICON records"}
+FREEZE_STEPS = {"form": "Reading the selections", "login": "Logging in to ICON", "pricing": "Calling Pricing API", "icon": "Creating ICON records"}
 ARMED = "scenarios.json"
 
 
@@ -265,6 +269,26 @@ def hello(url: str, key: str) -> dict:
     return json.loads(_req("GET", "/hello", url, key))
 
 
+# test users and their task menus (kept in Genie Pulse; any DEV / UAT tester with the key may change them)
+def catalog(url: str, key: str) -> dict:
+    return json.loads(_req("GET", "/catalog", url, key))
+
+
+def refresh_catalog(url: str, key: str) -> dict:
+    return json.loads(_req("POST", "/catalog/refresh", url, key, b"", timeout=120))
+
+
+def save_user(url: str, key: str, user: str, name: str, tasks: list[str]) -> dict:
+    if not USER_RE.match(user):
+        raise PulseError("test users are employee numbers 452xxxx")
+    body = json.dumps({"name": name, "tasks": tasks}).encode()
+    return json.loads(_req("PUT", f"/users/{user}", url, key, body))
+
+
+def remove_user(url: str, key: str, user: str) -> None:
+    _req("DELETE", f"/users/{user}", url, key)
+
+
 def upload_bot_log(url: str, key: str, bot: str, task: str, user: str, started: datetime, body: bytes) -> str:
     q = urllib.parse.urlencode({"bot": bot, "task": task, "user": user, "started": started.replace(microsecond=0).isoformat()})
     return json.loads(_req("PUT", f"/bot-log?{q}", url, key, body))["key"]
@@ -278,8 +302,8 @@ def open_failures(url: str, key: str, user: str) -> dict:
 
 
 # ── the input file the bot reads (a CSV that Excel opens – and locks – like the real input workbook) ─
-def write_input(path: Path, kind: str) -> int:
-    rows = {"normal": 12, "bad": 12, "large": 20000}[kind]
+def write_input(path: Path, kind: str, rows: int = 0) -> int:
+    rows = 20000 if kind == "large" else (rows or 12)
     lines = ["ISIN,Issuer,Coupon,Maturity"]
     for i in range(1, rows + 1):
         isin, coupon = f"XS{i:010d}", f"{(i % 7) + 1}.25"
@@ -290,9 +314,86 @@ def write_input(path: Path, kind: str) -> int:
         lines.append(f"{isin},Test Issuer {i},{coupon},2030-06-{(i % 28) + 1:02d}")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n", "utf-8")
-    write_json(path.with_suffix(".kind.json"), {"kind": kind})
+    write_json(path.with_suffix(".kind.json"), {"kind": kind, "rows": rows})
     return rows
 
 
 def input_kind(path: Path) -> str:
-    return read_json(path.with_suffix(".kind.json"), {}).get("kind", "normal")
+    d = read_json(path.with_suffix(".kind.json"), {})
+    return f"{d.get('kind', 'normal')}:{d.get('rows', 12)}"
+
+
+# ── how a task asks the user for input (simulator only; completely dummy data, never sent to Genie Pulse) ──
+# batch: starts straight away · form: drop-downs and fields first · file: pick an input file from a list
+TASK_TYPES = {"batch": "Runs straight away", "form": "Asks for selections first (a form)",
+              "file": "Asks the user to pick an input file"}
+DUMMY = {
+    "Fund": ["Sample Fund A", "Sample Fund B", "Sample Bond Fund", "Sample Equity Fund"],
+    "Region": ["EMEA", "APAC", "Americas"],
+    "Instrument type": ["Bond", "Equity", "Fund unit"],
+    "Account": ["ACC-0001", "ACC-0002", "ACC-0003"],
+    "Book": ["Book 01", "Book 02"],
+}
+DUMMY_FILES = ["Sample_Input_01.csv", "Sample_Input_02.csv", "Sample_Input_03.csv"]
+PROFILES = "task_profiles.json"
+
+
+def default_profile(task: str) -> dict:
+    """A sensible guess from the task's name; a tester changes it in Test controls → Users & tasks."""
+    t = task.lower()
+    if any(w in t for w in ("upload", "recon", "import", "load", "match")):
+        kind = "file"
+    elif any(w in t for w in ("set-up", "setup", "create", "booking", "allocation", "entry", "mf ")):
+        kind = "form"
+    else:
+        kind = "batch"
+    return {"type": kind, "rows": 12, "fields": [
+        {"name": "Fund", "kind": "choice", "choices": DUMMY["Fund"]},
+        {"name": "Trade date", "kind": "date"},
+        {"name": "Instrument type", "kind": "choice", "choices": DUMMY["Instrument type"]},
+        {"name": "ISIN", "kind": "text", "default": "XS0000000001"}] if kind == "form" else [],
+        "files": list(DUMMY_FILES) if kind == "file" else []}
+
+
+def profiles() -> dict:
+    return read_json(ROOT / PROFILES, {})
+
+
+def task_profile(bot: str, task: str) -> dict:
+    p = profiles().get(f"{bot} · {task}")
+    return {**default_profile(task), **(p or {})}
+
+
+def save_profile(bot: str, task: str, profile: dict | None) -> None:
+    allp = profiles()
+    key = f"{bot} · {task}"
+    if profile is None:
+        allp.pop(key, None)
+    else:
+        allp[key] = clean_profile(profile)
+    write_json(ROOT / PROFILES, allp)
+
+
+def clean_profile(p: dict) -> dict:
+    """Only the shapes the bot understands; text kept short; no paths (file names only)."""
+    kind = p.get("type") if p.get("type") in TASK_TYPES else "batch"
+    fields = []
+    for f in (p.get("fields") or [])[:8]:
+        name = str(f.get("name", "")).strip()[:40]
+        if not name:
+            continue
+        k = f.get("kind") if f.get("kind") in ("choice", "date", "text") else "text"
+        fields.append({"name": name, "kind": k,
+                       "choices": [str(c).strip()[:40] for c in (f.get("choices") or []) if str(c).strip()][:12] if k == "choice" else [],
+                       "default": str(f.get("default", ""))[:40]})
+    files = [safe(Path(str(x)).name)[:60] for x in (p.get("files") or []) if str(x).strip()][:10]
+    try:
+        rows = max(1, min(int(p.get("rows", 12)), 100000))
+    except (TypeError, ValueError):
+        rows = 12
+    return {"type": kind, "fields": fields, "files": files, "rows": rows}
+
+
+def log_waiting_line() -> bool:
+    """FR-28 (optional, not in today's bots): the bot writes 'Waiting for user input' when it shows a form."""
+    return bool(settings().get("log_waiting_line", False))

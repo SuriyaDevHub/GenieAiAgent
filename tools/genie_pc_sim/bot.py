@@ -17,7 +17,7 @@ import os
 import sys
 import time
 import tkinter as tk
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from tkinter import ttk
 
@@ -44,10 +44,12 @@ class Bot:
         self.log = self.log_path.open("w", encoding="utf-8")
         self.warnings = 0
         self.code = 0
+        self.profile = common.task_profile(self.bot, self.task)
+        self.chosen: dict[str, str] = {}
 
         self.root = tk.Tk()
         self.root.title(f"{self.bot} Bot – {self.task}")
-        self.root.geometry("520x260")
+        self.root.geometry("560x300" if self.profile["type"] == "batch" else "560x480")
         self.root.protocol("WM_DELETE_WINDOW", lambda: None)  # like the real bots: it closes itself when done
         tk.Label(self.root, text=f"{self.bot} Bot", font=("Segoe UI", 15, "bold")).pack(anchor="w", padx=16, pady=(14, 0))
         tk.Label(self.root, text=f"Task: {self.task}   ·   User: {self.user}   ·   {self.cfg.get('mode', 'attended')}",
@@ -58,6 +60,8 @@ class Bot:
         self.bar.pack(fill="x", padx=16)
         self.detail = tk.Label(self.root, text="", fg="#555", anchor="w")
         self.detail.pack(fill="x", padx=16, pady=6)
+        self.ask = tk.Frame(self.root)  # the task's own input form, when it has one
+        self.ask.pack(fill="both", expand=True, padx=16)
         self.root.after(400, self.run)
 
     # ── the log (flushed per line: GenieGuard reads it while the bot runs) ──────────────────────
@@ -89,9 +93,103 @@ class Bot:
         while True:
             time.sleep(3600)
 
+    # ── what the user selects before the run (dummy data only) ────────────────────────────────────
+    def ask_user(self) -> bool:
+        """Shows the task's form or file list and waits for the user – the window stays responsive while it waits
+        (that is how GenieGuard tells 'waiting for the user' from 'frozen'). False = the user cancelled."""
+        p = self.profile
+        if p["type"] == "batch":
+            return True
+        unattended = self.cfg.get("mode") == "unattended"
+        if unattended:  # nobody to ask: the task's defaults
+            self.chosen = self.defaults()
+            self.line("INFO", "Unattended run – default selections used")
+            return True
+        what = "file selection" if p["type"] == "file" else "selection form"
+        self.status.config(text="Please make your selections and press Run." if p["type"] == "form"
+                           else "Please pick the input file and press Run.")
+        if common.log_waiting_line():
+            self.line("INFO", f"Waiting for user input: {self.task} {what}")
+        answer = tk.StringVar(value="")
+        widgets: dict[str, tk.Variable] = {}
+        grid = tk.Frame(self.ask)
+        grid.pack(fill="x", pady=(4, 8))
+        if p["type"] == "form":
+            for n, f in enumerate(p["fields"]):
+                tk.Label(grid, text=f["name"], anchor="w", width=16).grid(row=n, column=0, sticky="w", pady=3)
+                v = tk.StringVar(value=self.default_for(f))
+                if f["kind"] == "choice":
+                    w = ttk.Combobox(grid, textvariable=v, values=f["choices"], state="readonly", width=32)
+                else:
+                    w = ttk.Entry(grid, textvariable=v, width=35)
+                w.grid(row=n, column=1, sticky="w", pady=3)
+                widgets[f["name"]] = v
+        else:
+            tk.Label(grid, text="Input file", anchor="w").pack(anchor="w")
+            lb = tk.Listbox(grid, height=min(6, max(3, len(p["files"]))), exportselection=False, width=44)
+            for name in p["files"]:
+                lb.insert("end", name)
+            lb.selection_set(0)
+            lb.pack(anchor="w", pady=4)
+            v = tk.StringVar(value=p["files"][0] if p["files"] else "")
+            lb.bind("<<ListboxSelect>>", lambda _e: v.set(lb.get(lb.curselection()[0]) if lb.curselection() else ""))
+            widgets["Input file"] = v
+        msg = tk.Label(self.ask, text="", fg="#b00020", anchor="w")
+        msg.pack(fill="x")
+        row = tk.Frame(self.ask)
+        row.pack(fill="x", pady=8)
+
+        def ok() -> None:
+            empty = [k for k, v in widgets.items() if not str(v.get()).strip()]
+            if empty:
+                msg.config(text=f"Please fill in: {', '.join(empty)}")
+                return
+            answer.set("run")
+
+        ttk.Button(row, text="Run", command=ok).pack(side="left")
+        ttk.Button(row, text="Cancel", command=lambda: answer.set("cancel")).pack(side="left", padx=8)
+        auto = os.environ.get("GENIE_SIM_AUTO_FORM", "")  # automated checks only: "<seconds>:run|cancel"
+        if auto:
+            secs, _, what = auto.partition(":")
+            self.root.after(int(float(secs) * 1000), lambda: ok() if what == "run" else answer.set("cancel"))
+        self.root.wait_variable(answer)  # the event loop keeps running: responsive, idle, no new log line
+        self.chosen = {k: str(v.get()).strip() for k, v in widgets.items()}
+        for w in self.ask.winfo_children():
+            w.destroy()
+        if answer.get() != "run":
+            return False
+        return True
+
+    def default_for(self, f: dict) -> str:
+        if f["kind"] == "date":
+            return f.get("default") or date.today().strftime("%d/%m/%Y")
+        if f["kind"] == "choice":
+            return f.get("default") or (f["choices"][0] if f["choices"] else "")
+        return f.get("default", "")
+
+    def defaults(self) -> dict:
+        p = self.profile
+        if p["type"] == "file":
+            return {"Input file": p["files"][0] if p["files"] else self.cfg["input"]}
+        return {f["name"]: self.default_for(f) for f in p["fields"]}
+
+    def selection_text(self) -> str:
+        return ", ".join(f"{k}={v}" for k, v in self.chosen.items()) or "today's run"
+
     # ── the task ──────────────────────────────────────────────────────────────────────────────────
     def run(self) -> None:
+        c = self.cfg
+        for t in (f"{self.bot} PROD Bot triggered", f"Version : Ver. {c.get('version', '4.2.1')}", f"Task : {self.task}",
+                  f"Logged in user : {self.user}", f"Run mode : {c.get('mode', 'attended')}"):
+            self.line("INFO", t)
         try:
+            if not self.ask_user():
+                self.line("INFO", "User cancelled the task")
+                self.line("INFO", "Bot Run Cancelled")
+                self.status.config(text="Cancelled – nothing was changed.", fg="#555")
+                self.code = 3
+                self.finish()
+                return
             self.work()
         except BotError as e:
             self.line("ERROR", e.text, e.stack)
@@ -104,9 +202,10 @@ class Bot:
 
     def work(self) -> None:
         c = self.cfg
-        for t in (f"{self.bot} PROD Bot triggered", f"Version : Ver. {c.get('version', '4.2.1')}", f"Task : {self.task}",
-                  f"Logged in user : {self.user}", f"Run mode : {c.get('mode', 'attended')}"):
-            self.line("INFO", t)
+        for k, v in self.chosen.items():
+            self.line("INFO", f"Selected {k} : {v}")
+        if self.chosen:
+            self.step("Reading the selections", 3, wait=0.6)
         self.step("Logging in to ICON", 5)
         if self.scenario == "icon_down":
             self.pump(8)
@@ -116,8 +215,18 @@ class Bot:
                             f"at Genie.{self.ns}.Runner.Run() in Runner.cs:line 102"])
         self.step("ICON login successful", 10)
 
-        inp = self.folder / c["input"]
-        self.step(f"Opening input file {c['input']}", 15)
+        name = self.chosen.get("Input file") or c["input"]
+        inp = self.folder / common.safe(name)
+        if self.profile["type"] == "form":
+            self.step(f"Fetching records for {self.selection_text()}", 15)
+        else:
+            self.step(f"Opening input file {name}", 15)
+        if self.scenario == "wrong_selection":
+            self.pump(1)
+            raise BotError(f"Genie.{self.ns}.Data.NoRecordsException: No records found for {self.selection_text()}. "
+                           "Check the selection and run the task again.",
+                           [f"at Genie.{self.ns}.Data.RecordSource.Load(Selection selection) in RecordSource.cs:line 64",
+                            f"at Genie.{self.ns}.Runner.Run() in Runner.cs:line 112"])
         rows = self.read_input(inp)
         self.step(f"Input rows found: {len(rows)}", 20, wait=0.6)
 
@@ -162,8 +271,9 @@ class Bot:
 
     def read_input(self, path: Path) -> list[dict]:
         want = {"bad_rows": "bad", "long_run": "large"}.get(self.scenario, "normal")
-        if common.input_kind(path) != want or not path.exists():  # the presenter's scenario decides the input
-            common.write_input(path, want)
+        n = self.profile.get("rows", 12)
+        if common.input_kind(path) != f"{want}:{20000 if want == 'large' else n}" or not path.exists():
+            common.write_input(path, want, n)  # the presenter's scenario (and the task's row count) decide the input
         reader = [f"at Genie.{self.ns}.InputReader.Open(String path) in InputReader.cs:line 42",
                   f"at Genie.{self.ns}.Runner.Run() in Runner.cs:line 118"]
         if self.scenario == "file_missing":
@@ -219,7 +329,9 @@ class Bot:
                 self.root.update()
 
     def finish(self) -> None:
-        if self.code == 0:
+        if self.code == 3:
+            pass  # cancelled by the user: its own last line is already in the log
+        elif self.code == 0:
             self.line("INFO", "Bot Run Partially Completed" if self.warnings else "Bot Run Completed")
             self.code = 2 if self.warnings else 0
             self.status.config(text="Partially completed – some input rows were skipped." if self.warnings
@@ -230,7 +342,7 @@ class Bot:
         self.upload()
         if not os.environ.get("GENIE_GUARD_RUN"):  # GenieGuard off: note the run for Test controls ourselves
             common.note_run({"run_id": self.log_path.name, "user": self.user, "bot": self.bot, "task": self.task,
-                             "result": {0: "completed", 2: "partially completed"}.get(self.code, "failed"),
+                             "result": {0: "completed", 2: "partially completed", 3: "cancelled"}.get(self.code, "failed"),
                              "guard": False})
         self.pump(3)
         self.root.destroy()

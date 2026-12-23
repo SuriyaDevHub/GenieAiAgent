@@ -52,6 +52,44 @@ async def put_bot_log(request: Request, bot: str = Query(..., max_length=60), ta
         raise HTTPException(400, str(e)) from e
 
 
+@door.get("/catalog", dependencies=[Depends(_key)])
+def catalog() -> dict:
+    return pc.catalog()
+
+
+@door.post("/catalog/refresh", dependencies=[Depends(_key)])
+def refresh_catalog() -> dict:
+    try:
+        return pc.refresh_catalog()
+    except pc.SimPcError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@door.get("/users", dependencies=[Depends(_key)])
+def users() -> dict:
+    return {"users": pc.users()}
+
+
+@door.put("/users/{user}", dependencies=[Depends(_key)])
+async def save_user(user: str, request: Request) -> dict:
+    try:
+        body = await request.json()
+        return pc.save_user(user, str(body.get("name", "")), body.get("tasks", []))
+    except (ValueError, AttributeError) as e:
+        raise HTTPException(400, "send {name, tasks}") from e
+    except pc.SimPcError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@door.delete("/users/{user}", dependencies=[Depends(_key)])
+def remove_user(user: str) -> dict:
+    try:
+        pc.remove_user(user)
+    except pc.SimPcError as e:
+        raise HTTPException(400, str(e)) from e
+    return {"ok": True}
+
+
 @router.get("/key")
 def key_status() -> dict:
     return pc.key_status()
