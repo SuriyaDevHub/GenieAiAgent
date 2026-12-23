@@ -1,0 +1,217 @@
+import { fmt } from "../time";
+import { Fragment, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { Badge, Input, Select } from "@fluentui/react-components";
+import { api } from "../api/client";
+import { useCan } from "../api/auth";
+import { Empty, ErrorBar, Hint, Kpi } from "./common";
+
+// Run monitor: every bot run GenieGuard reports – at its start, every few minutes and at its end (FR-26). For L2 and
+// managers; viewers see the per-bot counts only. Users are never contacted about any of this.
+
+interface MonRun {
+  id: number; run_id: string; bot: string; task: string; user_id: string; mode: string; state: string; result: string;
+  is_long: boolean; minutes: number; duration: string; silent_minutes: number; busy: boolean; last_step: string;
+  progress: string; started_at: string; first_seen: string; last_seen: string; ended_at: string | null;
+  incident_id: number | null; simulated: boolean; rerun: boolean; usual_minutes: number | null; longer_than_usual: boolean;
+}
+interface Stats { runs: number; completed: number; partial: number; failed: number; hung: number; lost: number; running: number;
+  long: number; success_pct: number | null; usual: string; longest: string; last_run: string | null }
+interface BotRow extends Stats { bot: string; tasks: (Stats & { task: string; users: (Stats & { user_id: string })[] })[] }
+interface UserRow extends Stats { user_id: string; open_incidents: number; tasks: (Stats & { bot: string; task: string })[] }
+
+const STATE: Record<string, { label: string; color: "brand" | "warning" | "danger" | "success" | "informative" | "subtle" }> = {
+  RUNNING: { label: "Running", color: "brand" },
+  WATCHING: { label: "Long run – busy", color: "informative" },
+  QUIET: { label: "Quiet – may be stuck", color: "warning" },
+  LOST: { label: "Lost contact", color: "danger" },
+};
+const RESULT: Record<string, { label: string; color: "success" | "warning" | "danger" | "subtle" }> = {
+  completed: { label: "Completed", color: "success" },
+  partial: { label: "Partially completed", color: "warning" },
+  failed: { label: "Failed", color: "danger" },
+  hung: { label: "Stopped – not responding", color: "danger" },
+  lost: { label: "Lost contact", color: "subtle" },
+};
+
+export function RunState({ r }: { r: Pick<MonRun, "state" | "result"> }) {
+  const x = STATE[r.state] ?? RESULT[r.result] ?? { label: r.state, color: "subtle" as const };
+  return <Badge appearance="tint" color={x.color}>{x.label}</Badge>;
+}
+
+const runLink = (r: MonRun) => (r.is_long ? `/incidents/long-runs/${r.id}` : r.incident_id ? `/incidents/${r.incident_id}` : `/monitor/runs/${r.id}`);
+
+const DAYS = [["1", "Today"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"]];
+function Days({ v, set }: { v: string; set: (x: string) => void }) {
+  return <Select value={v} onChange={(_, d) => set(d.value)} aria-label="Period">{DAYS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select>;
+}
+
+/** Completed / partly / failed (incl. stopped) / lost as one thin bar; the numbers are in the columns beside it. */
+function ResultBar({ s }: { s: Stats }) {
+  const parts: [string, number, string][] = [["ok", s.completed, "completed"], ["part", s.partial, "partially completed"],
+    ["bad", s.failed + s.hung, "failed or stopped"], ["lost", s.lost, "lost contact"]];
+  const total = parts.reduce((a, [, n]) => a + n, 0);
+  if (!total) return <span className="muted small">–</span>;
+  return (
+    <span className="rm-bar" role="img" aria-label={parts.filter(([, n]) => n).map(([, n, l]) => `${n} ${l}`).join(", ")}>
+      {parts.filter(([, n]) => n).map(([k, n, l]) => <i key={k} className={`rm-${k}`} style={{ flexGrow: n }} title={`${n} ${l}`} />)}
+    </span>
+  );
+}
+const Legend = () => (
+  <p className="muted small rm-legend"><i className="rm-ok" /> completed <i className="rm-part" /> partially completed <i className="rm-bad" /> failed or stopped <i className="rm-lost" /> lost contact</p>
+);
+const pct = (s: Stats) => (s.success_pct == null ? "–" : `${s.success_pct} %`);
+
+export function MonitorLive() {
+  const nav = useNavigate();
+  const q = useQuery({ queryKey: ["monitor-live"], refetchInterval: 15000, queryFn: () => api.get<{ items: MonRun[]; counts: Record<string, number> }>("/monitor/live") });
+  const c = q.data?.counts ?? {};
+  const slow = (q.data?.items ?? []).filter((r) => r.longer_than_usual).length;
+  return (
+    <div className="page">
+      <Hint text="Every bot run going on now, as GenieGuard reports it: at the start, every few minutes and at the end. Users are never contacted about this – it is for L2, e.g. when a user calls to say a run is taking long. Refreshes every 15 seconds." />
+      <div className="kpis">
+        <Kpi label="Running now" value={(c.RUNNING ?? 0) + (c.WATCHING ?? 0)} />
+        <Kpi label="Long runs (busy)" value={c.WATCHING ?? 0} />
+        <Kpi label="Quiet – may be stuck" value={c.QUIET ?? 0} />
+        <Kpi label="Lost contact" value={c.LOST ?? 0} />
+        <Kpi label="Longer than usual" value={slow} />
+      </div>
+      <ErrorBar error={q.error} />
+      {q.data && q.data.items.length === 0 && <Empty title="No bot is running right now" />}
+      {q.data && q.data.items.length > 0 && (
+        <div className="table-scroll"><table className="t">
+          <thead><tr><th>Status</th><th>User</th><th>Bot · task</th><th>Started</th><th>Running for</th><th>Usual</th><th>Log silent</th><th>Last step</th><th>Last report</th></tr></thead>
+          <tbody>{q.data.items.map((r) => (
+            <tr key={r.id} className="lr-row" onClick={() => nav(runLink(r))}>
+              <td><RunState r={r} />{r.rerun && <Badge size="small" appearance="outline"> rerun</Badge>}{r.simulated && <Badge size="small" appearance="outline"> simulated</Badge>}</td>
+              <td className="mono">{r.user_id}</td>
+              <td>{r.bot}{r.task && <span className="muted"> · {r.task}</span>}</td>
+              <td className="small">{fmt(r.first_seen)}</td>
+              <td>{r.duration}{r.longer_than_usual && <div className="small rm-slow">longer than usual</div>}{r.progress && <div className="muted small">{r.progress}</div>}</td>
+              <td className="small">{r.usual_minutes != null ? `${Math.round(r.usual_minutes)} min` : "–"}</td>
+              <td className="small">{Math.round(r.silent_minutes)} min</td>
+              <td className="small">{r.last_step || "–"}</td>
+              <td className="small">{fmt(r.last_seen)}</td>
+            </tr>))}</tbody>
+        </table></div>)}
+    </div>
+  );
+}
+
+export function MonitorBots() {
+  const [days, setDays] = useState("7");
+  const [open, setOpen] = useState<string | null>(null);
+  const l2 = useCan("admin");
+  const q = useQuery({ queryKey: ["monitor-bots", days], refetchInterval: 60000, queryFn: () => api.get<{ items: BotRow[]; users_shown: boolean }>(`/monitor/bots?days=${days}`) });
+  const all = (q.data?.items ?? []).reduce((a, b) => ({ runs: a.runs + b.runs, ok: a.ok + b.completed + b.partial, bad: a.bad + b.failed + b.hung }), { runs: 0, ok: 0, bad: 0 });
+  return (
+    <div className="page">
+      <Hint text={`How each bot and task is doing, from every run GenieGuard reported. Open a bot to see its tasks${l2 ? " and, per task, each user" : ""}. Success = completed or partially completed, out of the runs that ended.`} />
+      <div className="row filters"><Days v={days} set={setDays} /></div>
+      <div className="kpis">
+        <Kpi label="Runs" value={all.runs} />
+        <Kpi label="Completed (incl. partly)" value={all.ok} />
+        <Kpi label="Failed or stopped" value={all.bad} />
+        <Kpi label="Bots" value={q.data?.items.length ?? 0} />
+      </div>
+      <ErrorBar error={q.error} />
+      {q.data && q.data.items.length === 0 && <Empty title="No runs reported in this period" />}
+      {q.data && q.data.items.length > 0 && (<>
+        <Legend />
+        <div className="table-scroll"><table className="t rm-table">
+          <thead><tr><th>Bot / task{q.data.users_shown ? " / user" : ""}</th><th>Runs</th><th>Results</th><th>Completed</th><th>Partly</th><th>Failed</th><th>Stopped</th><th>Success</th><th>Long runs</th><th>Usual time</th><th>Longest</th><th>Last run</th></tr></thead>
+          <tbody>{q.data.items.map((b) => (
+            <Fragment key={b.bot}>
+              <StatRow s={b} name={<button className="linklike" aria-expanded={open === b.bot} onClick={() => setOpen(open === b.bot ? null : b.bot)}>{open === b.bot ? "▾" : "▸"} <b>{b.bot}</b> <span className="muted small">{b.tasks.length} task{b.tasks.length === 1 ? "" : "s"}</span></button>} />
+              {open === b.bot && b.tasks.map((t) => (
+                <Fragment key={t.task}>
+                  <StatRow s={t} cls="rm-task" name={<span>{t.task || "–"}</span>} />
+                  {t.users.map((u) => <StatRow key={u.user_id} s={u} cls="rm-user" name={<Link className="mono" to={`/monitor/history?q=${encodeURIComponent(u.user_id)}`}>{u.user_id}</Link>} />)}
+                </Fragment>))}
+            </Fragment>))}</tbody>
+        </table></div>
+      </>)}
+    </div>
+  );
+}
+
+function StatRow({ s, name, cls }: { s: Stats; name: JSX.Element; cls?: string }) {
+  return (
+    <tr className={cls}>
+      <td>{name}</td><td>{s.runs}</td><td><ResultBar s={s} /></td><td>{s.completed}</td><td>{s.partial}</td><td>{s.failed}</td><td>{s.hung}</td>
+      <td>{pct(s)}</td><td>{s.long}</td><td>{s.usual}</td><td>{s.longest}</td><td className="small">{s.last_run ? fmt(s.last_run) : "–"}</td>
+    </tr>
+  );
+}
+
+export function MonitorUsers() {
+  const [days, setDays] = useState("7");
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState<string | null>(null);
+  const d = useQuery({ queryKey: ["monitor-users", days], refetchInterval: 60000, queryFn: () => api.get<{ items: UserRow[] }>(`/monitor/users?days=${days}`) });
+  const rows = (d.data?.items ?? []).filter((u) => !q.trim() || u.user_id.includes(q.trim()));
+  return (
+    <div className="page">
+      <Hint text="Per user: how their runs went, per bot task, and their open incidents – useful when a user says 'it always fails for me' or 'it takes ages for me'. Users never see this." />
+      <div className="row filters"><Days v={days} set={setDays} /><Input placeholder="Employee number" value={q} onChange={(_, x) => setQ(x.value)} /></div>
+      <ErrorBar error={d.error} />
+      {d.data && rows.length === 0 && <Empty title="No runs reported in this period" />}
+      {rows.length > 0 && (<>
+        <Legend />
+        <div className="table-scroll"><table className="t rm-table">
+          <thead><tr><th>User / bot task</th><th>Runs</th><th>Results</th><th>Completed</th><th>Partly</th><th>Failed</th><th>Stopped</th><th>Success</th><th>Long runs</th><th>Usual time</th><th>Longest</th><th>Last run</th></tr></thead>
+          <tbody>{rows.map((u) => (
+            <Fragment key={u.user_id}>
+              <StatRow s={u} name={<span><button className="linklike" aria-expanded={open === u.user_id} onClick={() => setOpen(open === u.user_id ? null : u.user_id)}>{open === u.user_id ? "▾" : "▸"} <b className="mono">{u.user_id}</b></button>
+                {u.open_incidents > 0 && <> <Link to={`/incidents?q=${encodeURIComponent(u.user_id)}`}><Badge size="small" color="warning" appearance="tint">{u.open_incidents} open incident{u.open_incidents === 1 ? "" : "s"}</Badge></Link></>}
+                {" "}<Link className="small" to={`/monitor/history?q=${encodeURIComponent(u.user_id)}`}>runs</Link></span>} />
+              {open === u.user_id && u.tasks.map((t) => <StatRow key={`${t.bot}|${t.task}`} s={t} cls="rm-task" name={<span>{t.bot} <span className="muted">· {t.task}</span></span>} />)}
+            </Fragment>))}</tbody>
+        </table></div>
+      </>)}
+    </div>
+  );
+}
+
+export function MonitorHistory() {
+  const nav = useNavigate();
+  const [q, setQ] = useState(new URLSearchParams(location.search).get("q") ?? "");
+  const [result, setResult] = useState("");
+  const [days, setDays] = useState("7");
+  const d = useQuery({ queryKey: ["monitor-runs", q, result, days], refetchInterval: 30000,
+    queryFn: () => api.get<{ items: MonRun[] }>(`/monitor/runs?q=${encodeURIComponent(q)}&result=${result}&days=${days}&limit=300`) });
+  return (
+    <div className="page">
+      <Hint text="Every run, newest first. A failed run links to its incident; a long run to its long-run history. Kept for 90 days." />
+      <div className="row filters">
+        <Input placeholder="Employee number, bot or task" value={q} onChange={(_, x) => setQ(x.value)} style={{ minWidth: 260 }} />
+        <Select value={result} onChange={(_, x) => setResult(x.value)} aria-label="Result">
+          <option value="">All results</option><option value="running">Running now</option><option value="completed">Completed</option>
+          <option value="partial">Partially completed</option><option value="failed">Failed</option><option value="hung">Stopped – not responding</option>
+          <option value="lost">Lost contact</option><option value="long">Long runs</option>
+        </Select>
+        <Days v={days} set={setDays} />
+      </div>
+      <ErrorBar error={d.error} />
+      {d.data && d.data.items.length === 0 && <Empty title="No runs match" />}
+      {d.data && d.data.items.length > 0 && (
+        <div className="table-scroll"><table className="t">
+          <thead><tr><th>Started</th><th>Result</th><th>User</th><th>Bot · task</th><th>Took</th><th>Mode</th><th>Last step</th><th>Incident</th></tr></thead>
+          <tbody>{d.data.items.map((r) => (
+            <tr key={r.id} className="lr-row" onClick={() => nav(runLink(r))}>
+              <td className="small">{fmt(r.first_seen)}</td>
+              <td><RunState r={r} />{r.is_long && <Badge size="small" appearance="outline"> long run</Badge>}{r.rerun && <Badge size="small" appearance="outline"> rerun</Badge>}{r.simulated && <Badge size="small" appearance="outline"> simulated</Badge>}</td>
+              <td className="mono">{r.user_id}</td>
+              <td>{r.bot}{r.task && <span className="muted"> · {r.task}</span>}</td>
+              <td>{r.duration}{r.longer_than_usual && <div className="small rm-slow">longer than usual</div>}</td>
+              <td className="small">{r.mode}</td>
+              <td className="small">{r.last_step || "–"}</td>
+              <td>{r.incident_id ? <Link to={`/incidents/${r.incident_id}`} onClick={(e) => e.stopPropagation()}>#{r.incident_id}</Link> : "–"}</td>
+            </tr>))}</tbody>
+        </table></div>)}
+    </div>
+  );
+}

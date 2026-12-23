@@ -25,6 +25,7 @@ from genie_ai.api.routers import (
     lab,
     learning,
     long_runs,
+    monitor,
     ops,
     pilot,
     plain,
@@ -120,7 +121,7 @@ def create_app() -> FastAPI:
     for r in (system.router, lab.router, kb.router, ops.router, integrations.router, dashboard.router, pilot.router,
               users.router, bots.router, known.router, rules.router, console.router, learning.router, admin_db.router, pulse.router,
               findings.router, plain.router, kb_articles.router, correlation.router,
-              long_runs.router, sim_pc.router):
+              long_runs.router, monitor.router, sim_pc.router):
         app.include_router(r, prefix="/api/v1", dependencies=signed_in)
 
     static = settings.static_dir

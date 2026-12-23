@@ -46,11 +46,13 @@ public sealed class GenieGuard(IMailbox mailbox, IAnswerPrompt ui, string user, 
 
         // FR-25: Genie Pulse publishes the limits per bot task in status/dependencies.json – no GenieGuard release needed
         var (hang, longAfter, reportEvery) = await LimitsAsync(t.Bot, t.Task, ct);
+        // FR-26: every run is reported – at its start, every few minutes (LogWatch) and at its end – for the Run monitor
+        await ReportSafeAsync(runId, t, started, new WatchState("started", TimeSpan.Zero, TimeSpan.Zero, true, 0, [], ""), ct);
         var r = await LogWatch.WatchAsync(bot, log, hang, Startup, longAfter, reportEvery,
-            w => ReportAsync(runId, t, started, w, ct), ct);
-        if (r.LongRun && LogWatch.Classify(r) is null) // FR-26: final report – Genie Pulse closes the Long run as Finished
-            await ReportAsync(runId, t, started, new WatchState("completed", r.Ended - started, TimeSpan.Zero, true, 0, [], r.LogText), ct);
+            w => ReportSafeAsync(runId, t, started, w, ct), ct);
         var failure = LogWatch.Classify(r);
+        var end = failure is not null ? (r.Hung ? "hung" : "failed") : r.ExitCode == 2 ? "partial" : "completed";
+        await ReportSafeAsync(runId, t, started, new WatchState(end, r.Ended - started, TimeSpan.Zero, true, 0, [], r.LogText), ct);
 
         if (t.ParentRunId is not null) // FR-12: report the rerun against the FAILED run
             await mailbox.PutTextAsync($"incidents/outcome/{t.ParentRunId}.json",
@@ -98,7 +100,14 @@ public sealed class GenieGuard(IMailbox mailbox, IAnswerPrompt ui, string user, 
         catch (JsonException) { return default; }
     }
 
-    /// <summary>FR-26: incidents/watch/&lt;run_id&gt;.json – L2 sees it under Incidents → Long runs; the user is not contacted.</summary>
+    /// <summary>FR-26: incidents/watch/&lt;run_id&gt;.json, rewritten at each report – L2 sees every run on the Run monitor; the user is not contacted.</summary>
+    /// <summary>A report that can't be sent is skipped – the next one replaces it; it never stops the watch.</summary>
+    async Task ReportSafeAsync(string runId, TaskStart t, DateTimeOffset started, WatchState w, CancellationToken ct)
+    {
+        try { await ReportAsync(runId, t, started, w, ct); }
+        catch (Exception e) when (e is not OperationCanceledException) { Console.Error.WriteLine($"report {w.Phase} not sent: {e.Message}"); }
+    }
+
     Task ReportAsync(string runId, TaskStart t, DateTimeOffset started, WatchState w, CancellationToken ct) =>
         mailbox.PutTextAsync($"incidents/watch/{runId}.json", Json.Write(new WatchReport(1, runId, t.Bot, t.Task, BotVersion, user,
             machine, t.Mode, started.ToString("yyyy-MM-ddTHH:mm:sszzz"), started.ToString("zzz"),

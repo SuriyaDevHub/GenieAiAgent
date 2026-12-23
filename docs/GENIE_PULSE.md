@@ -8,7 +8,8 @@ Genie Pulse is the new name of the console (subtitle: AI L1 Production Support).
 |---|---|---|---|
 | Work | Command Centre | KPIs with change vs the previous period (24 h / 7 d / 30 d), live pipeline, incident trend, failure categories, automation opportunities, Genie Assistant (rule-based *Recommend*; *Ask Genie* calls the AI only on click, cost shown first), Genie Pulse stages, service health, ticket & SLA summary, recent learnings | everyone (Ask Genie: L2+) |
 | | My Work | **Inbox**: every item waiting for L2 in one list, most urgent first, one main action per card; *Assign to me* / take over (changes nothing in Jira). Answers to check, sent e-mails | L2 |
-| | Incidents | All incidents (five stages: New, Needs L2, With user, With L2 ticket, Closed); Grouped by known issue; Correlation; **Long runs** (L2 and managers – busy runs with a silent log, LR-n) | everyone |
+| | Incidents | All incidents (five stages: New, Needs L2, With user, With L2 ticket, Closed); Grouped by known issue; Correlation | everyone |
+| | Run monitor | Every bot run GenieGuard reports (start, every 5 minutes, end): **Live** (running now, "longer than usual"), **Bots & tasks** (runs, results, success %, usual and longest time; per user for L2), **Users**, **History** (90 days), **Long runs** (busy runs with a silent log, LR-n). Users never see it | Bots & tasks: everyone (counts only); the rest: L2 and managers |
 | | Tickets & Follow-up | Tickets & SLA (pick-up within 2 h, closed/updated within 1 business day); Waiting for reruns | L2 |
 | Teach Genie | Knowledge | Overview, Review, Articles, Ask (L2); Sources (manager) – see KNOWLEDGE_BASE.md | L2 / manager |
 | | Runbooks | Known-error rules, exception glossary, systems & outages, user wording | L2 |

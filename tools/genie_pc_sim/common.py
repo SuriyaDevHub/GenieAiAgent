@@ -1,6 +1,6 @@
 """Shared bits of the Genie Bot PC simulator: folders, the test-control settings, the log format, Genie Pulse calls.
 
-Everything the simulator writes on the PC lives under one folder (C:\\GenieSim on Windows, ~/GenieSim elsewhere,
+Everything the simulator writes on the PC lives under one folder (%LOCALAPPDATA%\\GenieSim on Windows, ~/GenieSim elsewhere,
 or GENIE_SIM_ROOT). Nothing here holds S3 keys: files go to Genie Pulse with the short-lived simulator key.
 """
 
@@ -10,13 +10,19 @@ import json
 import os
 import re
 import sys
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-ROOT = Path(os.environ.get("GENIE_SIM_ROOT") or (r"C:\GenieSim" if sys.platform == "win32" else Path.home() / "GenieSim"))
+# The user's own profile (no admin rights, nothing outside it): %LOCALAPPDATA%\GenieSim on Windows
+ROOT = Path(os.environ.get("GENIE_SIM_ROOT") or (
+    Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "GenieSim" if sys.platform == "win32"
+    else Path.home() / "GenieSim"))
+KEY_FILE = ROOT / ".simkey"  # the 12-hour test key – encrypted for this Windows user (DPAPI); deleted on Sign out
 HERE = Path(__file__).resolve().parent
 USER_RE = re.compile(r"^452\d{4}$")  # test users only – never a real person's number
 
@@ -138,10 +144,60 @@ def read_json(p: Path, default):
 
 
 def write_json(p: Path, data) -> None:
+    """Write via a unique temp file and replace. On Windows a replace fails while another program has the file open
+    (the Genie Bot window reads these files every 2 s) – retry instead of failing."""
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(p.suffix + ".part")
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.{threading.get_ident()}.part")
     tmp.write_text(json.dumps(data, indent=1), "utf-8")
-    tmp.replace(p)
+    for i in range(20):
+        try:
+            tmp.replace(p)
+            return
+        except PermissionError:
+            time.sleep(0.05 * (i + 1))
+    tmp.unlink(missing_ok=True)
+    raise PermissionError(f"{p.name} is in use")
+
+
+# ── the test key at rest: Windows DPAPI (this user on this PC only), owner-only file elsewhere ─────────
+def _dpapi(data: bytes, protect: bool) -> bytes:
+    import ctypes
+    from ctypes import wintypes
+
+    class Blob(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    crypt, k32 = ctypes.WinDLL("crypt32"), ctypes.WinDLL("kernel32")
+    buf = ctypes.create_string_buffer(data, len(data))
+    src, out = Blob(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char))), Blob()
+    fn = crypt.CryptProtectData if protect else crypt.CryptUnprotectData
+    if not fn(ctypes.byref(src), None, None, None, None, 0x1, ctypes.byref(out)):  # 0x1: no UI
+        raise OSError("DPAPI failed")
+    try:
+        return ctypes.string_at(out.pbData, out.cbData)
+    finally:
+        k32.LocalFree(out.pbData)
+
+
+def save_key(key: str) -> None:
+    ROOT.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        KEY_FILE.write_bytes(_dpapi(key.encode(), True))
+    else:
+        KEY_FILE.touch(mode=0o600, exist_ok=True)
+        KEY_FILE.write_text(key, "utf-8")
+
+
+def load_key() -> str:
+    try:
+        raw = KEY_FILE.read_bytes()
+        return (_dpapi(raw, False) if sys.platform == "win32" else raw).decode().strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def forget_key() -> None:
+    KEY_FILE.unlink(missing_ok=True)
 
 
 def settings() -> dict:
@@ -176,7 +232,19 @@ class PulseError(RuntimeError):
     pass
 
 
+def check_url(url: str) -> str:
+    """HTTPS only (the key travels in a header); plain HTTP only to this PC itself (a local Genie Pulse)."""
+    u = urllib.parse.urlparse(url.strip())
+    local = (u.hostname or "") in ("localhost", "127.0.0.1", "::1")
+    if u.scheme != "https" and not (u.scheme == "http" and local):
+        raise PulseError("Use the https:// address of Genie Pulse (plain http is allowed only for localhost).")
+    if u.username or u.password or not u.hostname:
+        raise PulseError("Enter only the Genie Pulse address, e.g. https://genie-pulse-uat.example")
+    return url.strip().rstrip("/")
+
+
 def _req(method: str, path: str, url: str, key: str, body: bytes | None = None, timeout: int = 20):
+    url = check_url(url)  # certificates are always verified (Windows certificate store)
     r = urllib.request.Request(url.rstrip("/") + "/api/v1/sim-pc" + path, data=body, method=method,
                                headers={"X-Genie-Sim-Key": key})
     try:

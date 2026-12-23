@@ -186,7 +186,7 @@ class Bot:
             raise BotError("System.Net.WebException: The remote server returned an error: (503) Server Unavailable. "
                            "Pricing API did not answer.", ["at System.Net.HttpWebRequest.GetResponse()", *where])
         if self.scenario == "api_timeout":
-            time.sleep(30)  # the window really stops responding while it waits
+            self.pump(30)  # waits for the answer that never comes
             raise BotError("System.TimeoutException: The Pricing API did not answer within 30 seconds.",
                            ["at System.Net.HttpWebRequest.GetResponse()", *where])
         if self.scenario == "api_refused":
@@ -196,11 +196,18 @@ class Bot:
         time.sleep(0.5)
 
     def process(self, rows: list[dict]) -> None:
-        """Real CPU work per row, on the UI thread. A big file keeps the bot busy – and its window frozen – for an hour
-        without a new log line (a long run), unless progress lines are switched on."""
+        """Real CPU work per row. A big file keeps the bot busy for a long time without a new log line (a long run).
+        The window keeps repainting and shows the row count, so only a frozen bot shows Not Responding – the audience
+        can tell 'busy' from 'stuck' the way GenieGuard does."""
         per_row = float(os.environ.get("GENIE_SIM_MS_PER_ROW", "180")) / 1000 if len(rows) > 100 else 0.05
         every = 0  # no progress lines: the log stays silent, like today's bots
+        last_paint = 0.0
         for i, _ in enumerate(rows, start=1):
+            if len(rows) > 100 and time.perf_counter() - last_paint > 0.4:
+                last_paint = time.perf_counter()
+                self.bar["value"] = 35 + 50 * i / len(rows)
+                self.detail.config(text=f"Processing record {i:,} of {len(rows):,} – a large file takes a while…")
+                self.root.update()
             end = time.perf_counter() + per_row
             x = 0
             while time.perf_counter() < end:  # busy, like parsing and validating a bond record

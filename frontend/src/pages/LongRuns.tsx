@@ -11,7 +11,7 @@ interface Lr {
   id: number; run_id: string; bot: string; task: string; user_id: string; machine: string; mode: string; state: string;
   started_at: string; minutes_running: number; silent_minutes: number; busy: boolean; last_step: string; progress: string;
   processes: string[]; incident_id: number | null; simulated: boolean; alerts: string[]; first_seen: string; last_seen: string;
-  ended_at: string | null; duration: string;
+  ended_at: string | null; duration: string; result: string; is_long: boolean; parent_run_id: string;
 }
 interface Point { at: string; min: number; silent: number; busy: boolean; cpu: number; lines: number; phase: string; progress: string }
 interface LrDetail extends Lr { points: Point[]; limits: Limits }
@@ -20,6 +20,7 @@ interface LimitsDoc { default: Limits; tasks: Record<string, Partial<Limits>>; u
 
 const dur = (m: number) => { const x = Math.round(m); return x >= 60 ? `${Math.floor(x / 60)} h ${String(x % 60).padStart(2, "0")} min` : `${x} min`; };
 const STATE: Record<string, { label: string; color: "brand" | "warning" | "danger" | "success" | "informative" }> = {
+  RUNNING: { label: "Running", color: "brand" },
   WATCHING: { label: "Busy – running", color: "brand" },
   QUIET: { label: "Quiet – may be stuck", color: "warning" },
   LOST: { label: "Lost contact", color: "danger" },
@@ -30,6 +31,7 @@ const StateBadge = ({ s }: { s: string }) => <Badge appearance="tint" color={STA
 
 /** What L2 can say when a user calls "my bot seems stuck". */
 function sayToUser(r: Lr): string {
+  if (r.state === "RUNNING") return `It is running – ${dur(r.minutes_running)} so far, a normal run so far. Last step: ${r.last_step || "–"}.`;
   if (r.state === "WATCHING") return `It is working – leave it running. Busy for ${dur(r.minutes_running)}, still using the PC (CPU). Last step: ${r.last_step || "–"}.`;
   if (r.state === "QUIET") return `It may be stuck – no log line for ${dur(r.silent_minutes)} and no activity. If it stays quiet, GenieGuard closes it and the user gets the usual answer.`;
   if (r.state === "LOST") return "We have lost contact – the PC may be off or GenieGuard closed. Ask the user whether the bot window is still open.";
@@ -39,7 +41,7 @@ function sayToUser(r: Lr): string {
 
 export function LongRuns() {
   const { id } = useParams();
-  if (id) return <LongRunDetail id={Number(id)} />;
+  if (id) return <LongRunDetail id={Number(id)} fromMonitor={location.pathname.startsWith("/monitor/")} />;
   return <LongRunList />;
 }
 
@@ -88,15 +90,15 @@ function LongRunList() {
   );
 }
 
-function LongRunDetail({ id }: { id: number }) {
+function LongRunDetail({ id, fromMonitor }: { id: number; fromMonitor: boolean }) {
   const d = useQuery({ queryKey: ["long-run", id], refetchInterval: 30000, queryFn: () => api.get<LrDetail>(`/long-runs/${id}`) });
   const r = d.data;
   return (
     <div className="page">
-      <p><Link to="/incidents/long-runs">← Long runs</Link></p>
+      <p>{fromMonitor ? <Link to="/monitor/history">← Run monitor · History</Link> : <Link to="/incidents/long-runs">← Long runs</Link>}</p>
       <ErrorBar error={d.error} />
       {r && (<>
-        <h2 className="lr-title">LR-{r.id} · {r.bot}{r.task && ` · ${r.task}`} <StateBadge s={r.state} />{r.simulated && <Badge appearance="outline">simulated</Badge>}</h2>
+        <h2 className="lr-title">{r.is_long ? `LR-${r.id}` : `Run ${r.id}`} · {r.bot}{r.task && ` · ${r.task}`} <StateBadge s={r.state} />{r.simulated && <Badge appearance="outline">simulated</Badge>}</h2>
         <div className={`lr-say ${r.state === "WATCHING" || r.state === "FINISHED" ? "" : "warn"}`}><b>What to tell the user:</b> {sayToUser(r)}</div>
         {r.incident_id && <div className="note warn">This run then ended in an error – incident <Link to={`/incidents/${r.incident_id}`}>#{r.incident_id}</Link> has the diagnosis and the answer the user got. Same run ID, so this history stays with it.</div>}
         <div className="kpis">
@@ -129,7 +131,7 @@ function LongRunDetail({ id }: { id: number }) {
           <thead><tr><th>Time</th><th>Running</th><th>Log silent</th><th>Activity</th><th>CPU (last period)</th><th>Log lines</th><th>Progress</th></tr></thead>
           <tbody>{[...r.points].reverse().map((p, i) => (
             <tr key={i}><td>{fmt(p.at)}</td><td>{dur(p.min)}</td><td>{dur(p.silent)}</td>
-              <td>{p.phase === "completed" ? "Completed" : p.phase === "failed" ? "Ended in an error" : p.busy ? "Busy" : "Quiet"}</td>
+              <td>{({ started: "Started", completed: "Completed", partial: "Partially completed", failed: "Ended in an error", hung: "Stopped – not responding" } as Record<string, string>)[p.phase] ?? (p.busy ? "Busy" : "Quiet")}</td>
               <td>{p.cpu} s</td><td>{p.lines}</td><td>{p.progress || "–"}</td></tr>))}</tbody>
         </table></div>
       </>)}

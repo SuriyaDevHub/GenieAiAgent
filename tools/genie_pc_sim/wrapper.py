@@ -11,7 +11,6 @@ Users and their task menus come from Genie Pulse (the test users set up in the w
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -22,8 +21,6 @@ from tkinter import messagebox, ttk
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common  # noqa: E402
 
-KEY_FILE = common.ROOT / ".simkey"  # a 12-hour test key; deleted with "Sign out"
-
 
 class Wrapper:
     def __init__(self):
@@ -31,9 +28,10 @@ class Wrapper:
         self.root.title("Genie Bot")
         self.root.geometry("560x520")
         self.s = common.settings()
-        self.key = KEY_FILE.read_text("utf-8").strip() if KEY_FILE.exists() else ""
+        self.key = common.load_key()
         self.user, self.tasks, self.procs = "", [], []
         self.guard: subprocess.Popen | None = None
+        self.guard_cmd: tuple[list[str], dict] | None = None
         self.frame = tk.Frame(self.root)
         self.frame.pack(fill="both", expand=True, padx=18, pady=14)
         self.sign_in()
@@ -80,7 +78,7 @@ class Wrapper:
         self.s.update(pulse_url=url, last_user=user)
         common.save_settings(self.s)
         common.ROOT.mkdir(parents=True, exist_ok=True)
-        KEY_FILE.write_text(key, "utf-8")
+        common.save_key(key)
         self.key, self.user, self.tasks, self.env = key, user, me["tasks"], hello["env"]
         self.menu(me.get("name", user))
 
@@ -121,7 +119,7 @@ class Wrapper:
     def sign_out(self) -> None:
         if self.user and common.guard_alive(self.user):  # GenieGuard ends with the session (running tasks finish first)
             common.write_json(common.guard_dir(self.user) / "stop", {"at": time.time()})
-        KEY_FILE.unlink(missing_ok=True)
+        common.forget_key()
         self.key = ""
         self.sign_in()
 
@@ -151,26 +149,42 @@ class Wrapper:
         if self.guard_on.get():  # hand the task to this user's GenieGuard; start it first if it is not running
             common.write_json(common.guard_dir(self.user) / "requests" / f"{time.time_ns()}.json",
                               {"bot": t["bot"], "task": t["task"], "task_dir": str(folder), "mode": mode})
-            if not common.guard_alive(self.user) and (self.guard is None or self.guard.poll() is not None):
-                self.guard = subprocess.Popen([str(pyw), str(common.HERE / "genieguard.py"), "--user", self.user],  # noqa: S603
-                                              env=env, cwd=common.HERE)
+            self.guard_cmd = ([str(pyw), str(common.HERE / "genieguard.py"), "--user", self.user], env)
+            self.ensure_guard()
         else:  # today: the bot alone
-            p = subprocess.Popen([str(pyw), str(folder / "bot.py"), "--task-dir", str(folder)], env=env, cwd=folder)  # noqa: S603
+            p = subprocess.Popen([str(pyw), str(common.HERE / "bot.py"), "--task-dir", str(folder)], env=env,  # noqa: S603
+                                 cwd=folder)
             self.procs.append([p, f"{key} · no GenieGuard · {mode}", key])
         self.root.after(1500, lambda: self.tick(once=True))
 
     @staticmethod
     def download(folder: Path, t: dict) -> None:
-        """What the wrapper does today: copy the task's program and files into its folder on C:."""
+        """The task's files in its folder (the real wrapper also downloads the bot's .exe; the simulator runs its one
+        bot program from its own folder instead – no code is copied to or run from a download folder)."""
         folder.mkdir(parents=True, exist_ok=True)
-        for name in ("bot.py", "common.py"):
-            shutil.copy2(common.HERE / name, folder / name)
+        for name in ("bot.py", "common.py"):  # copies left by older versions of the simulator
+            (folder / name).unlink(missing_ok=True)
         if not (folder / "Input.csv").exists():
             common.write_input(folder / "Input.csv", "normal")
+
+    def ensure_guard(self) -> bool:
+        """Start this user's GenieGuard when it is not running; True when it had to be (re)started."""
+        if common.guard_alive(self.user) or (self.guard is not None and self.guard.poll() is None):
+            return False
+        cmd, env = self.guard_cmd
+        self.guard = subprocess.Popen(cmd, env=env, cwd=common.HERE)  # noqa: S603 – the simulator's own program
+        return True
+
+    def detail_note(self, text: str) -> None:
+        messagebox.showinfo("Genie Bot", text, parent=self.root)
 
     def tick(self, once: bool = False) -> None:
         if not hasattr(self, "runs") or not self.runs.winfo_exists():
             return
+        waiting = list((common.guard_dir(self.user) / "requests").glob("*.json")) if self.user else []
+        if waiting and getattr(self, "guard_cmd", None) and min(time.time() - w.stat().st_mtime for w in waiting) > 8:
+            if self.ensure_guard():  # a task handed over but nobody picked it up
+                self.detail_note("GenieGuard was not running – restarting it")
         now = self.running()
         self.runs.delete(0, "end")
         for key, state in sorted(now.items()):

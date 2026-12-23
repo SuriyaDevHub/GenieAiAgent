@@ -46,10 +46,12 @@ public static partial class LogWatch
             var silent = now - lastGrow;
             var busy = now - lastBusy < sampleEvery * 2;
             if (longSince is null && size > 0 && busy && silent >= longAfter) longSince = now; // long run: never stop it
-            if (longSince is not null && onLongRun is not null && (lastReport is null || now - lastReport >= reportEvery))
+            lastReport ??= started;
+            if (onLongRun is not null && now - lastReport >= reportEvery) // FR-26: every run reports every few minutes
             {
                 lastReport = now;
-                await onLongRun(new WatchState(busy ? "long_run" : "quiet", now - started, silent, busy, cpuSinceReport, names, ReadShared(logFile)));
+                var phase = longSince is null ? "running" : busy ? "long_run" : "quiet";
+                await onLongRun(new WatchState(phase, now - started, silent, busy, cpuSinceReport, names, ReadShared(logFile)));
                 cpuSinceReport = 0;
             }
             var limit = size > 0 ? hang : (startup > hang ? startup : hang); // still loading before the first line

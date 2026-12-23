@@ -16,7 +16,7 @@ router = APIRouter(tags=["long-runs"])
 @router.get("/long-runs")
 def list_long_runs(state: str = "active", q: str = "", limit: int = 100, user: User = Depends(current_user)) -> dict:
     with session_scope() as s:
-        stmt = select(LongRun)
+        stmt = select(LongRun).where(long_runs.is_long_clause())  # long runs only – every run is on the Run monitor
         if state == "active":
             stmt = stmt.where(LongRun.state.in_(long_runs.ACTIVE))
         elif state in ("FINISHED", "FAILED", "LOST", "WATCHING", "QUIET"):
@@ -31,8 +31,9 @@ def list_long_runs(state: str = "active", q: str = "", limit: int = 100, user: U
             stmt = stmt.where(or_(*conds))
         rows = [long_runs.summary(x) for x in s.scalars(stmt.order_by(LongRun.last_seen.desc()).limit(min(limit, 500)))]
         counts = {st: 0 for st in ("WATCHING", "QUIET", "LOST")}
-        for st, in s.execute(select(LongRun.state).where(LongRun.state.in_(long_runs.ACTIVE))):
-            counts[st] += 1
+        for st, in s.execute(select(LongRun.state).where(LongRun.state.in_(long_runs.ACTIVE), long_runs.is_long_clause())):
+            if st in counts:
+                counts[st] += 1
     return {"items": rows, "active": counts}
 
 

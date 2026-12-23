@@ -30,7 +30,9 @@ DEFAULTS = {"long_after_min": 15, "hang_idle_min": 30, "report_every_min": 5, "h
             "lost_after_min": 15}
 LIMITS = {"long_after_min": (1, 600), "hang_idle_min": (2, 600), "report_every_min": (1, 60),
           "hard_limit_min": (10, 1440), "lost_after_min": (5, 240)}
-ACTIVE = ("WATCHING", "QUIET", "LOST")
+ACTIVE = ("RUNNING", "WATCHING", "QUIET", "LOST")
+PHASES = ("started", "running", "long_run", "quiet", "completed", "partial", "failed", "hung")
+RETENTION_DAYS = 90
 MAX_POINTS = 300
 PROGRESS_RE = re.compile(r"^\s*\d[\d,]{0,9}\s*/\s*\d[\d,]{0,9}\s*$")
 
@@ -101,13 +103,21 @@ def _f(doc: dict, k: str) -> float:
         return 0.0
 
 
+def is_long_clause():
+    """Long runs only (rows from before the Run monitor have NULL: they were all long runs)."""
+    from sqlalchemy import or_
+
+    return or_(LongRun.is_long.is_(True), LongRun.is_long.is_(None))
+
+
 def ingest(run_id: str, doc: dict, now: datetime | None = None) -> int:
-    """One watch report from GenieGuard. Idempotent per report; returns the Long run id."""
+    """One report from GenieGuard – every run reports at its start, every few minutes and at its end (FR-26).
+    Idempotent per report; returns the run record's id."""
     from genie_ai.masking.masker import get_masker
 
     now = now or utcnow()
     phase = _s(doc, "phase", 20).lower() or "long_run"
-    if phase not in ("long_run", "quiet", "completed", "failed"):
+    if phase not in PHASES:
         raise ValueError(f"unknown phase {phase!r}")
     masker = get_masker()
     step = masker.mask(_s(doc, "last_step", 500)).text if doc.get("last_step") else ""
@@ -124,30 +134,38 @@ def ingest(run_id: str, doc: dict, now: datetime | None = None) -> int:
             lr = LongRun(run_id=run_id, bot=_s(doc, "bot", 100), task=_s(doc, "task", 150),
                          user_id=_s(doc, "user_id", 100), machine=_s(doc, "machine", 100),
                          mode=_s(doc, "mode", 20) or "attended", started_at=_s(doc, "started_at", 40),
+                         parent_run_id=_s(doc, "parent_run_id", 64), state="RUNNING", result="", is_long=False,
                          simulated=bool(doc.get("simulated")), first_seen=now, points=[], alerts={})
             s.add(lr)
-        if lr.state in ("FINISHED", "FAILED") and phase in ("long_run", "quiet"):
+        if lr.state in ("FINISHED", "FAILED") and phase not in ("completed", "partial", "failed", "hung"):
             return lr.id  # a late report after the end: ignore
-        lr.minutes_running, lr.silent_minutes = point["min"], point["silent"]
+        lim = limits_for(lr.bot, lr.task)
+        lr.minutes_running = max(point["min"], lr.minutes_running or 0)
+        lr.silent_minutes = point["silent"]
         lr.busy, lr.last_step = point["busy"], step or lr.last_step
         lr.progress = progress or lr.progress
         lr.processes = procs or lr.processes
         lr.last_seen = now
-        lr.points = (list(lr.points or []) + [point])[-MAX_POINTS:]
-        if phase == "completed":
-            lr.state, lr.ended_at = "FINISHED", now
-        elif phase == "failed":
-            lr.state, lr.ended_at = "FAILED", now
-        else:
+        if phase in ("long_run", "quiet") or lr.minutes_running >= lim["long_after_min"]:
+            lr.is_long = True
+        if phase in ("long_run", "quiet") or lr.is_long or len(lr.points or []) < 50:  # long runs keep every point
+            lr.points = (list(lr.points or []) + [point])[-MAX_POINTS:]
+        if phase in ("completed", "partial"):
+            lr.state, lr.result, lr.ended_at = "FINISHED", phase, now
+        elif phase in ("failed", "hung"):
+            lr.state, lr.result, lr.ended_at = "FAILED", phase, now
+        elif lr.is_long:
             lr.state = "QUIET" if phase == "quiet" or not point["busy"] else "WATCHING"
+        else:
+            lr.state = "RUNNING"
         inc = s.scalar(select(Incident.id).where(Incident.run_id == run_id))
         if inc:  # the failure upload came first
             lr.incident_id, lr.state = inc, "FAILED"
+            lr.result = lr.result or "failed"
             lr.ended_at = lr.ended_at or now
         s.flush()
-        lim = limits_for(lr.bot, lr.task)
         sent = dict(lr.alerts or {})
-        if lr.state in ACTIVE:
+        if lr.state in ACTIVE and lr.is_long:  # team e-mails are for long runs only – never for a normal run
             if lr.minutes_running >= lim["hard_limit_min"] and "limit" not in sent:
                 sent["limit"] = now.isoformat()
                 events.append(("limit", lr.id))
@@ -168,27 +186,32 @@ def link_incident(run_id: str, incident_id: int) -> int | None:
         if lr is None:
             return None
         lr.incident_id, lr.state = incident_id, "FAILED"
+        lr.result = lr.result or "failed"
         lr.ended_at = lr.ended_at or utcnow()
         return lr.id
 
 
 def check(now: datetime | None = None) -> dict:
-    """Worker: runs that stopped reporting are LOST (one team e-mail)."""
+    """Worker: runs that stopped reporting are LOST (a team e-mail for long runs only); records past the retention
+    period are deleted (incidents keep their own history)."""
     now = now or utcnow()
     lim_all = limits()
     lost = []
     with session_scope() as s:
-        for lr in s.scalars(select(LongRun).where(LongRun.state.in_(("WATCHING", "QUIET")))):
+        for lr in s.scalars(select(LongRun).where(LongRun.state.in_(("RUNNING", "WATCHING", "QUIET")))):
             lim = limits_for(lr.bot, lr.task, lim_all)
             seen = lr.last_seen if lr.last_seen.tzinfo else lr.last_seen.replace(tzinfo=UTC)
             if now - seen >= timedelta(minutes=lim["lost_after_min"] + lim["report_every_min"]):
-                lr.state = "LOST"
-                if "lost" not in (lr.alerts or {}):
+                lr.state, lr.result = "LOST", lr.result or "lost"
+                if lr.is_long is not False and "lost" not in (lr.alerts or {}):
                     lr.alerts = {**(lr.alerts or {}), "lost": now.isoformat()}
                     lost.append(lr.id)
+        old = s.scalars(select(LongRun).where(LongRun.first_seen < now - timedelta(days=RETENTION_DAYS))).all()
+        for lr in old:
+            s.delete(lr)
     for i in lost:
         alert("lost", i)
-    return {"lost": len(lost)}
+    return {"lost": len(lost), "deleted": len(old)}
 
 
 # ── team e-mail ──────────────────────────────────────────────────────────────────────
@@ -242,22 +265,47 @@ def summary(lr: LongRun) -> dict:
             "minutes_running": lr.minutes_running, "silent_minutes": lr.silent_minutes, "busy": lr.busy,
             "last_step": lr.last_step, "progress": lr.progress, "processes": lr.processes or [],
             "incident_id": lr.incident_id, "simulated": lr.simulated, "alerts": sorted((lr.alerts or {}).keys()),
+            "result": lr.result or "", "is_long": lr.is_long is not False, "parent_run_id": lr.parent_run_id or "",
             "first_seen": lr.first_seen.isoformat(), "last_seen": lr.last_seen.isoformat(),
             "ended_at": lr.ended_at.isoformat() if lr.ended_at else None,
             "duration": _dur(lr.minutes_running)}
 
 
-def usual_times(days: int = 60) -> list[dict]:
-    """Per bot + task: how long finished long runs take (median, longest) – what L2 can tell a user is normal."""
+def _median(xs: list[float]) -> float:
+    xs = sorted(xs)
+    return xs[len(xs) // 2] if len(xs) % 2 else (xs[len(xs) // 2 - 1] + xs[len(xs) // 2]) / 2
+
+
+def usual_minutes(days: int = 60) -> dict[tuple[str, str], float]:
+    """Per bot + task: the median minutes of finished runs – 'longer than usual' on the Run monitor."""
+    from genie_ai.config import get_settings
+
     since = utcnow() - timedelta(days=days)
     by: dict[tuple[str, str], list[float]] = {}
     with session_scope() as s:
-        for lr in s.scalars(select(LongRun).where(LongRun.state == "FINISHED", LongRun.first_seen >= since,
-                                                  LongRun.simulated.is_(False))):
+        stmt = select(LongRun.bot, LongRun.task, LongRun.minutes_running).where(
+            LongRun.state == "FINISHED", LongRun.first_seen >= since)
+        if get_settings().env == "prod":  # simulated runs exist only in DEV / UAT
+            stmt = stmt.where(LongRun.simulated.is_(False))
+        for bot, task, m in s.execute(stmt):
+            by.setdefault((bot, task), []).append(m or 0.0)
+    return {k: _median(v) for k, v in by.items() if len(v) >= 3}
+
+
+def usual_times(days: int = 60) -> list[dict]:
+    """Per bot + task: how long finished runs take (median, longest) – what L2 can tell a user is normal."""
+    from genie_ai.config import get_settings
+
+    since = utcnow() - timedelta(days=days)
+    by: dict[tuple[str, str], list[float]] = {}
+    with session_scope() as s:
+        stmt = select(LongRun).where(LongRun.state == "FINISHED", LongRun.first_seen >= since)
+        if get_settings().env == "prod":
+            stmt = stmt.where(LongRun.simulated.is_(False))
+        for lr in s.scalars(stmt):
             by.setdefault((lr.bot, lr.task), []).append(lr.minutes_running)
     out = []
     for (bot, task), xs in sorted(by.items()):
         xs.sort()
-        mid = xs[len(xs) // 2] if len(xs) % 2 else (xs[len(xs) // 2 - 1] + xs[len(xs) // 2]) / 2
-        out.append({"bot": bot, "task": task, "runs": len(xs), "median": _dur(mid), "longest": _dur(xs[-1])})
+        out.append({"bot": bot, "task": task, "runs": len(xs), "median": _dur(_median(xs)), "longest": _dur(xs[-1])})
     return out

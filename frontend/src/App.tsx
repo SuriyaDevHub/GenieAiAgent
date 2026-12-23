@@ -11,6 +11,7 @@ import ReviewBoard from "./pages/KbBoard";
 import Placeholder from "./pages/Placeholder";
 import { Correlation } from "./pages/Correlation";
 import { LongRuns } from "./pages/LongRuns";
+import { MonitorBots, MonitorHistory, MonitorLive, MonitorUsers } from "./pages/RunMonitor";
 import AuditPage from "./pages/AuditPage";
 import DbBrowser from "./pages/DbBrowser";
 import EmailTemplates from "./pages/EmailTemplates";
@@ -47,7 +48,7 @@ import Platform from "./pages/pulse/Platform";
 import { HealthSnap } from "./api/pulse";
 import { Alert20Regular, ArrowDownload24Regular, BookDatabase24Regular, ChevronDown16Regular, DocumentBulletList24Regular, Home24Regular,
   Navigation24Regular, Search20Regular, Settings24Regular, TaskListLtr24Regular, Warning24Regular,
-  HeartPulse24Regular, TicketDiagonal24Regular, WeatherMoon20Regular, WeatherSunny20Regular, Globe20Regular, QuestionCircle20Regular, DataBarVertical24Regular, Lightbulb24Regular } from "@fluentui/react-icons";
+  HeartPulse24Regular, TicketDiagonal24Regular, WeatherMoon20Regular, WeatherSunny20Regular, Globe20Regular, QuestionCircle20Regular, DataBarVertical24Regular, Lightbulb24Regular, DesktopPulse24Regular } from "@fluentui/react-icons";
 
 // The console's sections, grouped in three workspaces; each section holds a few tabs. Minimum roles match the server
 // (genie_ai/auth.py). Tab paths are kept from earlier versions (bookmarks, e-mail links); a section is active when one of its tabs is.
@@ -62,7 +63,12 @@ const SECTIONS: Section[] = [
            { path: "/incidents/notifications", label: "Sent e-mails", min: "admin" }] },
   { group: "Work", path: "/incidents", label: "Incidents", icon: <Warning24Regular />, count: "incidents_open",
     purpose: "Every failed bot run, its diagnosis and what happened next – one by one, or grouped by known issue.",
-    tabs: [{ path: "/incidents", label: "All incidents", min: "viewer" }, { path: "/incidents/known", label: "Grouped by known issue", min: "viewer" }, { path: "/incidents/correlation", label: "Correlation", min: "viewer" }, { path: "/incidents/long-runs", label: "Long runs", min: "admin" }] },
+    tabs: [{ path: "/incidents", label: "All incidents", min: "viewer" }, { path: "/incidents/known", label: "Grouped by known issue", min: "viewer" }, { path: "/incidents/correlation", label: "Correlation", min: "viewer" }] },
+  { group: "Work", path: "/monitor", label: "Run monitor", icon: <DesktopPulse24Regular />,
+    purpose: "Every bot run as GenieGuard reports it – live, per bot and task, per user, and the history. Long runs (busy for a long time, not an error) are here too. Users never see this.",
+    tabs: [{ path: "/monitor", label: "Live", min: "admin" }, { path: "/monitor/bots", label: "Bots & tasks", min: "viewer" },
+           { path: "/monitor/users", label: "Users", min: "admin" }, { path: "/monitor/history", label: "History", min: "admin" },
+           { path: "/incidents/long-runs", label: "Long runs", min: "admin" }] },
   { group: "Work", path: "/tickets", label: "Tickets & Follow-up", icon: <TicketDiagonal24Regular />,
     purpose: "After the L1 resolution or the ticket: Jira tickets (picked up within 2 hours, closed or updated within 1 business day) and the reruns we are waiting for.",
     tabs: [{ path: "/tickets/sla", label: "Tickets & SLA", min: "admin" }, { path: "/automation/reruns", label: "Waiting for reruns", min: "admin" }] },
@@ -254,8 +260,15 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
           <Route element={<SectionPage section={sec("/incidents")} />}>
             <Route path="/incidents/known" element={page("/incidents/known", <KnownIssues />)} />
             <Route path="/incidents/correlation" element={page("/incidents/correlation", <Correlation />)} />
+          </Route>
+          <Route element={<SectionPage section={sec("/monitor")} />}>
+            <Route path="/monitor" element={page("/monitor", <MonitorLive />)} />
+            <Route path="/monitor/bots" element={page("/monitor/bots", <MonitorBots />)} />
+            <Route path="/monitor/users" element={page("/monitor/users", <MonitorUsers />)} />
+            <Route path="/monitor/history" element={page("/monitor/history", <MonitorHistory />)} />
             <Route path="/incidents/long-runs" element={page("/incidents/long-runs", <LongRuns />)} />
           </Route>
+          <Route path="/monitor/runs/:id" element={page("/monitor/history", <LongRuns />)} />
           <Route element={<SectionPage section={sec("/findings")} />}>
             <Route path="/incidents/code-findings" element={page("/incidents/code-findings", <CodeFindings />)} />
             <Route path="/incidents/data-warnings" element={page("/incidents/data-warnings", <CodeFindings kind="data" />)} />

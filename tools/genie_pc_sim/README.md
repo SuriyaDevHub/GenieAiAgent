@@ -38,7 +38,7 @@ GenieBot.bat → wrapper (sign in, task menu, download) → GenieGuard (status s
 
 1. Double-click **TestControls.bat** – keep it open beside the Genie Bot windows (it is the presenter's panel).
 2. Double-click **GenieBot.bat** – enter the Genie Pulse address, the key and the employee number, **Sign in**.
-3. Pick a task, **Start task**. The first start downloads the task into `C:\GenieSim\<employee no.>\Tasks\<bot>\<task>\`.
+3. Pick a task, **Start task**. The first start downloads the task into `%LOCALAPPDATA%\GenieSim\<employee no.>\Tasks\<bot>\<task>\`.
 4. Arm the next problem in Test controls, start the task again, and watch the bot, GenieGuard and the console.
 
 **Several tasks at once.** One GenieGuard per signed-in user watches every task they start from the Genie Bot
@@ -49,6 +49,12 @@ shows *Already running*). The Genie Bot window lists **Running now**.
 **Several users on one PC:** open GenieBot.bat again and sign in as another 452xxxx user – each has its own folder and
 its own GenieGuard. **Start with GenieGuard** off shows today's behaviour: only the bot, its log uploaded at the end,
 and nothing at all when it hangs.
+
+**The Run monitor.** GenieGuard reports every run to Genie Pulse – at its start, every few minutes and at its end – so
+**Run monitor** in the console shows every run live, per bot and task, per user, and the history. In the "two tasks"
+story, open **Run monitor → Live**: both runs appear at once; the large one becomes a long run, the frozen one is stopped.
+The bot window of a large file stays responsive and shows "Processing record n of N"; only a frozen bot shows
+*Not Responding*. GenieGuard closes itself a minute after its last task ends.
 
 **Test controls** – left: who and which task; middle: what their next runs run into (each card says what the bot does
 and what Genie Pulse should do); right: **Arm**, what is armed now, **Everything clean**, and **Stories**:
@@ -63,8 +69,27 @@ and what Genie Pulse should do); right: **Arm**, what is armed now, **Everything
 The list at the bottom shows the runs on this PC as they happen: result, the answer GenieGuard showed, and whether the
 run counted as the rerun of an open failure.
 
-Times are real. For a shorter demo, lower the limits for the task in **Incidents → Long runs → Limits** (for
+Times are real. For a shorter demo, lower the limits for the task in **Run monitor → Long runs → Limits** (for
 example long run after 2 min, hang after 3 min) – GenieGuard reads them before each start.
 
 **Clean up:** **Admin → Pilot control → Delete the simulator's files** deletes what the PC simulator wrote to S3;
-delete `C:\GenieSim\<employee no.>` for the local files. **Sign out** in the Genie Bot window deletes the saved key.
+delete `%LOCALAPPDATA%\GenieSim\<employee no.>` for the local files. **Sign out** in the Genie Bot window deletes the saved key.
+
+## Safe for a locked-down company PC
+
+The simulator is built to raise no security flags on a managed Windows 11 PC:
+
+- **No admin rights, no install.** It needs only Python from python.org (or the Microsoft Store) – no pip packages, no
+  .NET, no services, no scheduled tasks, no registry changes, no start-up entries.
+- **Stays in your profile.** Everything it writes is under `%LOCALAPPDATA%\GenieSim` (nothing at `C:\`).
+- **No code is downloaded or copied.** "Downloading a task" writes only the task's settings and input file; the bot
+  program always runs from the simulator's own folder.
+- **No listening ports, no fake servers.** It only makes outgoing HTTPS calls to your Genie Pulse address (plain http is
+  refused unless Genie Pulse runs on the same PC). Certificates are always checked, using the Windows certificate store.
+- **The key is protected.** The 12-hour simulator key is stored encrypted for your Windows account only (DPAPI) and
+  deleted on **Sign out**. It works only in DEV and UAT, only for test users 452xxxx, and only on the simulator's
+  `incidents/` mailbox and its own BOT_LOG folder (never the real bots' logs).
+- **Least access to processes.** GenieGuard reads the CPU time of the bot it started (and that bot's child processes)
+  with the lowest Windows access right (`PROCESS_QUERY_LIMITED_INFORMATION`), and stops only that bot's own process tree.
+- **Its own log.** `%LOCALAPPDATA%\GenieSim\<employee no.>\GenieGuard\guard.log` (no key, no personal data beyond the
+  test employee number) – useful if your security team asks what it did.

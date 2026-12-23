@@ -79,7 +79,7 @@ Use the **Stories** in Test controls – each arms the scenario and shows the ne
    Add me". Move the Jira ticket to In Testing: "A fix is ready" appears in the open GenieGuard window. Click
    **Fix released**; users run the task again.
 4. **"Busy or stuck?"** – story *Two tasks at once* for one user. Start both tasks: GenieGuard's strip shows both; the
-   large one is a long run (Incidents → Long runs), only the frozen one is stopped. (Lower the task limits first if
+   large one is a long run (Run monitor → Long runs), only the frozen one is stopped. (Lower the task limits first if
    you can't wait 15 / 30 minutes.)
 5. **"Today vs tomorrow"** – arm *Frozen bot*, start once **without** GenieGuard (nothing reaches anyone) and once
    with it (stopped after the hang limit, uploaded, answered).

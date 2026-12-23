@@ -843,3 +843,16 @@ time[title]:hover { text-decoration-color: var(--muted); }
 tr.lr-row { cursor: pointer; }
 .lr-say { padding: 10px 12px; border-left: 3px solid #4f6bed; background: color-mix(in srgb, #4f6bed 9%, transparent); margin: 8px 0 12px; border-radius: 0 6px 6px 0; }
 .lr-say.warn { border-left-color: #c19c00; background: color-mix(in srgb, #c19c00 10%, transparent); }
+
+/* Run monitor: one thin result bar per row (completed / partly / failed or stopped / lost); numbers sit beside it */
+.rm-bar { display: inline-flex; gap: 2px; width: 120px; height: 10px; vertical-align: middle; }
+.rm-bar i, .rm-legend i { display: inline-block; min-width: 3px; height: 10px; }
+.rm-bar i:first-child { border-radius: 4px 0 0 4px; } .rm-bar i:last-child { border-radius: 0 4px 4px 0; } .rm-bar i:only-child { border-radius: 4px; }
+.rm-legend i { width: 10px; border-radius: 2px; vertical-align: -1px; margin: 0 4px 0 10px; } .rm-legend i:first-child { margin-left: 0; }
+.rm-ok { background: #13a10e; } .rm-part { background: #e6a700; } .rm-bad { background: #d13438; } .rm-lost { background: #8a8a94; }
+.rm-table tr.rm-task td:first-child { padding-left: 28px; } .rm-table tr.rm-user td:first-child { padding-left: 48px; }
+.rm-table tr.rm-task td, .rm-table tr.rm-user td { background: var(--panel-2); }
+.rm-slow { color: #9a5b00; font-weight: 600; }
+:root[data-theme="dark"] .rm-slow { color: #f2b950; }
+.linklike { background: none; border: 0; padding: 0; color: inherit; cursor: pointer; font: inherit; text-align: left; }
+.t td .fui-Badge + .fui-Badge { margin-left: 4px; }

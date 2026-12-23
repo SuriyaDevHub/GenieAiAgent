@@ -370,9 +370,10 @@ class WorkClaim(Base):
 
 
 class LongRun(Base):
-    """A bot that has been busy for a long time without logging (GenieGuard's incidents/watch/<run_id>.json).
-    Not an error: no L1 answer, no e-mail to the user, no ticket, not counted as a failure. If the run then
-    fails, the incident with the same run ID carries this history (incident_id)."""
+    """One bot run as GenieGuard reports it (incidents/watch/<run_id>.json): started, every few minutes while it runs,
+    and its end – the Run monitor (FR-26). A run that passes its task's long-run limit is a long run (is_long, LR-n):
+    not an error – no L1 answer, no e-mail to the user, no ticket. If the run fails, the incident with the same run ID
+    carries this history (incident_id). Rows from before the Run monitor have is_long NULL: they were all long runs."""
 
     __tablename__ = "long_runs"
 
@@ -384,7 +385,11 @@ class LongRun(Base):
     machine: Mapped[str] = mapped_column(String(100), default="")
     mode: Mapped[str] = mapped_column(String(20), default="attended")
     started_at: Mapped[str] = mapped_column(String(40), default="")  # the PC's clock, with its offset
-    state: Mapped[str] = mapped_column(String(20), default="WATCHING", index=True)  # WATCHING QUIET LOST FINISHED FAILED
+    # RUNNING (normal) · WATCHING (long run, busy) · QUIET · LOST · FINISHED · FAILED – every run, not only long ones
+    state: Mapped[str] = mapped_column(String(20), default="RUNNING", index=True)
+    result: Mapped[str] = mapped_column(String(20), default="")  # completed partial failed hung crash lost
+    is_long: Mapped[bool] = mapped_column(Boolean, default=False, index=True)  # passed the long-run limit
+    parent_run_id: Mapped[str] = mapped_column(String(64), default="")  # this run was the rerun of that failure
     minutes_running: Mapped[float] = mapped_column(Float, default=0.0)
     silent_minutes: Mapped[float] = mapped_column(Float, default=0.0)
     busy: Mapped[bool] = mapped_column(Boolean, default=True)

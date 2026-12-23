@@ -13,7 +13,7 @@
 //   incidents/status/<run_id>.json           Genie Pulse → GenieGuard   the answer for the user (may change later)
 //   incidents/submitted/<run_id>.json        GenieGuard → Genie Pulse   user clicked Raise ticket / Add me
 //   incidents/outcome/<run_id>.json          GenieGuard → Genie Pulse   result of the rerun of a failed run
-//   incidents/watch/<run_id>.json            GenieGuard → Genie Pulse   long run: busy, silent log (rewritten every few min)
+//   incidents/watch/<run_id>.json            GenieGuard → Genie Pulse   every run: start, every few min, end (Run monitor)
 import { EventEmitter } from "node:events";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -196,6 +196,7 @@ export class GenieGuard extends EventEmitter {
     run.pid = child.pid;
     this.ev("bot", `${bot} · ${task} started`, { kind: "start", run_id, text: `Process ${child.pid}\nLog: ${path.basename(logFile)}` });
 
+    if (guard) await this.report(run, { phase: "started", silent: 0 }); // FR-26: every run is on the Run monitor
     const result = await this.watch(child, run);
     return guard ? this.afterRun(run, result) : this.today(run, result);
   }
@@ -258,6 +259,11 @@ export class GenieGuard extends EventEmitter {
               : "The bot is busy (its UI thread does the work), so Windows shows it as Not Responding. Nobody can tell busy from stuck." });
           if (!run.guard) this.ev("user", "Is it stuck?", { kind: "note", run_id: run.run_id, text: "After a long wait the user may kill it in Task Manager and phone support. Support has no way to see what the bot was doing." });
         }
+        if (!long && run.guard && now - (run.lastReport ?? run.started) >= this.reportSeconds * 1000) {
+          run.lastReport = now; // FR-26: a normal run reports every few minutes too
+          this.report(run, { phase: "running", silent, busy, names, cpu: cpuRecent, lines: sent });
+          cpuRecent = 0;
+        }
         if (long && run.guard && now - long.lastReport >= this.reportSeconds * 1000) {
           long.lastReport = now;
           if (long.busy !== busy) {
@@ -289,30 +295,34 @@ export class GenieGuard extends EventEmitter {
     });
   }
 
-  /** FR-26: incidents/watch/<run_id>.json – rewritten while the run is long. Genie Pulse keeps one Long run record. */
+  /** FR-26: incidents/watch/<run_id>.json – every run, rewritten at its start, every few minutes and at its end.
+   *  Genie Pulse keeps one record per run (Run monitor); a long run is one that passed its task's long-run limit. */
   async report(run, { phase, silent, busy = true, names = [], cpu = 0, lines = 0, long }) {
     if (!run.guard) return;
-    long.reports += 1;
+    run.reports = (run.reports ?? 0) + 1;
+    if (long) long.reports += 1;
     const text = existsSync(run.logFile) ? readFileSync(run.logFile, "utf8") : "";
     const log = readLog(text);
     const progress = [...log.lines].reverse().map((l) => l.match(/Processed\s+([\d,]+\s*\/\s*[\d,]+)/i)).find(Boolean)?.[1] ?? "";
     const doc = {
       schema: 1, run_id: run.run_id, bot: run.bot, task: run.task, bot_version: "4.2.1", user_id: this.user, machine: this.machine,
       mode: run.mode, started_at: iso(run.started), utc_offset: utcOffset(run.started), updated_at: iso(new Date()),
-      phase,                                     // long_run | quiet | completed
+      phase,                // started | running | long_run | quiet | completed | partial | failed | hung
+      parent_run_id: run.parent_run_id ?? "",
       minutes_running: +((Date.now() - run.started) / 60000).toFixed(1),
       silent_minutes: +(silent / 60).toFixed(1),
       busy, cpu_seconds_recent: +(cpu / 1000).toFixed(1), // CPU of the bot + Excel / ICON client since the last report
       lines: lines || log.lines.length, last_step: log.lastStep, progress, // "Processed 500 / 20000" if the bot logs it
-      processes: names.length ? names : long.names?.length ? long.names : ["bot"],
+      processes: names.length ? names : long?.names?.length ? long.names : ["bot"],
       ...(this.simulated ? { simulated: true } : {}),
     };
-    await this.putJson(`incidents/watch/${run.run_id}.json`, doc, run.run_id,
-      phase === "completed" ? "Final report: the long run finished. Genie Pulse closes the Long run record (kept for L2)."
-        : long.reports === 1 ? "First report: Genie Pulse opens a Long run record – L2 only. Not an error: no answer, no e-mail to the user, no ticket."
-          : `Report ${long.reports}: the same file is rewritten; Genie Pulse adds a point to the record's timeline.`);
-    if (long.reports === 1) this.ev("pulse", "Long run record (L2 only)", { kind: "note", run_id: run.run_id,
-      text: "Genie Pulse reads incidents/watch/ on every poll: Incidents → Long runs shows user, bot, task, minutes running, last step and busy / quiet. The user is not contacted." });
+    const why = phase === "started" ? "Start report: the run appears on the Run monitor (L2 only) – bot, task, user, started."
+      : ["completed", "partial", "failed", "hung"].includes(phase) ? `End report (${phase}): the Run monitor records the result and how long it took.`
+        : long && long.reports === 1 ? "First long-run report: Genie Pulse marks the run as a long run – L2 only. Not an error: no answer, no e-mail to the user, no ticket."
+          : `Report ${run.reports}: the same file is rewritten; Genie Pulse adds a point to the run's timeline.`;
+    await this.putJson(`incidents/watch/${run.run_id}.json`, doc, run.run_id, why);
+    if (long && long.reports === 1 && phase !== "completed") this.ev("pulse", "Long run record (L2 only)", { kind: "note", run_id: run.run_id,
+      text: "Genie Pulse reads incidents/watch/ on every poll: Run monitor → Long runs shows user, bot, task, minutes running, last step and busy / quiet. The user is not contacted." });
   }
 
   /** Today, without GenieGuard: the bot uploads its own log at the END of a run – if it reaches the end. */
@@ -349,7 +359,7 @@ export class GenieGuard extends EventEmitter {
       const w = this.runs.get(run.parent_run_id);
       if (w) w.watching = false;
     }
-    if (r.long && !ft) await this.report(run, { phase: "completed", silent: 0, busy: true, long: r.long });
+    await this.report(run, { phase: ft ? (r.hung ? "hung" : "failed") : r.exitCode === 2 ? "partial" : "completed", silent: 0, busy: true, long: r.long });
     if (r.long && ft) this.ev("guard", "The long run ended in an error", { kind: "note", run_id: run.run_id,
       text: "The failure is uploaded with the SAME run ID, so Genie Pulse joins it to the Long run record: one incident, with the waiting history." });
     if (!ft) {

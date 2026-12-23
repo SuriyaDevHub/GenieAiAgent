@@ -23,9 +23,9 @@ STEPS = {"At the ICON login": "login", "At the Pricing API call": "pricing", "Wh
 
 def load_users() -> list[dict]:
     """Test users and their tasks from Genie Pulse (the key the Genie Bot window saved), else the folders on this PC."""
-    s, keyf = common.settings(), common.ROOT / ".simkey"
+    s = common.settings()
     try:
-        key = keyf.read_text("utf-8").strip() if keyf.exists() else ""
+        key = common.load_key()
         if key:
             return common.hello(s["pulse_url"], key)["users"]
     except common.PulseError:
