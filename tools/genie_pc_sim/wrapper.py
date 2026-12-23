@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import ttk
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common  # noqa: E402
@@ -48,7 +48,6 @@ class Wrapper:
         self.e_url = self.field(f, "Genie Pulse address", self.s["pulse_url"])
         self.e_key = self.field(f, "Simulator key (Admin → Pilot control → PC simulator, valid 12 hours)", self.key, show="•")
         self.e_user = self.field(f, "Employee number (test users 452xxxx)", self.s.get("last_user", ""))
-        self.e_gg = self.field(f, "GenieGuard.exe (built from tools/genie_pc_sim/GenieGuardApp)", self.s["genieguard"])
         self.msg = tk.Label(f, text="", fg="#a4262c", wraplength=500, justify="left")
         self.msg.pack(anchor="w", pady=6)
         ttk.Button(f, text="Sign in", command=self.do_sign_in).pack(anchor="w")
@@ -75,7 +74,7 @@ class Wrapper:
         if me is None:
             self.msg.config(text=f"{user} is not a test user in Genie Pulse. Add it in the workbench (Users) with its tasks.")
             return
-        self.s.update(pulse_url=url, last_user=user, genieguard=self.e_gg.get().strip())
+        self.s.update(pulse_url=url, last_user=user)
         common.save_settings(self.s)
         common.ROOT.mkdir(parents=True, exist_ok=True)
         KEY_FILE.write_text(key, "utf-8")
@@ -130,15 +129,9 @@ class Wrapper:
         py = Path(sys.executable)
         pyw = py.with_name("pythonw.exe") if py.with_name("pythonw.exe").exists() else py
         bot_cmd = [str(pyw), str(folder / "bot.py"), "--task-dir", str(folder)]
-        if self.guard_on.get():
-            gg = Path(self.s["genieguard"])
-            if not gg.exists():
-                messagebox.showerror("Genie Bot", f"GenieGuard not found at {gg}.\nBuild it with build_genieguard.bat, "
-                                                  "or untick 'Start with GenieGuard'.")
-                return
-            args = subprocess.list2cmdline(bot_cmd[1:])
-            cmd = [str(gg), "--mailbox", f"pulse:{self.s['pulse_url']}", "--bot", t["bot"], "--task", t["task"],
-                   "--user", self.user, "--exe", bot_cmd[0], "--args", args, "--log-dir", str(folder), "--mode", mode]
+        if self.guard_on.get():  # GenieGuard starts the bot and watches it (genieguard.py – Python only, no .NET)
+            cmd = [str(pyw), str(common.HERE / "genieguard.py"), "--bot", t["bot"], "--task", t["task"],
+                   "--user", self.user, "--task-dir", str(folder), "--mode", mode]
         else:
             cmd = bot_cmd
         p = subprocess.Popen(cmd, env=env, cwd=folder)  # noqa: S603 – our own programs

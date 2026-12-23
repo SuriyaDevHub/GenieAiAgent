@@ -26,8 +26,9 @@ Limits on the command line are for trying it only; without them GenieGuard reads
 `status/dependencies.json` (defaults 15 min long run, 30 min hang, report every 5 min).
 
 Through Genie Pulse instead of S3 keys (PC simulator, DEV/UAT): `--mailbox pulse:http://localhost:8000` with the key
-from **Admin → Pilot control → PC simulator key** in the `GENIE_SIM_KEY` environment variable. A Windows build with a
-tray icon and an answer window is in `tools/genie_pc_sim/GenieGuardApp` (it compiles these same files).
+from **Admin → Pilot control → PC simulator key** in the `GENIE_SIM_KEY` environment variable. The PC simulator
+uses a Python GenieGuard with the same flow and files (`tools/genie_pc_sim/genieguard.py`), so no .NET is needed
+for demos.
 
 With a real bot: `--exe C:\GenieBot\Tasks\IM\IM.exe --log-dir C:\GenieBot\Tasks\IM` (no `{log}` – GenieGuard finds the
 newest `*_Log_*.txt` the bot writes). S3: `--mailbox s3:<bucket>/<prefix>`; credentials are the S3 keys the Genie

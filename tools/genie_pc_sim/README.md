@@ -3,7 +3,7 @@
 The real chain, on one Windows PC, with real programs:
 
 ```
-GenieBot.bat → wrapper (sign in, task menu, download) → GenieGuard.exe (tray + answer window) → bot (its own window)
+GenieBot.bat → wrapper (sign in, task menu, download) → GenieGuard (status strip + answer window) → bot (its own window)
                                                               │                                   │
                                                               └── incidents/ … via Genie Pulse ──┘ BOT_LOG/IM_SIM/ (end of run)
 ```
@@ -14,19 +14,21 @@ GenieBot.bat → wrapper (sign in, task menu, download) → GenieGuard.exe (tray
 - **The bot is a separate program** that works on its UI thread like the WinForms bots – during heavy work or a hang
   Windows really shows *Not Responding*. It writes its log line by line in the real format to its task folder and, at
   the end of the run, uploads it to the simulator's BOT_LOG folder (today's flow). A hung bot uploads nothing.
-- **GenieGuard is the C# skeleton** (`tools/genieguard-csharp`) with a Windows tray icon and an always-on-top answer
-  window. It watches the real process (CPU of the bot and its child processes, log growth), uses the limits from
-  Genie Pulse (real time: long run after 15 min, hang after 30 min idle), uploads failures, shows the answer, reruns,
-  raises tickets / Add me, and re-reads the answer while its window is open (ticket number, fix ready).
+- **GenieGuard is `genieguard.py`** – Python standard library only, **no .NET needed**. It is its own program with a
+  small always-on-top status strip and an always-on-top answer window, and it follows the same flow and files as the
+  C# skeleton the Genie team will build from (`tools/genieguard-csharp`). It watches the real process (CPU of the bot
+  and its child processes, e.g. Excel, read through Windows itself; log growth), uses the limits from Genie Pulse
+  (real time: long run after 15 min, hang after 30 min idle), uploads failures, shows the answer, reruns, raises
+  tickets / Add me, and re-reads the answer while its window is open (ticket number, fix ready).
 - **No S3 keys on the PC.** GenieGuard and the bot send their files through Genie Pulse with a 12-hour simulator key
   (**Admin → Pilot control → PC simulator key**). The same `incidents/` mailbox as the workbench; only the contract's
   files, only test users 452xxxx, every run marked simulated. DEV and UAT only.
 
 ## One-time setup (Windows 11)
 
-1. **Python 3.11+** from python.org (includes tkinter; `py` launcher). Nothing else to install.
-2. **.NET 8 SDK**, then double-click `build_genieguard.bat` – it builds `C:\GenieSim\GenieGuard\GenieGuard.exe`.
-3. In Genie Pulse (DEV or UAT):
+1. **Python 3.11+** from python.org (includes tkinter and the `py` launcher). Nothing else to install – no .NET,
+   no pip packages.
+2. In Genie Pulse (DEV or UAT):
    - **Admin → Pilot control → Live** (in shadow mode GenieGuard shows nothing to users).
    - Test users and their tasks: the workbench (`tools/genieguard_sim/workbench.py` → Users), 452xxxx only.
    - **Admin → Pilot control → PC simulator key → Create key**, copy it.

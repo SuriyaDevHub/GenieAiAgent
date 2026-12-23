@@ -53,7 +53,7 @@ def save_controls(c: dict) -> None:
 
 
 def settings() -> dict:
-    return {"pulse_url": "http://localhost:8000", "genieguard": str(ROOT / "GenieGuard" / "GenieGuard.exe"),
+    return {"pulse_url": "http://localhost:8000",
             **read_json(ROOT / "sim.json", {})}
 
 

@@ -224,6 +224,13 @@ class IntakePoller:
                 store = get_store(settings)
                 result.update(watch=poll_watch(store), incoming=poll_incoming(store), outcomes=poll_outcomes(store, _seen, _mark),
                               submitted=poll_submissions(store, _seen, _mark))
+                if any((result[k] or {}).get("processed") for k in ("incoming", "outcomes", "submitted")):
+                    try:  # FR-23: a new failure or a settled one – tell GenieGuard now, not at the next worker pass
+                        from genie_ai.intake import user_open
+
+                        result["user_open"] = user_open.publish(store)
+                    except Exception as e:  # noqa: BLE001 – the worker retries
+                        log.warning("open.json refresh failed: %s", type(e).__name__)
             else:  # no service bucket yet (no GenieGuard): only the bot log folders are read
                 result["genieguard"] = "skipped – GENIE_S3_BUCKET is not set"
             if settings.auto_process_logs:  # DEV/UAT: logs are processed from Fetch logs in the console
