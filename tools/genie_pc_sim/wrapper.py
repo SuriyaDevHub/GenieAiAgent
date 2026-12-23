@@ -1,8 +1,9 @@
 """The Genie Bot wrapper, as the user sees it: sign in, pick a task from your menu, start it.
 
 GenieBot.bat starts this window. "Start task" downloads the task into its folder (the bot program, task.json and the
-input file) and starts GenieGuard, which starts the bot and watches it – exactly the chain on a real PC. With
-GenieGuard off it starts the bot directly: today's behaviour, for comparison.
+input file) and hands it to the user's GenieGuard, which starts the bot and watches it – exactly the chain on a real
+PC. One GenieGuard per signed-in user watches every task they start; several different tasks can run at once, the
+same task only once. With GenieGuard off it starts the bot directly: today's behaviour, for comparison.
 
 Users and their task menus come from Genie Pulse (the test users set up in the workbench, 452xxxx only).
 """
@@ -13,9 +14,10 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import tkinter as tk
 from pathlib import Path
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common  # noqa: E402
@@ -31,6 +33,7 @@ class Wrapper:
         self.s = common.settings()
         self.key = KEY_FILE.read_text("utf-8").strip() if KEY_FILE.exists() else ""
         self.user, self.tasks, self.procs = "", [], []
+        self.guard: subprocess.Popen | None = None
         self.frame = tk.Frame(self.root)
         self.frame.pack(fill="both", expand=True, padx=18, pady=14)
         self.sign_in()
@@ -102,24 +105,41 @@ class Wrapper:
         self.guard_on = tk.BooleanVar(value=True)
         ttk.Checkbutton(f, text="Start with GenieGuard (switch off to see today's behaviour)",
                         variable=self.guard_on).pack(anchor="w")
-        ttk.Button(f, text="Start task", command=self.start).pack(anchor="w", pady=10)
+        self.start_btn = ttk.Button(f, text="Start task", command=self.start)
+        self.start_btn.pack(anchor="w", pady=10)
+        self.pick.bind("<<ComboboxSelected>>", lambda _e: self.tick(once=True))
         # FR-20 / FR-23: what GenieGuard would show when the wrapper starts – open failures and fixes that are ready
         for o in common.open_failures(self.s["pulse_url"], self.key, self.user).get("tasks", []):
             fix = o.get("phase") == "fix_ready"
             tk.Label(f, text=f"{'✔ Fix ready' if fix else 'Open issue'} – {o.get('task', '')}: {o.get('message', '')}",
                      fg="#107c10" if fix else "#9a6700", wraplength=520, justify="left").pack(anchor="w")
-        tk.Label(f, text="Started from this window", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(10, 0))
+        tk.Label(f, text="Running now", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(10, 0))
         self.runs = tk.Listbox(f, height=8, width=70)
         self.runs.pack(anchor="w", fill="x")
         self.root.after(2000, self.tick)
 
     def sign_out(self) -> None:
+        if self.user and common.guard_alive(self.user):  # GenieGuard ends with the session (running tasks finish first)
+            common.write_json(common.guard_dir(self.user) / "stop", {"at": time.time()})
         KEY_FILE.unlink(missing_ok=True)
         self.key = ""
         self.sign_in()
 
+    def running(self) -> dict[str, str]:
+        """task label → what it is doing, for this user: tasks GenieGuard watches and bots started without it."""
+        out = {f"{r['bot']} · {r['task']}": r.get("state", "running") for r in common.guard_running(self.user)}
+        for p, _label, key in self.procs:
+            if p.poll() is None and key not in out:
+                out[key] = "running (no GenieGuard)"
+        return out
+
     def start(self) -> None:
         t = self.tasks[self.pick.current()]
+        key = f"{t['bot']} · {t['task']}"
+        if key in self.running():
+            messagebox.showinfo("Genie Bot", f"{t['task']} is already running. Wait for it to finish, then start it "
+                                             "again.", parent=self.root)
+            return
         folder = common.task_dir(self.user, t["bot"], t["task"])
         self.download(folder, t)
         mode = "unattended" if self.unattended.get() else "attended"
@@ -128,16 +148,16 @@ class Wrapper:
         env = {**os.environ, "GENIE_PULSE_URL": self.s["pulse_url"], "GENIE_SIM_KEY": self.key}
         py = Path(sys.executable)
         pyw = py.with_name("pythonw.exe") if py.with_name("pythonw.exe").exists() else py
-        bot_cmd = [str(pyw), str(folder / "bot.py"), "--task-dir", str(folder)]
-        if self.guard_on.get():  # GenieGuard starts the bot and watches it (genieguard.py – Python only, no .NET)
-            cmd = [str(pyw), str(common.HERE / "genieguard.py"), "--bot", t["bot"], "--task", t["task"],
-                   "--user", self.user, "--task-dir", str(folder), "--mode", mode]
-        else:
-            cmd = bot_cmd
-        p = subprocess.Popen(cmd, env=env, cwd=folder)  # noqa: S603 – our own programs
-        label = f"{t['bot']} · {t['task']} · {'GenieGuard' if self.guard_on.get() else 'no GenieGuard'} · {mode}"
-        self.procs.append([p, label])
-        self.tick()
+        if self.guard_on.get():  # hand the task to this user's GenieGuard; start it first if it is not running
+            common.write_json(common.guard_dir(self.user) / "requests" / f"{time.time_ns()}.json",
+                              {"bot": t["bot"], "task": t["task"], "task_dir": str(folder), "mode": mode})
+            if not common.guard_alive(self.user) and (self.guard is None or self.guard.poll() is not None):
+                self.guard = subprocess.Popen([str(pyw), str(common.HERE / "genieguard.py"), "--user", self.user],  # noqa: S603
+                                              env=env, cwd=common.HERE)
+        else:  # today: the bot alone
+            p = subprocess.Popen([str(pyw), str(folder / "bot.py"), "--task-dir", str(folder)], env=env, cwd=folder)  # noqa: S603
+            self.procs.append([p, f"{key} · no GenieGuard · {mode}", key])
+        self.root.after(1500, lambda: self.tick(once=True))
 
     @staticmethod
     def download(folder: Path, t: dict) -> None:
@@ -148,14 +168,20 @@ class Wrapper:
         if not (folder / "Input.csv").exists():
             common.write_input(folder / "Input.csv", "normal")
 
-    def tick(self) -> None:
+    def tick(self, once: bool = False) -> None:
         if not hasattr(self, "runs") or not self.runs.winfo_exists():
             return
+        now = self.running()
         self.runs.delete(0, "end")
-        for p, label in self.procs[-8:]:
-            rc = p.poll()
-            self.runs.insert("end", f"{'running' if rc is None else f'ended ({rc})':>12}   {label}")
-        self.root.after(2000, self.tick)
+        for key, state in sorted(now.items()):
+            self.runs.insert("end", f"{key}  –  {state}")
+        if not now:
+            self.runs.insert("end", "Nothing running.")
+        t = self.tasks[self.pick.current()] if self.tasks else None
+        busy = t is not None and f"{t['bot']} · {t['task']}" in now
+        self.start_btn.config(state="disabled" if busy else "normal", text="Already running" if busy else "Start task")
+        if not once:
+            self.root.after(2000, self.tick)
 
 
 def main() -> None:

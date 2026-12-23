@@ -1,16 +1,11 @@
 """A fake Genie bot: its own process and window, doing its work on the UI thread like the real WinForms bots.
 
 Started by GenieGuard (or by the wrapper when GenieGuard is off) with --task-dir. It reads task.json and the input file
-in that folder, writes its log there line by line in the real format, calls the fake Pricing API, "creates ICON
-records" and – at the end of the run, as today – uploads its log to the simulator's BOT_LOG folder in Genie Pulse.
-Nothing is decided in advance: failures come from what happens on the PC (see controls.py):
+in that folder, writes its log there line by line in the real format and – at the end of the run, as today – uploads
+its log to the simulator's BOT_LOG folder in Genie Pulse.
 
-  input file open in Excel / locked   → System.IO.IOException … being used by another process
-  Pricing API 503 / down / slow       → System.Net.WebException / System.TimeoutException naming the Pricing API
-  input with bad rows                 → [WARNING] [DATA] lines, partial success (exit code 2)
-  large input (20,000 rows)           → an hour of real CPU work with no new log line: a long run
-  bot build "defect"                  → System.NullReferenceException while building an ICON record
-  freeze at a step                    → the UI thread blocks, no CPU, no log: a real hang (Not Responding)
+What the run runs into is the scenario armed for this user and task in Test controls (common.SCENARIOS). The window
+shows only what a real user would see – never the scenario's name.
 """
 
 from __future__ import annotations
@@ -22,8 +17,6 @@ import os
 import sys
 import time
 import tkinter as tk
-import urllib.error
-import urllib.request
 from datetime import datetime
 from pathlib import Path
 from tkinter import ttk
@@ -42,7 +35,8 @@ class Bot:
     def __init__(self, folder: Path):
         self.folder = folder
         self.cfg = json.loads((folder / "task.json").read_text("utf-8"))
-        self.ctl = common.controls()
+        sc = common.scenario_for(self.cfg["user"], self.cfg["bot"], self.cfg["task"])
+        self.scenario, self.freeze_step = sc["scenario"], sc.get("step") or "icon"
         self.bot, self.task, self.user = self.cfg["bot"], self.cfg["task"], self.cfg["user"]
         self.ns = "".join(ch for ch in self.bot if ch.isalnum()) or "Bot"
         self.started = datetime.now()
@@ -80,10 +74,8 @@ class Bot:
         if pct is not None:
             self.bar["value"] = pct
         self.pump(wait)
-        if self.ctl["freeze_at"] and text.lower().startswith(self.FREEZE.get(self.ctl["freeze_at"], "\0")):
+        if self.scenario == "frozen" and text.startswith(common.FREEZE_STEPS.get(self.freeze_step, "\0")):
             self.freeze()
-
-    FREEZE = {"login": "logging in", "pricing": "calling", "icon": "creating icon"}
 
     def pump(self, seconds: float) -> None:
         """Between steps the bot lets its window repaint – like Application.DoEvents()."""
@@ -116,6 +108,12 @@ class Bot:
                   f"Logged in user : {self.user}", f"Run mode : {c.get('mode', 'attended')}"):
             self.line("INFO", t)
         self.step("Logging in to ICON", 5)
+        if self.scenario == "icon_down":
+            self.pump(8)
+            raise BotError("Genie.IM.Icon.IconLoginException: ICON is not responding – the login page did not load "
+                           "within 60 seconds.",
+                           [f"at Genie.{self.ns}.Icon.IconSession.Login(String user) in IconSession.cs:line 74",
+                            f"at Genie.{self.ns}.Runner.Run() in Runner.cs:line 102"])
         self.step("ICON login successful", 10)
 
         inp = self.folder / c["input"]
@@ -141,13 +139,19 @@ class Bot:
                 continue
             good.append(r)
 
+        if self.scenario == "unknown" and len(good) >= 3:
+            self.step("Checking bond workflow states", 33)
+            raise BotError(f"Genie.{self.ns}.Workflow.WorkflowStateException: Unexpected state 'PENDING_APPROVAL' for "
+                           f"bond {good[2]['ISIN']} – expected 'DRAFT'.",
+                           [f"at Genie.{self.ns}.Workflow.StateGuard.Expect(Bond bond, String state) in StateGuard.cs:line 58",
+                            f"at Genie.{self.ns}.Runner.Run() in Runner.cs:line 140"])
         self.step(f"Processing {len(good)} rows", 35, wait=0.6)
         self.process(good)
         self.step("Creating ICON records", 85)
         out = common.ROOT / self.user / "ICON_records.csv"  # the "ICON" the bot writes to
         with out.open("a", encoding="utf-8") as f:
             for i, r in enumerate(good, start=1):
-                if self.ctl["build"] == "defect" and i == 3:
+                if self.scenario == "defect" and i == 3:
                     raise BotError("System.NullReferenceException: Object reference not set to an instance of an object.",
                                    [f"at Genie.{self.ns}.Icon.RecordBuilder.SetIssuer(Bond bond) in RecordBuilder.cs:line 211",
                                     f"at Genie.{self.ns}.Icon.RecordBuilder.Build(Bond bond) in RecordBuilder.cs:line 96",
@@ -157,46 +161,45 @@ class Bot:
         self.step(f"{len(good)} of {len(rows)} records set up", 100, wait=0.4)
 
     def read_input(self, path: Path) -> list[dict]:
-        if not path.exists():
+        want = {"bad_rows": "bad", "long_run": "large"}.get(self.scenario, "normal")
+        if common.input_kind(path) != want or not path.exists():  # the presenter's scenario decides the input
+            common.write_input(path, want)
+        reader = [f"at Genie.{self.ns}.InputReader.Open(String path) in InputReader.cs:line 42",
+                  f"at Genie.{self.ns}.Runner.Run() in Runner.cs:line 118"]
+        if self.scenario == "file_missing":
             raise BotError(f"System.IO.FileNotFoundException: Could not find file '{path}'.",
                            [f"at Genie.{self.ns}.InputReader.Open(String path) in InputReader.cs:line 38"])
-        try:
-            if sys.platform == "win32":  # Excel keeps the file open with no sharing – this fails like FileShare.None
-                with path.open("r+b"):
-                    pass
-            with path.open(encoding="utf-8", newline="") as f:
-                return list(csv.DictReader(f))
-        except PermissionError as e:
+        if self.scenario == "file_in_use":  # simulated: the same exception Excel's lock causes, no Excel needed
+            self.pump(1)
             raise BotError(f"System.IO.IOException: The process cannot access the file '{path}' because it is being "
-                           "used by another process.",
-                           ["at System.IO.FileStream.ValidateFileHandle(SafeFileHandle fileHandle)",
-                            f"at Genie.{self.ns}.InputReader.Open(String path) in InputReader.cs:line 42",
-                            f"at Genie.{self.ns}.Runner.Run() in Runner.cs:line 118"]) from e
+                           "used by another process.", ["at System.IO.FileStream.ValidateFileHandle(SafeFileHandle fileHandle)",
+                                                         *reader])
+        with path.open(encoding="utf-8", newline="") as f:
+            return list(csv.DictReader(f))
 
     def call_pricing(self) -> None:
-        url = f"http://127.0.0.1:{common.API_PORT}/prices"
+        """The call fails inside the bot, exactly as the real HttpWebRequest would – no fake server, no port."""
         where = [f"at Genie.{self.ns}.Pricing.PricingClient.GetPrices() in PricingClient.cs:line 52",
                  f"at Genie.{self.ns}.Runner.Run() in Runner.cs:line 131"]
-        try:
-            # the window is not repainted while the bot waits for the API – a slow API freezes it too
-            with urllib.request.urlopen(url, timeout=30) as r:  # noqa: S310 – the local fake API
-                r.read()
-        except urllib.error.HTTPError as e:
-            raise BotError(f"System.Net.WebException: The remote server returned an error: ({e.code}) "
-                           f"{'Server Unavailable' if e.code == 503 else e.reason}. Pricing API did not answer.", where) from e
-        except TimeoutError as e:
-            raise BotError("System.TimeoutException: The Pricing API did not answer within 30 seconds.", where) from e
-        except (urllib.error.URLError, ConnectionError, OSError) as e:
-            if "timed out" in str(e):
-                raise BotError("System.TimeoutException: The Pricing API did not answer within 30 seconds.", where) from e
+        if self.scenario == "api_503":
+            time.sleep(2)  # a blocking call on the UI thread, like the real bot
+            raise BotError("System.Net.WebException: The remote server returned an error: (503) Server Unavailable. "
+                           "Pricing API did not answer.", ["at System.Net.HttpWebRequest.GetResponse()", *where])
+        if self.scenario == "api_timeout":
+            time.sleep(30)  # the window really stops responding while it waits
+            raise BotError("System.TimeoutException: The Pricing API did not answer within 30 seconds.",
+                           ["at System.Net.HttpWebRequest.GetResponse()", *where])
+        if self.scenario == "api_refused":
+            time.sleep(1)
             raise BotError("System.Net.WebException: Unable to connect to the remote server. Pricing API is not "
-                           "responding.", where) from e
+                           "responding.", ["at System.Net.HttpWebRequest.GetResponse()", *where])
+        time.sleep(0.5)
 
     def process(self, rows: list[dict]) -> None:
         """Real CPU work per row, on the UI thread. A big file keeps the bot busy – and its window frozen – for an hour
         without a new log line (a long run), unless progress lines are switched on."""
-        per_row = self.ctl["ms_per_row"] / 1000 if len(rows) > 100 else 0.05
-        every = 500 if self.ctl["progress_lines"] else 0
+        per_row = float(os.environ.get("GENIE_SIM_MS_PER_ROW", "180")) / 1000 if len(rows) > 100 else 0.05
+        every = 0  # no progress lines: the log stays silent, like today's bots
         for i, _ in enumerate(rows, start=1):
             end = time.perf_counter() + per_row
             x = 0
@@ -218,6 +221,10 @@ class Bot:
         self.detail.config(text="Uploading the log…")
         self.pump(0.3)
         self.upload()
+        if not os.environ.get("GENIE_GUARD_RUN"):  # GenieGuard off: note the run for Test controls ourselves
+            common.note_run({"run_id": self.log_path.name, "user": self.user, "bot": self.bot, "task": self.task,
+                             "result": {0: "completed", 2: "partially completed"}.get(self.code, "failed"),
+                             "guard": False})
         self.pump(3)
         self.root.destroy()
 

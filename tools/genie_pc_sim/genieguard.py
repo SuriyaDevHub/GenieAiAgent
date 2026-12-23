@@ -11,8 +11,10 @@ shows what the real GenieGuard will do:
   which keeps re-reading the answer (ticket number, "Ticket already raised – Add me", "A fix is ready").
 * it talks to Genie Pulse through the simulator door with the 12-hour key – no S3 keys on the PC.
 
-Started by the wrapper (GenieBot.bat). Directly:
-    py genieguard.py --bot IM --task "DMDS Bond Set-up" --user 4529101 --task-dir C:\\GenieSim\\4529101\\Tasks\\IM\\...
+One GenieGuard per signed-in user watches every task that user starts (FR-27): the wrapper starts it once and hands
+it each task as a small request file in C:\\GenieSim\\<employee no.>\\GenieGuard\\requests\\. Tasks are watched
+independently – their own run ID, log, CPU and limits – so a frozen task is stopped without touching the others. The
+same task twice at the same time is refused.
 """
 
 from __future__ import annotations
@@ -225,7 +227,9 @@ def iso(t: float) -> str:
 # ── GenieGuard ─────────────────────────────────────────────────────────────────────────────────────
 class Guard:
     def __init__(self, ui: Ui, box: Mailbox, a: argparse.Namespace):
+        """a: bot, task, task_dir, mode, user and the optional limit overrides – one Guard per started task."""
         self.ui, self.box, self.a = ui, box, a
+        self.key = f"{a.bot} · {a.task}"
         self.user, self.machine = a.user, platform.node() or "TEST-PC"
         self.folder = Path(a.task_dir)
         task = common.read_json(self.folder / "task.json", {})
@@ -257,8 +261,10 @@ class Guard:
 
         # start the bot exactly as the wrapper does today – the bot itself is unchanged
         started = time.time()
-        self.ui.status(f"Watching {a.bot} · {a.task}")
-        bot = subprocess.Popen(self.bot_cmd(), cwd=self.folder, env=os.environ.copy())  # noqa: S603 – the task's own program
+        self.ui.status(self.key, "running")
+        common.note_run({"run_id": run_id, "user": self.user, "bot": a.bot, "task": a.task, "result": "running",
+                         "guard": True, "mode": a.mode})
+        bot = subprocess.Popen(self.bot_cmd(), cwd=self.folder, env={**os.environ, "GENIE_GUARD_RUN": run_id})  # noqa: S603 – the task's own program
         code, hung, log, long_run = self.watch(bot, started, run_id, hang, long_after, report_every)
         failure = classify(code, hung, log)
         if long_run and failure is None:  # FR-26: final report – Genie Pulse closes the long run as Finished
@@ -267,8 +273,10 @@ class Guard:
             self.box.put_json(f"incidents/outcome/{parent}.json", {
                 "run_id": parent, "result": "failed" if failure else "success", "rerun_run_id": run_id,
                 "trigger": trigger, "exit_code": code})
+        common.note_run({"run_id": run_id, "result": failure or ("partially completed" if code == 2 else "completed"),
+                         "counted_as_rerun": bool(parent)})
         if failure is None:
-            self.ui.status("Run finished – nothing to report")
+            self.ui.status(self.key, "finished – nothing to report")
             return
 
         # FR-6..FR-8: log.txt FIRST, then meta.json (its arrival tells Genie Pulse the upload is complete)
@@ -282,10 +290,13 @@ class Guard:
             "utc_offset": datetime.now().astimezone().strftime("%z")[:3] + ":" + datetime.now().astimezone().strftime("%z")[3:]})
 
         # FR-9: wait for the answer and show it
+        self.ui.status(self.key, "failed – checking with Genie support")
         if a.mode == "attended":
-            self.ui.checking(True)
+            self.ui.checking(run_id, a.task, True)
         answer = self.wait_answer(run_id)
-        self.ui.checking(False)
+        self.ui.checking(run_id, a.task, False)
+        if answer:
+            common.note_run({"run_id": run_id, "answer": answer.get("title", "")})
         if answer is None:
             self.ui.toast("No answer from Genie support yet – your failure is recorded and they can see it.")
             return
@@ -298,13 +309,14 @@ class Guard:
         if answer.get("shadow"):
             self.ui.toast("Genie support has your failure (shadow mode – no answer is shown yet).")
             return
-        choice = self.ui.show_answer(run_id, answer, following=False)
+        self.ui.status(self.key, "failed – answer shown")
+        choice = self.ui.show_answer(run_id, a.task, answer, following=False)
         if choice == "rerun":  # FR-11: same task, NEW run ID, parent_run_id = this run
             self.run(parent=run_id, trigger="user")
         elif choice in ("ticket", "add_me"):  # FR-10 / FR-21
             self.box.put_json(f"incidents/submitted/{run_id}.json",
                               {"run_id": run_id, "user_id": self.user, "comments": "", "urgency": "normal"})
-            self.ui.show_answer(run_id, None, following=True)
+            self.ui.show_answer(run_id, a.task, None, following=True)
         else:  # FR-12: the user did not rerun
             self.box.put_json(f"incidents/outcome/{run_id}.json",
                               {"run_id": run_id, "result": "not_rerun", "rerun_run_id": None, "trigger": "user",
@@ -351,7 +363,7 @@ class Guard:
             busy = now - last_busy < sample_every * 2
             if long_since is None and size > 0 and busy and silent >= long_after:
                 long_since = now  # a long run: report it, never stop it
-                self.ui.status(f"Long run – {self.a.task} is busy; Genie support can see it")
+                self.ui.status(self.key, "long run – busy, Genie support can see it")
             if long_since is not None and (last_report is None or now - last_report >= report_every):
                 last_report = now
                 self.report(run_id, started, "long_run" if busy else "quiet", silent, busy, cpu_since_report, names,
@@ -359,7 +371,7 @@ class Guard:
                 cpu_since_report = 0.0
             limit = hang if size > 0 else startup
             if silent > limit and now - max(last_grow, last_busy) > limit:  # silent AND idle: really hung
-                self.ui.status(f"{self.a.task} stopped responding – stopping it")
+                self.ui.status(self.key, "stopped responding – stopped by GenieGuard")
                 kill_tree(bot)
                 return None, True, read_log(log_path), long_since is not None
         time.sleep(0.3)  # let the last write land
@@ -389,26 +401,39 @@ class Guard:
 
 # ── the windows (Tk runs on the main thread; GenieGuard's work runs in a background thread) ──────────
 class Ui:
-    def __init__(self, box: Mailbox, title: str):
-        self.box = box
+    """The status strip – one line per task being watched – plus toasts and answer windows. Tk runs on the main
+    thread; each task's Guard runs in its own thread and calls in through a queue."""
+
+    def __init__(self, box: Mailbox, user: str):
+        self.box, self.user = box, user
         self.root = tk.Tk()
         self.root.title("GenieGuard")
         self.root.attributes("-topmost", True)
         self.root.resizable(False, False)
+        self.root.protocol("WM_DELETE_WINDOW", self.root.iconify)  # it keeps watching; the wrapper ends it
         self.calls: queue.Queue = queue.Queue()
         bar = tk.Frame(self.root, bg="#1f3a5f", padx=12, pady=8)
         bar.pack(fill="x")
         tk.Label(bar, text="🛡  GenieGuard", fg="white", bg="#1f3a5f", font=("Segoe UI", 11, "bold")).pack(anchor="w")
-        tk.Label(bar, text=title, fg="#c8d6e8", bg="#1f3a5f", font=("Segoe UI", 9)).pack(anchor="w")
-        self.line = tk.Label(self.root, text="Starting…", anchor="w", padx=12, pady=8, width=46, font=("Segoe UI", 9))
-        self.line.pack(fill="x")
+        tk.Label(bar, text=f"Watching the Genie Bot tasks of {user}", fg="#c8d6e8", bg="#1f3a5f",
+                 font=("Segoe UI", 9)).pack(anchor="w")
+        self.lines = tk.Frame(self.root, padx=12, pady=6)
+        self.lines.pack(fill="x")
+        self.rows: dict[str, tk.Label] = {}
+        self.state: dict[str, str] = {}
+        self.idle = tk.Label(self.lines, text="Waiting for a task…", anchor="w", width=48, font=("Segoe UI", 9))
+        self.idle.pack(fill="x")
+        self.checking_wins: dict[str, tk.Toplevel] = {}
+        self.windows = 0
+        self._place()
+        self.root.after(200, self._pump)
+
+    def _place(self) -> None:
         self.root.update_idletasks()
         w, h = self.root.winfo_width(), self.root.winfo_height()
         self.root.geometry(f"+{self.root.winfo_screenwidth() - w - 24}+{self.root.winfo_screenheight() - h - 80}")
-        self.checking_win: tk.Toplevel | None = None
-        self.root.after(200, self._pump)
 
-    # called from the worker thread: run fn on the Tk thread and wait for its result
+    # called from a task's thread: run fn on the Tk thread and wait for its result
     def _call(self, fn, *args):
         done, box = threading.Event(), {}
 
@@ -426,8 +451,19 @@ class Ui:
             self.calls.get()()
         self.root.after(100, self._pump)
 
-    def status(self, text: str) -> None:
-        self.calls.put(lambda: self.line.config(text=text))
+    def status(self, key: str, text: str) -> None:
+        self.state[key] = text  # read by the session for running.json (the wrapper's "Running now")
+
+        def go():
+            self.idle.pack_forget()
+            row = self.rows.get(key)
+            if row is None:
+                row = self.rows[key] = tk.Label(self.lines, anchor="w", width=48, font=("Segoe UI", 9))
+                row.pack(fill="x")
+            row.config(text=f"{key} – {text}", fg="#a4262c" if "failed" in text or "stopped" in text else
+                       "#9a6700" if "long run" in text else "#1b1b1b")
+            self._place()
+        self.calls.put(go)
 
     def toast(self, text: str) -> None:
         if not text:
@@ -441,28 +477,32 @@ class Ui:
             t.after(9000, t.destroy)
         self.calls.put(go)
 
-    def checking(self, on: bool) -> None:
+    def checking(self, run_id: str, task: str, on: bool) -> None:
         def go():
-            if on and self.checking_win is None:
-                t = self.checking_win = tk.Toplevel(self.root)
-                t.title("GenieGuard")
+            if on and run_id not in self.checking_wins:
+                t = self.checking_wins[run_id] = tk.Toplevel(self.root)
+                t.title(f"GenieGuard – {task}")
                 t.attributes("-topmost", True)
-                tk.Label(t, text="Checking what happened…", font=("Segoe UI", 11, "bold"), padx=20, pady=(14)).pack()
-                tk.Label(t, text="Genie support is looking at your run. This takes a few seconds.", padx=20,
-                         pady=10).pack()
-            elif not on and self.checking_win is not None:
-                self.checking_win.destroy()
-                self.checking_win = None
+                tk.Label(t, text="Checking what happened…", font=("Segoe UI", 11, "bold"), padx=20, pady=14).pack()
+                tk.Label(t, text=f"{task} stopped. Genie support is looking at the run – this takes a few seconds.",
+                         padx=20, pady=10, wraplength=360).pack()
+            elif not on and run_id in self.checking_wins:
+                self.checking_wins.pop(run_id).destroy()
         self.calls.put(go)
 
     def ask_run_anyway(self, text: str) -> bool:
         return bool(self._call(lambda: messagebox.askyesno("GenieGuard", text, parent=self.root)))
 
-    def show_answer(self, run_id: str, answer: dict | None, following: bool) -> str:
-        """Blocks the worker until the user picks: rerun | ticket | add_me | close."""
+    def show_answer(self, run_id: str, task: str, answer: dict | None, following: bool) -> str:
+        """Blocks the task's thread until the user picks: rerun | ticket | add_me | close."""
         done, pick = threading.Event(), {"v": "close"}
-        self.calls.put(lambda: AnswerWindow(self.root, self.box, run_id, answer, following,
-                                            lambda c: (pick.update(v=c), done.set())))
+
+        def open_window():
+            offset = 30 * (self.windows % 6)  # several answers at once: cascade them, never on top of each other
+            self.windows += 1
+            AnswerWindow(self.root, self.box, run_id, task, answer, following, offset,
+                         lambda c: (pick.update(v=c), done.set()))
+        self.calls.put(open_window)
         done.wait()
         return pick["v"]
 
@@ -470,12 +510,13 @@ class Ui:
 class AnswerWindow:
     """UX-2: always on top; re-reads incidents/status/<run_id>.json every 5 s while open (FR-20, FR-21)."""
 
-    def __init__(self, root: tk.Tk, box: Mailbox, run_id: str, answer: dict | None, following: bool, done):
+    def __init__(self, root: tk.Tk, box: Mailbox, run_id: str, task: str, answer: dict | None, following: bool,
+                 offset: int, done):
         self.box, self.run_id, self.following, self.done = box, run_id, following, done
         self.w = tk.Toplevel(root)
-        self.w.title("GenieGuard")
+        self.w.title(f"GenieGuard – {task}")
         self.w.attributes("-topmost", True)
-        self.w.geometry("560x460")
+        self.w.geometry(f"560x460+{120 + offset}+{80 + offset}")
         self.w.protocol("WM_DELETE_WINDOW", lambda: self.pick("close"))
         self.body = tk.Frame(self.w, padx=18, pady=14)
         self.body.pack(fill="both", expand=True)
@@ -556,34 +597,88 @@ class AnswerWindow:
                   bg="#0f6cbd" if primary else None, fg="white" if primary else None).pack(side="right", padx=4)
 
 
+class Session:
+    """FR-27: one GenieGuard per signed-in user. Picks up the wrapper's start requests and watches each task in its
+    own thread; refuses a task that is already running; tells the wrapper what is running (running.json)."""
+
+    def __init__(self, ui: Ui, box: Mailbox, a: argparse.Namespace):
+        self.ui, self.box, self.a = ui, box, a
+        self.dir = common.guard_dir(a.user)
+        (self.dir / "requests").mkdir(parents=True, exist_ok=True)
+        self.running: dict[str, dict] = {}
+        self.lock = threading.Lock()
+        self.last_busy = time.time()
+
+    def loop(self) -> None:
+        while True:
+            common.write_json(self.dir / "alive.json", {"at": time.time(), "pid": os.getpid()})
+            for req in sorted((self.dir / "requests").glob("*.json")):
+                doc = common.read_json(req, None)
+                req.unlink(missing_ok=True)
+                if doc:
+                    self.start(doc)
+            with self.lock:
+                common.write_json(self.dir / "running.json", {"runs": [
+                    {**r, "state": self.ui.state.get(k, "starting")} for k, r in self.running.items()]})
+                if self.running:
+                    self.last_busy = time.time()
+            stop = self.dir / "stop"
+            if stop.exists() or (not self.running and time.time() - self.last_busy > self.a.idle_minutes * 60):
+                stop.unlink(missing_ok=True)
+                (self.dir / "alive.json").unlink(missing_ok=True)
+                self.ui.calls.put(self.ui.root.destroy)
+                return
+            time.sleep(1)
+
+    def start(self, doc: dict) -> None:
+        key = f"{doc['bot']} · {doc['task']}"
+        with self.lock:
+            if key in self.running:  # the same task twice at the same time – as the real wrapper refuses it
+                self.ui.toast(f"{doc['task']} is already running. Wait for it to finish before starting it again.")
+                return
+            self.running[key] = {"bot": doc["bot"], "task": doc["task"], "mode": doc.get("mode", "attended"),
+                                 "since": time.time()}
+        a = argparse.Namespace(bot=doc["bot"], task=doc["task"], task_dir=doc["task_dir"],
+                               mode=doc.get("mode", "attended"), user=self.a.user, hang_seconds=self.a.hang_seconds,
+                               long_run_seconds=self.a.long_run_seconds, report_seconds=self.a.report_seconds)
+
+        def work():
+            try:
+                Guard(self.ui, self.box, a).run()
+            except common.PulseError as e:
+                self.ui.status(key, "could not reach Genie Pulse")
+                self.ui.toast(f"GenieGuard could not reach Genie Pulse:\n{e}")
+            except Exception as e:  # noqa: BLE001 – one task's problem never stops the others
+                self.ui.status(key, f"GenieGuard error: {type(e).__name__}")
+            finally:
+                with self.lock:
+                    self.running.pop(key, None)
+        threading.Thread(target=work, daemon=True, name=key).start()
+
+
+def request_start(user: str, bot: str, task: str, task_dir: str, mode: str) -> None:
+    """Used by the wrapper: hand a task to the user's GenieGuard."""
+    common.write_json(common.guard_dir(user) / "requests" / f"{time.time_ns()}.json",
+                      {"bot": bot, "task": task, "task_dir": task_dir, "mode": mode})
+
+
 def main() -> None:
-    p = argparse.ArgumentParser(description="GenieGuard (PC simulator, Python)")
-    p.add_argument("--bot", required=True)
-    p.add_argument("--task", required=True)
+    p = argparse.ArgumentParser(description="GenieGuard (PC simulator, Python) – one per signed-in user")
     p.add_argument("--user", required=True)
-    p.add_argument("--task-dir", required=True)
-    p.add_argument("--mode", default="attended", choices=["attended", "unattended"])
+    p.add_argument("--idle-minutes", type=float, default=30, help="ends itself after this long with nothing to watch")
     p.add_argument("--hang-seconds", type=float, default=0, help="tests only – otherwise the limits come from Genie Pulse")
     p.add_argument("--long-run-seconds", type=float, default=0)
     p.add_argument("--report-seconds", type=float, default=0)
     a = p.parse_args()
     url, key = os.environ.get("GENIE_PULSE_URL", ""), os.environ.get("GENIE_SIM_KEY", "")
+    if common.guard_alive(a.user):
+        return  # this user's GenieGuard is already running
     box = Mailbox(url, key)
-    ui = Ui(box, f"{a.bot} · {a.task} · {a.user}")
-    guard = Guard(ui, box, a)
-
-    def work():
-        try:
-            if not url or not key:
-                raise common.PulseError("no Genie Pulse address or simulator key – start the task from GenieBot.bat")
-            guard.run()
-        except common.PulseError as e:
-            msg = f"GenieGuard could not reach Genie Pulse:\n{e}"
-            ui._call(lambda: messagebox.showwarning("GenieGuard", msg,
-                                                    parent=ui.root))
-        finally:
-            ui.calls.put(lambda: ui.root.after(4000, ui.root.destroy))
-    threading.Thread(target=work, daemon=True).start()
+    ui = Ui(box, a.user)
+    if not url or not key:
+        messagebox.showwarning("GenieGuard", "No Genie Pulse address or simulator key – start tasks from GenieBot.bat.")
+        return
+    threading.Thread(target=Session(ui, box, a).loop, daemon=True).start()
     ui.root.mainloop()
 
 

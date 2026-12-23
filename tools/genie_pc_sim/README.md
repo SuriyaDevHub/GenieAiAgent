@@ -8,9 +8,10 @@ GenieBot.bat → wrapper (sign in, task menu, download) → GenieGuard (status s
                                                               └── incidents/ … via Genie Pulse ──┘ BOT_LOG/IM_SIM/ (end of run)
 ```
 
-- **Nothing is picked from a list.** Failures happen for real reasons that the presenter sets up in **Test controls**:
-  the input file open in Excel, the (fake) Pricing API returning 503 or not answering, bad input rows, a 20,000-row
-  file, a defect build, a frozen bot.
+- **Nothing is picked on the user's screen.** The presenter arms a scenario in **Test controls** for a user and task
+  (or everyone, or all tasks): input file in use, Pricing API 503 / no answer / unreachable, ICON not responding, bad
+  rows, bot defect, unknown error, large file, frozen bot. It stays armed until you change it. The bot and GenieGuard
+  show only what a real user would see. An API failure happens inside the bot – no fake server, no port.
 - **The bot is a separate program** that works on its UI thread like the WinForms bots – during heavy work or a hang
   Windows really shows *Not Responding*. It writes its log line by line in the real format to its task folder and, at
   the end of the run, uploads it to the simulator's BOT_LOG folder (today's flow). A hung bot uploads nothing.
@@ -35,23 +36,32 @@ GenieBot.bat → wrapper (sign in, task menu, download) → GenieGuard (status s
 
 ## Running
 
-1. Double-click **TestControls.bat** – keep it open (it also runs the fake Pricing API on `127.0.0.1:8765`).
+1. Double-click **TestControls.bat** – keep it open beside the Genie Bot windows (it is the presenter's panel).
 2. Double-click **GenieBot.bat** – enter the Genie Pulse address, the key and the employee number, **Sign in**.
 3. Pick a task, **Start task**. The first start downloads the task into `C:\GenieSim\<employee no.>\Tasks\<bot>\<task>\`.
-4. Set up the next problem in Test controls, start the task again, and watch the bot, GenieGuard and the console.
+4. Arm the next problem in Test controls, start the task again, and watch the bot, GenieGuard and the console.
 
-Several users on one PC: open GenieBot.bat again and sign in as another 452xxxx user – each has its own folder and
+**Several tasks at once.** One GenieGuard per signed-in user watches every task they start from the Genie Bot
+window: start a second task while the first runs and both appear in GenieGuard's strip, each watched on its own. A
+frozen task is stopped without touching the other. Starting a task that is already running is refused (the button
+shows *Already running*). The Genie Bot window lists **Running now**.
+
+**Several users on one PC:** open GenieBot.bat again and sign in as another 452xxxx user – each has its own folder and
 its own GenieGuard. **Start with GenieGuard** off shows today's behaviour: only the bot, its log uploaded at the end,
 and nothing at all when it hangs.
 
-| To show | In Test controls, before **Start task** | What happens |
+**Test controls** – left: who and which task; middle: what their next runs run into (each card says what the bot does
+and what Genie Pulse should do); right: **Arm**, what is armed now, **Everything clean**, and **Stories**:
+
+| Story | Arms | Next-step button |
 |---|---|---|
-| User can fix it | Input file → **Open in Excel** (or **Lock**) | `IOException … being used by another process`; answer: close Excel and rerun. Close Excel, **Rerun** – the incident is resolved |
-| Not the bot | Pricing API → **503** (or **Down** / **Slow**) | `WebException … Pricing API`; several users at once open an outage. Set it back to **OK**, rerun |
-| Bot defect | Bot build → **Defect** | `NullReferenceException` while creating ICON records; Raise ticket / Add me for the next users |
-| Data problems | Input file → **Bad rows** | `[WARNING] [DATA]` lines, *Partially Completed* – not a failure; L2 sees the data warnings in the console after the BOT_LOG scan |
-| Long run | Input file → **Large (20,000 rows)** | about an hour of real CPU work with no new log line; window *Not Responding*; GenieGuard reports every 5 min (**Incidents → Long runs**) and never stops it |
-| Hang | Freeze the bot → **While creating ICON records** | the UI thread blocks with no CPU; after 30 min idle GenieGuard stops it and uploads a HANG |
+| System down for several users | Pricing API 503 for everyone | **System back** – users rerun, incidents resolve |
+| Bot defect: raise, Add me, fix ready | Defect for the chosen task | **Fix released** – after moving the Jira ticket to In Testing |
+| User can fix it (file in use) | File in use for the chosen user and task | **User closed the file** – then Rerun |
+| Two tasks at once: busy vs stuck | Large file on one task, frozen bot on another (one user) | **Everything clean** |
+
+The list at the bottom shows the runs on this PC as they happen: result, the answer GenieGuard showed, and whether the
+run counted as the rerun of an open failure.
 
 Times are real. For a shorter demo, lower the limits for the task in **Incidents → Long runs → Limits** (for
 example long run after 2 min, hang after 3 min) – GenieGuard reads them before each start.
