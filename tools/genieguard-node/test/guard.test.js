@@ -25,6 +25,8 @@ test("failure types", () => {
   assert.equal(classify({ exitCode: 0, hung: false, log: log(err + "\n" + ok.replace("Completed", "Partially Completed")) }), "ERROR_EXIT");
   assert.equal(classify({ exitCode: 3, hung: false, log: log("01/01/2027 9:00:00 AM\t[INFO] : Saving;") }), "CRASH");
   assert.equal(classify({ exitCode: null, hung: true, log: log("") }), "HANG");
+  const data = "01/01/2027 9:00:00 AM\t[WARNING] [DATA] : Row 4: ISIN missing;\n01/01/2027 9:00:01 AM\t[INFO] : Bot Run Partially Completed;";
+  assert.equal(classify({ exitCode: 2, hung: false, log: log(data) }), null); // data warnings only: not a failure
 });
 
 class Recording extends LocalStore {

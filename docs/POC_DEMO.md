@@ -63,6 +63,23 @@ console (Incidents, Known issues, Systems & outages, Notifications).
 - **Regression**: run the defect again after the ticket is Done → the team is alerted once; users are not asked to
   raise a ticket.
 
+## Showing it on a real PC (Genie Bot PC simulator)
+
+For an audience that should see the real thing – a bot window that freezes, GenieGuard popping up on top – use the
+PC simulator (`tools/genie_pc_sim/README.md`) on your PC instead of the workbench. Nothing is chosen from a list: you
+set up the cause in **Test controls** before the user starts the task, so the audience discovers it with them.
+
+1. **"I can fix it myself"** – Test controls: **Open in Excel**. Start the task: the bot fails reading its input,
+   GenieGuard pops up "close the file and rerun". Close Excel, click **Rerun** – resolved in the console.
+2. **"It's not the bot"** – Pricing API **503**. Start the task as two users (two Genie Bot windows): one outage, no
+   ticket. Set it back to **OK** – both answers change; rerun.
+3. **"One problem, one ticket"** – Bot build **Defect**. User 1 raises a ticket; user 2 sees "Ticket already raised –
+   Add me". Move the Jira ticket to In Testing: "A fix is ready" appears in the open GenieGuard window.
+4. **"Is it stuck?"** – Input **Large**. The bot says *Not Responding*; open **Incidents → Long runs** and read out
+   the sentence for the user. (Lower the task's limits first if you can't wait 15 minutes.)
+5. **"Today vs tomorrow"** – Freeze the bot, start once **without** GenieGuard (nothing reaches anyone) and once with
+   it (stopped after the hang limit, uploaded, answered).
+
 ## Start again
 
 **Clear simulated test data** in the workbench. Simulated runs never count toward a real outage or as proof that an

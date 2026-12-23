@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- GenieGuard as a real Windows program: tray icon + an answer window on top of the (possibly frozen) bot.
+       The flow itself is the shared skeleton in tools/genieguard-csharp; only the window is new here. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>GenieGuard</AssemblyName>
+    <RootNamespace>Genie.Guard.App</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\genieguard-csharp\Guard.cs;..\..\genieguard-csharp\LogWatch.cs;..\..\genieguard-csharp\Mailbox.cs;..\..\genieguard-csharp\Models.cs;..\..\genieguard-csharp\AnswerPrompt.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="AWSSDK.S3" Version="3.7.405.4" />
+    <PackageReference Include="System.Management" Version="8.0.0" />
+  </ItemGroup>
+</Project>

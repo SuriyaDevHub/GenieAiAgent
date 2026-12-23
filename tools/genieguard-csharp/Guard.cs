@@ -28,6 +28,15 @@ public sealed class GenieGuard(IMailbox mailbox, IAnswerPrompt ui, string user, 
         var mine = open?.Tasks.FirstOrDefault(x => x.Bot == t.Bot && x.Task == t.Task);
         if (mine is not null) { ui.Info(mine.Message); t = t with { ParentRunId = t.ParentRunId ?? mine.RunId, Trigger = "next_run" }; }
 
+        // FR-14: a system this bot uses is down – say so before the start; the user may still run it
+        var deps = await ReadAsync<DependencyFile>("status/dependencies.json", ct);
+        var down = deps?.Dependencies.FirstOrDefault(d => d.Status == "OPEN" &&
+            (d.UsedByBots.Count == 0 || d.UsedByBots.Any(b => string.Equals(b, t.Bot, StringComparison.OrdinalIgnoreCase))));
+        if (down is not null && t.Mode == "attended" && !ui.RunAnyway(
+                $"{down.Name} is not available. {down.Message}{(down.Eta is null ? "" : $" Expected back: {down.Eta}.")} " +
+                "The task will probably fail until it is back."))
+            return;
+
         // Start the bot exactly as the wrapper does today – the bot itself is unchanged
         var started = DateTimeOffset.Now;
         var logPath = Path.Combine(t.LogDir, $"{user}_Log_{started:ddMMMyyyy hh.mm.ss_tt}.txt");
@@ -75,11 +84,18 @@ public sealed class GenieGuard(IMailbox mailbox, IAnswerPrompt ui, string user, 
             case UserChoice.RaiseTicket or UserChoice.AddMe: // FR-10 / FR-21
                 await mailbox.PutTextAsync($"incidents/submitted/{runId}.json", Json.Write(new TicketRequest(runId, user, "", "normal")), ct);
                 ui.Info("Ticket requested – the ticket number appears in this window when Genie Pulse has it.");
+                ui.Follow(runId);
                 break;
             default: // FR-12: the user did not rerun
                 await mailbox.PutTextAsync($"incidents/outcome/{runId}.json", Json.Write(new Outcome(runId, "not_rerun", null, "user", null)), ct);
                 break;
         }
+    }
+
+    async Task<T?> ReadAsync<T>(string key, CancellationToken ct)
+    {
+        try { return Json.Read<T>(await mailbox.GetTextAsync(key, ct)); }
+        catch (JsonException) { return default; }
     }
 
     /// <summary>FR-26: incidents/watch/&lt;run_id&gt;.json – L2 sees it under Incidents → Long runs; the user is not contacted.</summary>

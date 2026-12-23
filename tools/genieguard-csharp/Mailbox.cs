@@ -68,3 +68,38 @@ public sealed class S3Mailbox(IAmazonS3 s3, string bucket, string prefix = "") :
         catch (AmazonS3Exception e) when (e.StatusCode == System.Net.HttpStatusCode.NotFound) { return null; }
     }
 }
+
+/// <summary>PC simulator (DEV / UAT): the same mailbox, reached through Genie Pulse with a short-lived simulator key
+/// (Admin → Pilot control → PC simulator key) instead of S3 keys on the PC. Genie Pulse only lets through the files
+/// in the contract, only for test users 452xxxx, and marks every run as simulated.</summary>
+public sealed class PulseMailbox(HttpClient http, string baseUrl, string key) : IMailbox
+{
+    readonly string root = baseUrl.TrimEnd('/') + "/api/v1/sim-pc";
+    public string Where => root + " (PC simulator)";
+
+    HttpRequestMessage Req(HttpMethod m, string url)
+    {
+        var r = new HttpRequestMessage(m, url);
+        r.Headers.Add("X-Genie-Sim-Key", key);
+        return r;
+    }
+
+    public async Task PutAsync(string k, byte[] body, CancellationToken ct = default)
+    {
+        using var r = Req(HttpMethod.Put, $"{root}/object?key={Uri.EscapeDataString(k)}");
+        r.Content = new ByteArrayContent(body);
+        using var res = await http.SendAsync(r, ct);
+        if (!res.IsSuccessStatusCode)
+            throw new IOException($"Genie Pulse refused {k}: {(int)res.StatusCode} {await res.Content.ReadAsStringAsync(ct)}");
+    }
+
+    public async Task<byte[]?> GetAsync(string k, CancellationToken ct = default)
+    {
+        using var r = Req(HttpMethod.Get, $"{root}/object?key={Uri.EscapeDataString(k)}");
+        using var res = await http.SendAsync(r, ct);
+        if (res.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        if (!res.IsSuccessStatusCode)
+            throw new IOException($"Genie Pulse refused {k}: {(int)res.StatusCode} {await res.Content.ReadAsStringAsync(ct)}");
+        return await res.Content.ReadAsByteArrayAsync(ct);
+    }
+}

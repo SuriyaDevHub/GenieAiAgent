@@ -38,7 +38,7 @@ def _seen(key: str, etag: str, max_attempts: int) -> bool:
         o = s.get(IntakeObject, key)
         if o is None:
             return False
-        if o.status in ("done", "skipped") and (not etag or o.etag == etag or o.kind not in ("log", "watch")):
+        if o.status in ("done", "skipped") and (not etag or o.etag == etag or o.kind not in ("log", "watch", "outcome")):
             return True
         return o.status == "failed" and o.attempts >= max_attempts
 

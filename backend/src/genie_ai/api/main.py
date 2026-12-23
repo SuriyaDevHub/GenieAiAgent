@@ -30,6 +30,7 @@ from genie_ai.api.routers import (
     plain,
     pulse,
     rules,
+    sim_pc,
     system,
     users,
 )
@@ -114,11 +115,12 @@ def create_app() -> FastAPI:
     app.add_middleware(ViewerZone)
     app.include_router(system.health_router, prefix="/api/v1")
     app.include_router(auth_router.router, prefix="/api/v1")  # login page; /auth/me and logout check the session
+    app.include_router(sim_pc.door, prefix="/api/v1")  # PC simulator (DEV/UAT): simulator key, not a console session
     signed_in = [Depends(authorize)]  # every console endpoint: signed-in user (+ role check in login mode)
     for r in (system.router, lab.router, kb.router, ops.router, integrations.router, dashboard.router, pilot.router,
               users.router, bots.router, known.router, rules.router, console.router, learning.router, admin_db.router, pulse.router,
               findings.router, plain.router, kb_articles.router, correlation.router,
-              long_runs.router):
+              long_runs.router, sim_pc.router):
         app.include_router(r, prefix="/api/v1", dependencies=signed_in)
 
     static = settings.static_dir

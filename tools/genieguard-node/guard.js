@@ -67,6 +67,9 @@ export function readLog(text) {
 export function classify({ exitCode, hung, log }) {
   if (hung) return "HANG";
   if (exitCode !== 0 && !log.errors.length && !log.completed) return "CRASH";
+  // FR-4: finished ("Bot Run Partially Completed") with only [WARNING] [DATA] lines – not a failure. The bot's own
+  // BOT_LOG upload carries the data warnings to Genie Pulse (console only, for L2).
+  if (!log.errors.length && log.completed) return null;
   if (exitCode !== 0 || log.errors.length) return "ERROR_EXIT";
   return null;
 }

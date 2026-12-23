@@ -10,10 +10,20 @@ public interface IAnswerPrompt
     void Checking(string runId);
     UserChoice Show(Answer a);
     void Info(string text);
+    /// <summary>FR-14: a system the bot uses is down. true = run anyway, false = wait. Never blocks without asking.</summary>
+    bool RunAnyway(string text) => true;
+    /// <summary>FR-21: after Raise ticket / Add me, keep showing the answer until the ticket number arrives.</summary>
+    void Follow(string runId) { }
 }
 
 public sealed class ConsolePrompt : IAnswerPrompt
 {
+    public bool RunAnyway(string text)
+    {
+        Console.Write($"[GenieGuard] {text}\n  [r] Run anyway  [w] Wait > ");
+        return (Console.ReadLine() ?? "w").Trim().ToLowerInvariant() == "r";
+    }
+
     public void Checking(string runId) => Console.WriteLine($"[GenieGuard] Checking the problem… (run {runId[..8]}…)");
     public void Info(string text) => Console.WriteLine($"[GenieGuard] {text}");
 

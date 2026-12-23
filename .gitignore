@@ -25,3 +25,5 @@ desktop/**/TestResults/
 *.user
 .vs/
 dist/
+tools/**/bin/
+tools/**/obj/

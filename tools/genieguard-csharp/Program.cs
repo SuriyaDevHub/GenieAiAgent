@@ -1,4 +1,4 @@
-// genieguard --mailbox folder:<path> | s3:<bucket>[/<prefix>]  --bot IM --task "DMDS Bond Set-up"
+// genieguard --mailbox folder:<path> | s3:<bucket>[/<prefix>] | pulse:<Genie Pulse URL> (PC simulator, key in GENIE_SIM_KEY)  --bot IM --task "DMDS Bond Set-up"
 //            --exe <bot .exe> [--args "..."] --log-dir <task folder> [--mode attended|unattended] [--user <emp>]
 // In --args, {log} is replaced with the log path GenieGuard expects (only for test bots; real bots name their own log).
 using Amazon.S3;
@@ -11,7 +11,9 @@ string Arg(string k, string? d = null)
 }
 
 var mb = Arg("mailbox");
-IMailbox mailbox = mb.StartsWith("s3:")
+IMailbox mailbox = mb.StartsWith("pulse:")
+    ? new PulseMailbox(new HttpClient(), mb[6..], Environment.GetEnvironmentVariable("GENIE_SIM_KEY") ?? "")
+    : mb.StartsWith("s3:")
     ? new S3Mailbox(new AmazonS3Client(), mb[3..].Split('/', 2)[0], mb[3..].Contains('/') ? mb[3..].Split('/', 2)[1] : "")
     : new FolderMailbox(mb.StartsWith("folder:") ? mb[7..] : mb);
 var user = Arg("user", Environment.UserName); // Windows login = employee number

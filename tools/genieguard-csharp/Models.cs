@@ -68,3 +68,11 @@ public sealed class LongRunLimits
     public int HangIdleMin { get; set; } = 30;
     public int ReportEveryMin { get; set; } = 5;
 }
+
+/// <summary>status/dependencies.json – systems that are down (FR-14) and the long-run limits (FR-25).</summary>
+public sealed class DependencyFile { public List<SystemStatus> Dependencies { get; set; } = []; }
+public sealed class SystemStatus
+{
+    public string Id { get; set; } = ""; public string Name { get; set; } = ""; public string Status { get; set; } = "OK";
+    public string Message { get; set; } = ""; public string? Eta { get; set; } public List<string> UsedByBots { get; set; } = [];
+}

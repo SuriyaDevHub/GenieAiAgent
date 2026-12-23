@@ -106,6 +106,8 @@ export default function PilotControl() {
         </div>
       </div>
 
+      <PcSimulatorKey />
+
       <Dialog open={confirm !== null} onOpenChange={(_, d) => !d.open && setConfirm(null)}>
         <DialogSurface>
           <DialogBody>
@@ -152,4 +154,47 @@ function SignoffItem({ s }: { s: SignoffRow }) {
 function SendReport() {
   const send = useMutation({ mutationFn: () => api.post<{ notification_id: number | null }>("/pilot/report/send", {}) });
   return <Button onClick={() => send.mutate()} disabled={send.isPending}>{send.isSuccess ? "Queued ✓" : "Send report now"}</Button>;
+}
+
+interface SimKey { allowed: boolean; active: boolean; expires_at: string; created_by: string }
+
+/** DEV / UAT: the key the Genie Bot PC simulator (tools/genie_pc_sim) uses instead of S3 keys on the test PC. */
+function PcSimulatorKey() {
+  const qc = useQueryClient();
+  const st = useQuery({ queryKey: ["sim-pc-key"], queryFn: () => api.get<SimKey>("/sim-pc/admin/key") });
+  const [shown, setShown] = useState<{ key: string; expires_at: string } | null>(null);
+  const done = () => qc.invalidateQueries({ queryKey: ["sim-pc-key"] });
+  const create = useMutation({ mutationFn: () => api.post<{ key: string; expires_at: string }>("/sim-pc/admin/key"),
+                               onSuccess: (d) => { setShown(d); done(); } });
+  const revoke = useMutation({ mutationFn: () => api.del("/sim-pc/admin/key"), onSuccess: () => { setShown(null); done(); } });
+  const clean = useMutation({ mutationFn: () => api.post<{ deleted: number; not_deleted: number }>("/sim-pc/admin/cleanup") });
+  const s = st.data;
+  if (!s?.allowed) return null;
+  return (
+    <div className="card">
+      <h3 style={{ marginTop: 0 }}>PC simulator key <Badge appearance="tint" color="warning">DEV / UAT only</Badge></h3>
+      <p className="muted" style={{ marginTop: 0 }}>
+        The Genie Bot PC simulator runs the real chain on a test PC – wrapper, GenieGuard and a fake bot, each its own program.
+        It sends GenieGuard's files through Genie Pulse with this key, so the PC needs no S3 keys. Only test users 452xxxx,
+        only the files in the GenieGuard contract, and every run is marked simulated. The key is valid for 12 hours.
+      </p>
+      <ErrorBar error={create.error || revoke.error || clean.error} />
+      {shown && (
+        <MessageBar intent="success" style={{ marginBottom: 8 }}>
+          <MessageBarBody>
+            Copy this key into the Genie Bot window on the test PC – it is shown only once:{" "}
+            <code style={{ userSelect: "all" }}>{shown.key}</code> (valid until {fmt(shown.expires_at)})
+          </MessageBarBody>
+        </MessageBar>
+      )}
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <span>{s.active ? <>Active – created by {s.created_by}, valid until {fmt(s.expires_at)}</> : "No active key"}</span>
+        <Button appearance="primary" onClick={() => create.mutate()} disabled={create.isPending}>
+          {s.active ? "Replace key" : "Create key"}</Button>
+        {s.active && <Button onClick={() => revoke.mutate()}>Revoke</Button>}
+        <Button onClick={() => clean.mutate()} disabled={clean.isPending}>Delete the simulator's files</Button>
+        {clean.data && <span className="muted">{clean.data.deleted} file(s) deleted{clean.data.not_deleted ? `, ${clean.data.not_deleted} left` : ""}</span>}
+      </div>
+    </div>
+  );
 }

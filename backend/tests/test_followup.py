@@ -37,6 +37,21 @@ def test_outcome_files_verify_fix_and_failed_rerun():
     assert poller.poll_once()["outcomes"]["processed"] == 0  # processed once
 
 
+def test_a_rewritten_outcome_counts_not_rerun_then_the_next_run_worked():
+    """The user closed the answer (not_rerun), then ran the task again later: GenieGuard rewrites the same outcome
+    file with the result of that run – it must be read again, or the rerun is never counted."""
+    store = get_store(get_settings())
+    run = rid()
+    process_run(run, {"bot": "BOT_F2", "user_id": "u3"}, SAMPLE)
+    store.put(f"incidents/outcome/{run}.json", json.dumps({"run_id": run, "result": "not_rerun"}).encode())
+    poller.poll_once()
+    assert _inc(run).state != "RESOLVED"
+    store.put(f"incidents/outcome/{run}.json", json.dumps(
+        {"run_id": run, "result": "success", "rerun_run_id": rid(), "trigger": "next_run", "exit_code": 0}).encode())
+    poller.poll_once()
+    assert _inc(run).state == "RESOLVED" and _inc(run).outcome["result"] == "success"
+
+
 def test_linked_rerun_failure_marks_parent_failed():
     parent = rid()
     process_run(parent, {"bot": "BOT_L", "user_id": "u1"}, SAMPLE)

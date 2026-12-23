@@ -124,6 +124,9 @@ public static partial class LogWatch
         var errors = lines.Any(l => ErrorLine().IsMatch(l));
         var done = lines.Any(l => Completed().IsMatch(l));
         if (r.ExitCode != 0 && !errors && !done) return "CRASH";
+        // FR-4: finished ("Bot Run Partially Completed") with only [WARNING] [DATA] lines – not a failure. The bot's
+        // own BOT_LOG upload carries the data warnings to Genie Pulse (console only, for L2).
+        if (!errors && done) return null;
         if (r.ExitCode != 0 || errors) return "ERROR_EXIT";
         return null;
     }
