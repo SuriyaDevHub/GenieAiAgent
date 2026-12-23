@@ -7,8 +7,8 @@ the contract.
 
 | File | What it does | Requirements |
 |---|---|---|
-| `Guard.cs` | The whole flow | FR-2, FR-6..FR-12, FR-16, FR-23 |
-| `LogWatch.cs` | Watches the process and log from outside; HANG / CRASH / ERROR_EXIT | FR-3..FR-5 |
+| `Guard.cs` | The whole flow; long-run reports to `incidents/watch/<run_id>.json`; limits from `status/dependencies.json` | FR-2, FR-6..FR-12, FR-16, FR-23, FR-25, FR-26 |
+| `LogWatch.cs` | Watches the process tree (CPU of the bot + Excel / ICON client) and the log from outside; busy-but-silent = long run (never stopped); silent and idle = HANG; CRASH / ERROR_EXIT | FR-3..FR-5, FR-25 |
 | `Mailbox.cs` | Folder or S3 mailbox (`AWSSDK.S3`) | – |
 | `Models.cs` | The JSON files, field names as Genie Pulse expects | – |
 | `AnswerPrompt.cs` | Console prompt – **replace with a WinForms window** (TopMost, own process, so it works when the bot is frozen) | UX-2 |
@@ -19,6 +19,11 @@ the contract.
 dotnet run -- --mailbox folder:C:\GenieAI\backend\data\objectstore --bot IM --task "DMDS Bond Set-up" `
   --exe node --args "..\genieguard-node\bot.js --scenario locked --log {log}" --log-dir C:\Temp\GenieBot --hang-seconds 10
 ```
+
+Long run (the bot is busy for 16 s without logging; GenieGuard reports every 3 s and does not stop it):
+`--args "..\genieguard-node\bot.js --scenario slowok --log {log}" --hang-seconds 6 --long-run-seconds 3 --report-seconds 3`.
+Limits on the command line are for trying it only; without them GenieGuard reads L2's limits per task from
+`status/dependencies.json` (defaults 15 min long run, 30 min hang, report every 5 min).
 
 With a real bot: `--exe C:\GenieBot\Tasks\IM\IM.exe --log-dir C:\GenieBot\Tasks\IM` (no `{log}` – GenieGuard finds the
 newest `*_Log_*.txt` the bot writes). S3: `--mailbox s3:<bucket>/<prefix>`; credentials are the S3 keys the Genie

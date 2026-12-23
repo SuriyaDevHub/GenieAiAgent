@@ -103,10 +103,12 @@ These `[INFO]` lines tell Genie Pulse where the run got to and whether a rerun i
 | Version | `Version : 4.2.1` | Shows which bot build failed; a fix can be tied to a version |
 | Step | Starts with Running, Opening, Checking, Processing, Creating, Saving, Submitting or Updating | The last step reached, shown to L2 and the user |
 | Write step | The task’s write-step message, e.g. `Creating ICON record` | Once logged, Genie Pulse tells the user not to rerun blindly, because records may already exist |
+| Progress (optional) | `Processed 500 / 20000` | Shown to L2 for long runs (Incidents → Long runs) |
 | Completion | `Bot Run Completed` or `Bot Run Partially Completed` | With errors in the same run, marks it as partial success: the bot finished and only some items failed |
 
 - **Log the write step just before writing,** not after. Otherwise a failure during the write looks safe to rerun.
 - **Tell Prod Support the write-step message for each new task.** L2 enters it in Bots & tasks.
+- **Optional, recommended for large inputs: log progress every few hundred items,** for example `Processed 500 / 20000` (the exact words `Processed`, the count, `/`, the total). A bot that works through a big file can be silent for an hour or more. Without progress lines GenieGuard and L2 can only say "busy" (the CPU is in use); with them, L2 can tell a user "18,000 of 20,000 done – about 10 minutes left". It also makes the log grow, so the run is never mistaken for a hang. Every 500 items or every few minutes is enough – not every item.
 - **Always log the completion line,** also after a partial success. Without it, a run with errors is treated as stopped part-way. Other wordings such as “Process completed successfully” are also recognised.
 
 ## Full sample logs
@@ -163,6 +165,7 @@ Four complete runs of one task, with fake values. Copy the shape, not the wordin
 - [ ] `[WARNING]` for recovered code problems; `[WARNING] [DATA]` for input problems
 - [ ] Run start, version and completion lines logged
 - [ ] Write-step message logged just before writing, and sent to Prod Support
+- [ ] For tasks with large inputs: a `Processed N / total` line every few hundred items (optional)
 - [ ] No passwords, tokens, keys or connection strings in any line
 - [ ] Prod Support told before the log format or a write-step message changes
 

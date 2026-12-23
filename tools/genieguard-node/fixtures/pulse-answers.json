@@ -93,7 +93,7 @@
   },
   "user_view": {
    "what": "A system the bot uses did not work, so the bot stopped. Nothing is wrong with your PC or your input.",
-   "who": "Nothing is wrong on your side \u2013 a system the bot uses is not working.",
+   "who": "Nothing is wrong on your side – a system the bot uses is not working.",
    "steps": [
     "Wait about 15 minutes",
     "Rerun the task"
@@ -116,8 +116,8 @@
    "no L2-approved answer for this exact error"
   ],
   "kb_key": "",
-  "title": "Partly completed \u2013 This record already exists",
-  "message": "The bot run finished, but 1 item(s) reported an error and were not processed. The bot tried to create a record that already exists, so it stopped. The same item may be in the input twice, or it was done in an earlier run. Your input also had problems before the failure (Duplicate ISINs present in input: 1) \u2013 please check the input file or values, then run the task again.",
+  "title": "Partly completed – This record already exists",
+  "message": "The bot run finished, but 1 item(s) reported an error and were not processed. The bot tried to create a record that already exists, so it stopped. The same item may be in the input twice, or it was done in an earlier run. Your input also had problems before the failure (Duplicate ISINs present in input: 1) – please check the input file or values, then run the task again.",
   "user_steps": [
    "Check the input for items that appear twice or were already done",
    "Remove them and rerun the task"
@@ -127,7 +127,7 @@
    "allowed": false,
    "mode": "none",
    "delay_s": 0,
-   "reason": "The bot had already started creating or changing records \u2013 a rerun could create duplicates. Prod Support will check first."
+   "reason": "The bot had already started creating or changing records – a rerun could create duplicates. Prod Support will check first."
   },
   "ticket": {
    "recommended": false,
@@ -155,10 +155,10 @@
      "count": 1
     }
    ],
-   "user_hint": "Your input also had problems before the failure (Duplicate ISINs present in input: 1) \u2013 please check the input file or values, then run the task again."
+   "user_hint": "Your input also had problems before the failure (Duplicate ISINs present in input: 1) – please check the input file or values, then run the task again."
   },
   "user_view": {
-   "what": "The bot run finished, but 1 item(s) reported an error and were not processed. The bot tried to create a record that already exists, so it stopped. The same item may be in the input twice, or it was done in an earlier run. Your input also had problems before the failure (Duplicate ISINs present in input: 1) \u2013 please check the input file or values, then run the task again.",
+   "what": "The bot run finished, but 1 item(s) reported an error and were not processed. The bot tried to create a record that already exists, so it stopped. The same item may be in the input twice, or it was done in an earlier run. Your input also had problems before the failure (Duplicate ISINs present in input: 1) – please check the input file or values, then run the task again.",
    "who": "Something in your input needs a quick fix.",
    "steps": [
     "Check the input for items that appear twice or were already done",
@@ -193,7 +193,7 @@
    "allowed": false,
    "mode": "none",
    "delay_s": 0,
-   "reason": "The bot had already started creating or changing records \u2013 a rerun could create duplicates. Prod Support will check first."
+   "reason": "The bot had already started creating or changing records – a rerun could create duplicates. Prod Support will check first."
   },
   "ticket": {
    "recommended": true,
@@ -210,7 +210,7 @@
   },
   "user_view": {
    "what": "The bot ran into a problem it cannot handle. The Genie team needs to fix the bot.",
-   "who": "Nothing is wrong on your side \u2013 the Genie team needs to fix the bot.",
+   "who": "Nothing is wrong on your side – the Genie team needs to fix the bot.",
    "steps": [
     "Click Raise ticket so Genie support fixes the bot and emails you when it is done",
     "Don't run this task again until you get the email saying it is fixed"
@@ -218,7 +218,7 @@
    "next": "Genie support can see this failure, but a ticket is what gets it fixed and gets you an email when it is done. You can add how urgent it is when you raise it."
   },
   "answer_steps": [
-   "Nothing to do on your side \u2013 the bot needs a fix from Genie support",
+   "Nothing to do on your side – the bot needs a fix from Genie support",
    "Don't run this task again until you get the email saying it is fixed"
   ]
  },
@@ -301,7 +301,7 @@
    "allowed": false,
    "mode": "none",
    "delay_s": 0,
-   "reason": "The bot had already started creating or changing records \u2013 a rerun could create duplicates. Prod Support will check first."
+   "reason": "The bot had already started creating or changing records – a rerun could create duplicates. Prod Support will check first."
   },
   "ticket": {
    "recommended": true,
@@ -325,7 +325,58 @@
    "next": "Genie support can see this failure, but a ticket is what gets it looked into and gets you an email when it is done. You can add how urgent it is when you raise it."
   },
   "answer_steps": [
-   "Nothing to do on your side \u2013 Genie support needs to find the cause"
+   "Nothing to do on your side – Genie support needs to find the cause"
   ]
+ },
+ "slowfail": {
+  "schema": 1,
+  "state": "DIAGNOSED",
+  "category": "EXTERNAL_DEPENDENCY",
+  "owner": "Owning team of the system",
+  "source": "rule",
+  "verified": true,
+  "ai_generated": false,
+  "answered_by": "Known-error rule",
+  "trace": [
+   "no outage of a system this task uses",
+   "no known issue condition matched",
+   "no L2-approved answer for this exact error"
+  ],
+  "kb_key": "",
+  "title": "A system the bot uses is too slow",
+  "message": "A system the bot uses took too long to answer, so the bot stopped. Nothing is wrong with your PC or your input.",
+  "user_steps": [
+   "Wait about 15 minutes",
+   "Rerun the task"
+  ],
+  "dependency_incident": null,
+  "rerun": {
+   "allowed": false,
+   "mode": "none",
+   "delay_s": 0,
+   "reason": "The bot had already started creating or changing records – a rerun could create duplicates. Prod Support will check first."
+  },
+  "ticket": {
+   "recommended": false,
+   "auto_submit": false,
+   "key": null,
+   "reason": ""
+  },
+  "kill_switch": {
+   "auto_rerun": true
+  },
+  "shadow": true,
+  "support": {
+   "fallback": "If this does not help, use 'Email support' in GenieGuard."
+  },
+  "user_view": {
+   "what": "A system the bot uses took too long to answer, so the bot stopped. Nothing is wrong with your PC or your input.",
+   "who": "Nothing is wrong on your side – a system the bot uses is not working.",
+   "steps": [
+    "Wait about 15 minutes",
+    "Rerun the task"
+   ],
+   "next": "Rerun the task a little later. If it fails again, you can raise a ticket from this window."
+  }
  }
 }

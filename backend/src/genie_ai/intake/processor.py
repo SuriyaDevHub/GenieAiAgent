@@ -314,9 +314,12 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
                                  kind="data")
         except Exception as e:  # noqa: BLE001 – findings are a side track
             log.warning("code findings failed: %s", type(e).__name__)
-    from genie_ai import ai_log
+    from genie_ai import ai_log, long_runs
 
     ai_log.link_run(run_id, inc_id)
+    if long_runs.link_incident(run_id, inc_id):  # the long run that was being watched ended in this failure
+        with session_scope() as s:
+            audit(s, "system", "long_run.failed", "incident", inc_id, run_id=run_id)
     if origin != "replay":
         from genie_ai.intake.followup import create_ticket_request, mark_parent_failed
 
@@ -676,6 +679,16 @@ def _initial_state(source: str, status_doc: dict) -> str:
     return "AWAITING_RERUN" if trusted and not (status_doc.get("ticket") or {}).get("recommended") else "DIAGNOSED"
 
 
+def _long_run_limits() -> dict:
+    """FR-25: GenieGuard's long-run / hang limits per bot task (Long runs → Limits), so no release is needed."""
+    from genie_ai import long_runs
+
+    try:
+        return long_runs.limits()
+    except Exception:  # noqa: BLE001 – fall back to GenieGuard's built-in defaults
+        return {"default": dict(long_runs.DEFAULTS), "tasks": {}}
+
+
 def publish_dependencies(store: ObjectStore | None = None) -> dict:
     """status/dependencies.json – read by every GenieGuard before it starts a bot (pre-flight)."""
     settings = get_settings()
@@ -696,7 +709,7 @@ def publish_dependencies(store: ObjectStore | None = None) -> dict:
             })
     doc = {"generated_at": datetime.now(UTC).isoformat(), "pilot_mode": pilot.get("pilot_mode"),
            "kill_switch": {"auto_rerun": settings.auto_rerun_enabled and bool(pilot.get("auto_rerun"))},
-           "dependencies": deps}
+           "dependencies": deps, "long_run": _long_run_limits()}
     (store or get_store(settings)).put("status/dependencies.json", json.dumps(doc, indent=1).encode())
     return doc
 

@@ -58,3 +58,18 @@ test("a rerun reports the outcome against the failed run", async () => {
   assert.deepEqual([out.result, out.rerun_run_id], ["success", again.run_id]);
   assert.equal(await store.get(`incidents/incoming/${again.run_id}/meta.json`), null); // a clean run uploads nothing
 });
+
+test("a busy bot with a silent log is a long run: reported, never stopped, closed as completed", { skip: process.platform !== "linux" && process.platform !== "win32" }, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "gg-test-"));
+  const store = new Recording(root);
+  const g = new GenieGuard({ store, user: "4529001", workDir: path.join(root, "C"), hangSeconds: 2, startupSeconds: 10, stepMs: 10, pollMs: 50,
+    answerTimeoutMs: 300, longRunSeconds: 1, reportSeconds: 1, sampleMs: 300 });
+  const r = await g.runTask({ scenario: "slowok" });
+  assert.equal(r.failure_type ?? null, null); // busy for 16 s with hangSeconds 2 – still not stopped
+  assert.ok(!store.order.some((k) => k.startsWith("incidents/incoming/")));
+  const key = `incidents/watch/${r.run_id}.json`;
+  assert.ok(store.order.filter((k) => k === key).length >= 3); // rewritten on every report
+  const last = JSON.parse((await store.get(key)).toString());
+  assert.equal(last.phase, "completed");
+  assert.equal(last.progress, "20000 / 20000");
+});

@@ -148,6 +148,7 @@ export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { 
           {tab === "timeline" && <div className="card">
             <h3 className="h">Summary</h3>
             <ol className="timeline">
+              {i.long_run && <li><b>{fmt(i.long_run.first_seen)}</b> Long run: busy without logging, watched by GenieGuard ({i.long_run.reports} report(s), {Math.round(i.long_run.minutes_running)} min) – <Link to={`/incidents/long-runs/${i.long_run.id}`}>LR-{i.long_run.id}</Link></li>}
               <li><b>{fmt(i.created_at)}</b> Bot run failed{i.run?.last_step ? <> after “<Masked text={i.run.last_step} />”</> : ""}</li>
               <li><b>{fmt(i.created_at)}</b> Answered by {answer}{i.status_written ? " · answer sent to GenieGuard" : ""}
                 {!!i.trace?.length && <div className="trace">{i.trace.map((t, n) => <span key={n} className="trace-step">{t}</span>)}<span className="trace-step final">→ {answer}</span></div>}</li>

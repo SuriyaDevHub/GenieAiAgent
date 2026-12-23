@@ -10,6 +10,7 @@ import { KbArticlesPage, KbAsk, KbOverview, KbSources } from "./pages/Knowledge"
 import ReviewBoard from "./pages/KbBoard";
 import Placeholder from "./pages/Placeholder";
 import { Correlation } from "./pages/Correlation";
+import { LongRuns } from "./pages/LongRuns";
 import AuditPage from "./pages/AuditPage";
 import DbBrowser from "./pages/DbBrowser";
 import EmailTemplates from "./pages/EmailTemplates";
@@ -61,7 +62,7 @@ const SECTIONS: Section[] = [
            { path: "/incidents/notifications", label: "Sent e-mails", min: "admin" }] },
   { group: "Work", path: "/incidents", label: "Incidents", icon: <Warning24Regular />, count: "incidents_open",
     purpose: "Every failed bot run, its diagnosis and what happened next – one by one, or grouped by known issue.",
-    tabs: [{ path: "/incidents", label: "All incidents", min: "viewer" }, { path: "/incidents/known", label: "Grouped by known issue", min: "viewer" }, { path: "/incidents/correlation", label: "Correlation", min: "viewer" }] },
+    tabs: [{ path: "/incidents", label: "All incidents", min: "viewer" }, { path: "/incidents/known", label: "Grouped by known issue", min: "viewer" }, { path: "/incidents/correlation", label: "Correlation", min: "viewer" }, { path: "/incidents/long-runs", label: "Long runs", min: "admin" }] },
   { group: "Work", path: "/tickets", label: "Tickets & Follow-up", icon: <TicketDiagonal24Regular />,
     purpose: "After the L1 resolution or the ticket: Jira tickets (picked up within 2 hours, closed or updated within 1 business day) and the reruns we are waiting for.",
     tabs: [{ path: "/tickets/sla", label: "Tickets & SLA", min: "admin" }, { path: "/automation/reruns", label: "Waiting for reruns", min: "admin" }] },
@@ -253,11 +254,13 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
           <Route element={<SectionPage section={sec("/incidents")} />}>
             <Route path="/incidents/known" element={page("/incidents/known", <KnownIssues />)} />
             <Route path="/incidents/correlation" element={page("/incidents/correlation", <Correlation />)} />
+            <Route path="/incidents/long-runs" element={page("/incidents/long-runs", <LongRuns />)} />
           </Route>
           <Route element={<SectionPage section={sec("/findings")} />}>
             <Route path="/incidents/code-findings" element={page("/incidents/code-findings", <CodeFindings />)} />
             <Route path="/incidents/data-warnings" element={page("/incidents/data-warnings", <CodeFindings kind="data" />)} />
           </Route>
+          <Route path="/incidents/long-runs/:id" element={page("/incidents/long-runs", <LongRuns />)} />
           <Route path="/incidents/code-findings/:id" element={page("/incidents/code-findings", <CodeFindings />)} />
           <Route path="/incidents/data-warnings/:id" element={page("/incidents/data-warnings", <CodeFindings kind="data" />)} />
           <Route path="/incidents" element={page("/incidents", <Incidents />)} />

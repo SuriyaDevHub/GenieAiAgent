@@ -1,5 +1,6 @@
 // GenieGuard core – the same flow as tools/genieguard-node/guard.js, in C#. Each step names its requirement.
 using System.Diagnostics;
+using System.Text.Json;
 
 namespace Genie.Guard;
 
@@ -8,7 +9,10 @@ public sealed record TaskStart(string Bot, string Task, string Exe, string Args,
 
 public sealed class GenieGuard(IMailbox mailbox, IAnswerPrompt ui, string user, string machine)
 {
-    public TimeSpan Hang { get; init; } = TimeSpan.FromSeconds(120);
+    public TimeSpan Hang { get; init; } = TimeSpan.FromMinutes(30);      // silent AND idle → hung (FR-4)
+    public TimeSpan LongAfter { get; init; } = TimeSpan.FromMinutes(15); // silent but busy → long run, reported (FR-25)
+    public TimeSpan ReportEvery { get; init; } = TimeSpan.FromMinutes(5);
+    public bool UsePulseLimits { get; init; } = true; // false when the limits were given on the command line (tests, demos)
     public TimeSpan Startup { get; init; } = TimeSpan.FromSeconds(180);
     public TimeSpan AnswerWait { get; init; } = TimeSpan.FromMinutes(2);
     public string BotVersion { get; init; } = "";
@@ -31,7 +35,12 @@ public sealed class GenieGuard(IMailbox mailbox, IAnswerPrompt ui, string user, 
         using var bot = Process.Start(psi) ?? throw new InvalidOperationException("bot did not start");
         var log = t.Args.Contains("{log}") ? logPath : await FindLogAsync(t.LogDir, started, ct);
 
-        var r = await LogWatch.WatchAsync(bot, log, Hang, Startup, ct);
+        // FR-25: Genie Pulse publishes the limits per bot task in status/dependencies.json – no GenieGuard release needed
+        var (hang, longAfter, reportEvery) = await LimitsAsync(t.Bot, t.Task, ct);
+        var r = await LogWatch.WatchAsync(bot, log, hang, Startup, longAfter, reportEvery,
+            w => ReportAsync(runId, t, started, w, ct), ct);
+        if (r.LongRun && LogWatch.Classify(r) is null) // FR-26: final report – Genie Pulse closes the Long run as Finished
+            await ReportAsync(runId, t, started, new WatchState("completed", r.Ended - started, TimeSpan.Zero, true, 0, [], r.LogText), ct);
         var failure = LogWatch.Classify(r);
 
         if (t.ParentRunId is not null) // FR-12: report the rerun against the FAILED run
@@ -71,6 +80,37 @@ public sealed class GenieGuard(IMailbox mailbox, IAnswerPrompt ui, string user, 
                 await mailbox.PutTextAsync($"incidents/outcome/{runId}.json", Json.Write(new Outcome(runId, "not_rerun", null, "user", null)), ct);
                 break;
         }
+    }
+
+    /// <summary>FR-26: incidents/watch/&lt;run_id&gt;.json – L2 sees it under Incidents → Long runs; the user is not contacted.</summary>
+    Task ReportAsync(string runId, TaskStart t, DateTimeOffset started, WatchState w, CancellationToken ct) =>
+        mailbox.PutTextAsync($"incidents/watch/{runId}.json", Json.Write(new WatchReport(1, runId, t.Bot, t.Task, BotVersion, user,
+            machine, t.Mode, started.ToString("yyyy-MM-ddTHH:mm:sszzz"), started.ToString("zzz"),
+            DateTimeOffset.Now.ToString("yyyy-MM-ddTHH:mm:sszzz"), w.Phase, Math.Round(w.Running.TotalMinutes, 1),
+            Math.Round(w.Silent.TotalMinutes, 1), w.Busy, Math.Round(w.CpuSecondsRecent, 1),
+            w.LogText.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length, LogWatch.LastStep(w.LogText),
+            LogWatch.Progress(w.LogText), w.Processes)), ct);
+
+    async Task<(TimeSpan Hang, TimeSpan LongAfter, TimeSpan ReportEvery)> LimitsAsync(string bot, string task, CancellationToken ct)
+    {
+        if (!UsePulseLimits) return (Hang, LongAfter, ReportEvery);
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(await mailbox.GetTextAsync("status/dependencies.json", ct) ?? "{}");
+            if (doc.RootElement.TryGetProperty("long_run", out var lr))
+            {
+                var lim = lr.GetProperty("default").Deserialize<LongRunLimits>(Json.Options) ?? new LongRunLimits();
+                if (lr.TryGetProperty("tasks", out var tasks) && tasks.TryGetProperty($"{bot}|{task}", out var mine))
+                {
+                    if (mine.TryGetProperty("long_after_min", out var a)) lim.LongAfterMin = a.GetInt32();
+                    if (mine.TryGetProperty("hang_idle_min", out var h)) lim.HangIdleMin = h.GetInt32();
+                    if (mine.TryGetProperty("report_every_min", out var e)) lim.ReportEveryMin = e.GetInt32();
+                }
+                return (TimeSpan.FromMinutes(lim.HangIdleMin), TimeSpan.FromMinutes(lim.LongAfterMin), TimeSpan.FromMinutes(lim.ReportEveryMin));
+            }
+        }
+        catch (System.Text.Json.JsonException) { /* fall back to the built-in limits */ }
+        return (Hang, LongAfter, ReportEvery);
     }
 
     async Task<Answer?> WaitForAnswerAsync(string runId, CancellationToken ct)

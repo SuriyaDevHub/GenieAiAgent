@@ -126,6 +126,30 @@ def test_hang_uses_the_chosen_seconds(wb):
         assert r.failure_type == "HANG"
 
 
+def test_long_runs_are_reported_not_stopped_and_a_later_failure_links(wb):
+    from sqlalchemy import select
+
+    from genie_ai.db import Incident, LongRun
+    from genie_ai.intake.poller import poller
+
+    wb.save_user("4520006", "Slow", ["OPS/Cash Recon"])
+    pc = wb.Workbench().pc("4520006")
+    pc.run("OPS/Cash Recon", "long-ok", hang_s=5)
+    pc.join()
+    poller.poll_once()
+    with session_scope() as s:
+        lr = s.scalar(select(LongRun).where(LongRun.user_id == "4520006"))
+        assert lr.state == "FINISHED" and lr.simulated and len(lr.points) >= 1
+        assert s.scalar(select(Incident).where(Incident.run_id == lr.run_id)) is None  # not an error
+    pc.run("OPS/Cash Recon", "long-fail", hang_s=5)
+    pc.join()
+    poller.poll_once()
+    with session_scope() as s:
+        lr = s.scalar(select(LongRun).where(LongRun.run_id == pc.failed["run_id"]))
+        inc = s.scalar(select(Incident).where(Incident.run_id == lr.run_id))
+        assert lr.state == "FAILED" and lr.incident_id == inc.id
+
+
 def test_the_windows_app_imports_without_tkinter_and_offers_rerun_correctly():
     import importlib.util
     from pathlib import Path

@@ -38,6 +38,8 @@ POLICY: list[tuple[set[str], re.Pattern[str], str]] = [
     ({"GET"}, re.compile(r"^/(correlation|known-issues/\d+/related)$"), "viewer"),  # counts only, no user IDs
     ({"GET"}, re.compile(r"^/pulse/time-zones$"), "viewer"),
     ({"POST"}, re.compile(r"^/correlation/links$"), "admin"),
+    ({"GET"}, re.compile(r"^/long-runs(/\d+|/limits)?$"), "admin"),  # user IDs: L2 only
+    ({"PUT"}, re.compile(r"^/long-runs/limits$"), "manager"),
     ({"GET"}, re.compile(r"^/known-issues(/\d+)?$"), "viewer"),
     ({"GET"}, re.compile(r"^/work$"), "admin"),
     ({"POST"}, re.compile(r"^/work/(claim|release)$"), "admin"),

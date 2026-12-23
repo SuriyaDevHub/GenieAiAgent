@@ -28,6 +28,8 @@ from genie_ai.intake.processor import IntakeError, process_run, validate_run_id
 
 log = logging.getLogger("genie_ai.intake")
 INCOMING = "incidents/incoming/"
+WATCH = "incidents/watch/"  # long runs: GenieGuard rewrites incidents/watch/<run_id>.json every few minutes
+MAX_WATCH_BYTES = 64 * 1024
 MAX_META_BYTES = 64 * 1024
 
 
@@ -36,7 +38,7 @@ def _seen(key: str, etag: str, max_attempts: int) -> bool:
         o = s.get(IntakeObject, key)
         if o is None:
             return False
-        if o.status in ("done", "skipped") and (not etag or o.etag == etag or o.kind != "log"):
+        if o.status in ("done", "skipped") and (not etag or o.etag == etag or o.kind not in ("log", "watch")):
             return True
         return o.status == "failed" and o.attempts >= max_attempts
 
@@ -77,6 +79,34 @@ def poll_incoming(store: ObjectStore) -> dict:
         except Exception as e:  # noqa: BLE001 – one bad upload must not stop the poller
             log.warning("incoming %s failed: %s", run_id, type(e).__name__)
             _mark(marker, "incoming", "failed", obj.etag, run_id, f"{type(e).__name__}: {e}")
+            failed += 1
+    return {"processed": done, "failed": failed}
+
+
+def poll_watch(store: ObjectStore) -> dict:
+    """Long runs (busy, silent log): each rewrite of a watch file is one report – see genie_ai.long_runs."""
+    from genie_ai import long_runs
+
+    settings = get_settings()
+    done = failed = 0
+    for obj in store.list(WATCH):
+        if not obj.key.endswith(".json"):
+            continue
+        run_id = obj.key[len(WATCH):-len(".json")]
+        marker = f"watch/{run_id}"
+        if _seen(marker, obj.etag, settings.intake_max_attempts):
+            continue
+        try:
+            validate_run_id(run_id)
+            doc = json.loads(store.get(obj.key, MAX_WATCH_BYTES))
+            if not isinstance(doc, dict) or (doc.get("run_id") and doc["run_id"] != run_id):
+                raise IntakeError("watch file does not match its run")
+            long_runs.ingest(run_id, doc)
+            _mark(marker, "watch", "done", obj.etag, run_id)
+            done += 1
+        except Exception as e:  # noqa: BLE001
+            log.warning("watch %s failed: %s", run_id, type(e).__name__)
+            _mark(marker, "watch", "failed", obj.etag, run_id, f"{type(e).__name__}: {e}")
             failed += 1
     return {"processed": done, "failed": failed}
 
@@ -192,7 +222,7 @@ class IntakePoller:
             result: dict = {}
             if settings.storage_backend != "s3" or settings.s3_bucket:
                 store = get_store(settings)
-                result.update(incoming=poll_incoming(store), outcomes=poll_outcomes(store, _seen, _mark),
+                result.update(watch=poll_watch(store), incoming=poll_incoming(store), outcomes=poll_outcomes(store, _seen, _mark),
                               submitted=poll_submissions(store, _seen, _mark))
             else:  # no service bucket yet (no GenieGuard): only the bot log folders are read
                 result["genieguard"] = "skipped – GENIE_S3_BUCKET is not set"

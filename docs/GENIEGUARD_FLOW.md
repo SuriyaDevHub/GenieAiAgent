@@ -20,6 +20,7 @@ The bot already writes a log and uploads it to `BOT_LOG/` at the end of a run. T
 | No run ID | A rerun cannot be linked to the failure it repeats, so "did the fix work?" has no answer | A `run_id` per start, and `parent_run_id` on a rerun |
 | No way to talk to the user | The answer stays in the console; the user calls support anyway | The answer window: steps, Rerun, Raise ticket / Add me, "fix ready" |
 | No exit code, PC or mode details | A crash can't be told apart from a hang or a partial run, or attended from overnight | `meta.json` beside the log |
+| A 2-hour run on a large file looks frozen | The user kills a healthy run or phones support; support can't see what the bot is doing | Checking CPU as well as the log: a busy bot is reported to L2 as a long run and never stopped |
 
 **GenieGuard is a separate process with its own window.** When the bot's window says *Not Responding*, GenieGuard
 still works. That is the whole point: it cannot be built inside the bot.
@@ -95,7 +96,7 @@ sequenceDiagram
   participant S as S3 mailbox
   participant P as Genie Pulse
   B-->>G: last log line, then silence (window "Not Responding")
-  Note over G: no new line for N seconds while the process is alive = HANG
+  Note over G: no new line AND no CPU activity for 30 min = HANG (busy but silent = long run, see below)
   G->>B: kill
   G->>S: log.txt (as written so far), meta.json {failure_type: HANG, exit_code: null}
   P->>S: status/R1.json – "The bot stopped responding" + steps
@@ -123,6 +124,40 @@ sequenceDiagram
   U->>G: Rerun → outcome/R1.json success
 ```
 
+### A long run – busy for an hour, then finishes (or fails)
+
+Large inputs keep the bot busy for 1–2 hours with the same last log line, and Windows shows the window as *Not
+Responding* because the work runs on the UI thread. So log silence alone cannot mean "hung".
+
+```mermaid
+sequenceDiagram
+  participant B as Bot (+ Excel / ICON client)
+  participant G as GenieGuard
+  participant S as S3 mailbox
+  participant P as Genie Pulse
+  participant L as L2
+  B-->>G: "Creating ICON records", then silence – CPU still busy
+  Note over G: silent 15 min but busy = LONG RUN – never stopped
+  loop every 5 min
+    G->>S: incidents/watch/R1.json (minutes running, silent, busy, last step, progress)
+    P->>S: reads it – Long run LR-n (L2 only; no answer, no user e-mail, no ticket)
+  end
+  L->>P: user calls "is it stuck?" → Incidents → Long runs → "busy 1 h 26 min, 18,000 / 20,000"
+  alt completes
+    B-->>G: Bot Run Completed, exit 0
+    G->>S: watch/R1.json phase = completed → LR-n Finished
+  else fails
+    B-->>G: [ERROR] … exit 1
+    G->>S: log.txt + meta.json with the SAME run ID R1 → normal incident, linked to LR-n
+  else goes quiet (no CPU) for 30 min
+    G->>B: kill → upload as HANG (same run ID)
+  end
+```
+
+The team gets one e-mail per run when it passes the hard limit (3 h), goes quiet, or GenieGuard stops reporting
+(PC off). L2 sets every limit per bot task in Genie Pulse (**Incidents → Long runs → Limits**); GenieGuard reads them
+from `status/dependencies.json` before each start, so no new GenieGuard release is needed.
+
 ### A system is down (outage)
 
 Genie Pulse opens **one** outage incident for everyone, writes it into `status/dependencies.json`, and answers each
@@ -136,6 +171,8 @@ system is back, the answers change and the users rerun.
 | `newRunId()` – `randomUUID()` without dashes | `Guid.NewGuid().ToString("N")` |
 | `spawn(bot)` | `Process.Start(new ProcessStartInfo(exe, args))` |
 | `watch()` – poll log size, `child.on("exit")` | `LogWatch.WatchAsync` – `FileInfo.Length`, `Process.HasExited`, `Kill(entireProcessTree: true)` |
+| `treeCpu()` – busy or idle? bot + child processes | `LogWatch.TreeCpu` – `Process.TotalProcessorTime`, `Win32_Process.ParentProcessId` (System.Management) |
+| `report()` – `incidents/watch/<run_id>.json` | `Guard.ReportAsync` |
 | read the log while the bot has it open | `new FileStream(path, …, FileShare.ReadWrite)` |
 | `classify()` | `LogWatch.Classify` |
 | `store.put()` / `get()` | `AmazonS3Client.PutObjectAsync` / `GetObjectAsync` (`Mailbox.cs`) |
@@ -161,6 +198,10 @@ system is back, the answers change and the users rerun.
    - **Input file open in Excel** – rule answer in seconds; **Rerun – it works**; show `outcome/<run>.json` and the run ID trail.
    - **Bot defect** – no rerun offered (records were being written); **Raise ticket**; in gojira move the ticket to
      In Testing → the window changes to "A fix is ready" (or use **Wrapper start: check for fixes**).
+   - **Large file – slow but finishes** – the bot window says *Not Responding*, but GenieGuard sees the CPU busy,
+     does not stop it, and writes `watch/<run>.json` every few seconds (5 min in real life). Open the console's
+     **Incidents → Long runs**: L2 sees it with no user contact. Then **Large file – slow, then fails**: same run ID,
+     the incident links to the long run.
    - **Overnight run** tick box – no window; the ticket is raised automatically when the answer says so.
 4. Runs are marked `simulated` (never proof that a fix worked; Reset removes them). Use `--real` to turn that off.
 5. No Genie Pulse at hand? Open `docs/genieguard-flow.html` – the same flow, recorded.

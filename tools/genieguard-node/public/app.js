@@ -64,7 +64,8 @@ function handle(e) {
   card(row(e.lane), e);
   trail(e);
   if (e.lane === "bot" && e.kind === "start") { current = e.run_id; botStart(e); }
-  if (e.kind === "hang" || e.kind === "frozen") $("botNr").hidden = false;
+  if (e.kind === "hang" || e.kind === "frozen" || e.kind === "longrun") $("botNr").hidden = false; // busy on the UI thread looks frozen too
+  if (e.lane === "bot" && e.kind === "log" && !$("botNr").hidden && e.run_id === current) $("botNr").hidden = true;
   if (e.kind === "answer") { answers.set(e.run_id, e.answer); showAnswer(e.run_id, e.answer); }
   if (e.kind === "waiting") showWaiting(e.run_id);
   if (e.kind === "pending") { const w = $("gwBody").querySelector(".pending"); if (w) w.textContent = e.title; }
@@ -152,6 +153,8 @@ function trail(e) {
   if (e.kind === "absent") add("no run ID today", "bad");
   if (e.kind === "failure") add(e.title.replace("Failure: ", ""), "bad");
   if (e.kind === "clean") add("clean", "good");
+  if (e.kind === "longrun" && e.lane === "guard") add("long run – watched", "par");
+  if (e.kind === "file" && /watch\//.test(e.file?.key ?? "") && /"phase": "completed"/.test(e.file.body)) add("finished after a long run", "good");
   if (e.kind === "diagnosed") add(e.title.replace("Diagnosed: ", "answered by "));
   if (e.kind === "answer" && e.answer?.ticket?.key && !r.items.join("").includes(e.answer.ticket.key)) add(e.answer.ticket.key, "tk");
   if (e.kind === "answer" && e.answer?.state === "FIX_READY") add("fix ready", "good");

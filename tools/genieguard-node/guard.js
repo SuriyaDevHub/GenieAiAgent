@@ -13,8 +13,9 @@
 //   incidents/status/<run_id>.json           Genie Pulse → GenieGuard   the answer for the user (may change later)
 //   incidents/submitted/<run_id>.json        GenieGuard → Genie Pulse   user clicked Raise ticket / Add me
 //   incidents/outcome/<run_id>.json          GenieGuard → Genie Pulse   result of the rerun of a failed run
+//   incidents/watch/<run_id>.json            GenieGuard → Genie Pulse   long run: busy, silent log (rewritten every few min)
 import { EventEmitter } from "node:events";
-import { spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
@@ -70,19 +71,60 @@ export function classify({ exitCode, hung, log }) {
   return null;
 }
 
+// ── FR-4 / FR-25: is a silent bot busy or stuck? CPU time of the bot AND the programs it started (Excel, ICON client)
+let TICK = 100;
+try { if (process.platform === "linux") TICK = Number(execFileSync("getconf", ["CLK_TCK"]).toString().trim()) || 100; } catch { /* default */ }
+const PS = "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,KernelModeTime,UserModeTime | ConvertTo-Csv -NoTypeInformation";
+
+/** {ms, names} – CPU milliseconds used so far by pid and all its descendants; null when the OS can't tell us. */
+export async function treeCpu(pid) {
+  try {
+    let procs; // [{pid, ppid, name, ms}]
+    if (process.platform === "linux") {
+      const { readdirSync } = await import("node:fs");
+      procs = [];
+      for (const d of readdirSync("/proc")) {
+        if (!/^\d+$/.test(d)) continue;
+        try {
+          const st = readFileSync(`/proc/${d}/stat`, "utf8");
+          const name = st.slice(st.indexOf("(") + 1, st.lastIndexOf(")"));
+          const f = st.slice(st.lastIndexOf(")") + 2).split(" "); // f[1] = ppid, f[11] = utime, f[12] = stime
+          procs.push({ pid: Number(d), ppid: Number(f[1]), name, ms: ((Number(f[11]) + Number(f[12])) * 1000) / TICK });
+        } catch { /* process ended */ }
+      }
+    } else if (process.platform === "win32") { // C#: Process.TotalProcessorTime + Win32_Process.ParentProcessId
+      const out = await new Promise((res, rej) => execFile("powershell.exe", ["-NoProfile", "-Command", PS], { timeout: 8000, windowsHide: true },
+        (e, o) => (e ? rej(e) : res(o))));
+      procs = out.split(/\r?\n/).slice(1).filter(Boolean).map((l) => {
+        const [id, pp, name, k, u] = l.split('","').map((x) => x.replaceAll('"', ""));
+        return { pid: Number(id), ppid: Number(pp), name, ms: (Number(k) + Number(u)) / 10000 };
+      });
+    } else return null;
+    const ids = new Set([pid]);
+    for (let grew = true; grew;) { grew = false; for (const p of procs) if (ids.has(p.ppid) && !ids.has(p.pid)) { ids.add(p.pid); grew = true; } }
+    const mine = procs.filter((p) => ids.has(p.pid));
+    if (!mine.length) return null;
+    return { ms: mine.reduce((a, p) => a + p.ms, 0), names: [...new Set(mine.map((p) => p.name))] };
+  } catch { return null; }
+}
+
 export class GenieGuard extends EventEmitter {
   /**
    * @param {object} o
    * @param {import('./store.js').LocalStore} o.store   the S3 mailbox
    * @param {string} o.user        the Windows login = employee number (from the wrapper / Environment.UserName)
    * @param {string} o.workDir     where the bots' task folders live (C:\GenieBot\Tasks on a real PC)
-   * @param {number} o.hangSeconds no new log line for this long while the bot is alive = HANG
+   * @param {number} o.hangSeconds silent log AND no CPU activity for this long = HANG (real: 30 min) – a busy bot is never stopped
    * @param {number} o.startupSeconds the same, before the bot's first log line (it may still be loading)
+   * @param {number} o.longRunSeconds silent this long while busy = long run: report it, don't stop it (real: 15 min)
+   * @param {number} o.reportSeconds how often a long run is reported to Genie Pulse (real: 5 min)
+   * Genie Pulse publishes the real values per bot task in status/dependencies.json ("long_run"); the demo uses seconds.
    */
   constructor({ store, user, machine = os.hostname(), workDir, hangSeconds = 8, startupSeconds = 30, stepMs = 500, pollMs = 3000,
-    answerTimeoutMs = 180000, simulated = true }) {
+    answerTimeoutMs = 180000, simulated = true, longRunSeconds = 5, reportSeconds = 4, sampleMs = 1000 }) {
     super();
-    Object.assign(this, { store, user, machine, workDir, hangSeconds, startupSeconds, stepMs, pollMs, answerTimeoutMs, simulated });
+    Object.assign(this, { store, user, machine, workDir, hangSeconds, startupSeconds, stepMs, pollMs, answerTimeoutMs, simulated,
+      longRunSeconds, reportSeconds, sampleMs });
     this.runs = new Map(); // run_id → { run, answer, watching }
     this.seq = 0;
   }
@@ -155,18 +197,39 @@ export class GenieGuard extends EventEmitter {
     return guard ? this.afterRun(run, result) : this.today(run, result);
   }
 
-  /** FR-3..FR-5: watch the process and the log from outside. A frozen bot cannot report itself – GenieGuard can. */
+  /** FR-3..FR-5, FR-25: watch the process and the log from outside. A frozen bot cannot report itself – GenieGuard can.
+   *  Silent log + no CPU activity = hung (stopped). Silent log + busy CPU = long run (reported, never stopped). */
   watch(child, run) {
     return new Promise((resolve) => {
       let size = 0, lastGrow = Date.now(), done = false, sent = 0;
+      let cpu = null, lastBusy = Date.now(), cpuKnown = false, sampling = false, names = [], cpuRecent = 0;
+      let long = null; // { since, lastReport, busy } once the run counts as a long run
       const finish = (exitCode, hung) => {
         if (done) return;
         done = true;
         clearInterval(t);
         const text = existsSync(run.logFile) ? readFileSync(run.logFile, "utf8") : "";
-        resolve({ exitCode, hung, text, log: readLog(text), ended: new Date() });
+        resolve({ exitCode, hung, text, log: readLog(text), ended: new Date(), long });
       };
+      const sample = async () => { // CPU of the bot and its child processes, every sampleMs
+        if (sampling || done) return;
+        sampling = true;
+        const now = await treeCpu(child.pid);
+        if (now) {
+          cpuKnown = true;
+          names = now.names;
+          if (cpu) {
+            const delta = now.ms - cpu.ms;
+            cpuRecent += delta;
+            if (delta >= 0.05 * (Date.now() - cpu.at)) lastBusy = Date.now(); // ≥ 5 % of one core = busy
+          }
+          cpu = { ms: now.ms, at: Date.now() };
+        }
+        sampling = false;
+      };
+      let lastSample = 0;
       const t = setInterval(() => {
+        if (Date.now() - lastSample >= this.sampleMs) { lastSample = Date.now(); sample(); }
         if (existsSync(run.logFile)) {
           const s = statSync(run.logFile).size;
           if (s > size) {
@@ -177,14 +240,39 @@ export class GenieGuard extends EventEmitter {
               const level = (l.match(/\t\[(\w+)\]/) || [, l.trim().startsWith("at ") ? "STACK" : "INFO"])[1];
               this.ev("bot", l.split("\t")[1] ?? l.trim(), { kind: "log", level, run_id: run.run_id });
             }
+            if (long) this.ev("bot", "Log moving again", { kind: "note", run_id: run.run_id, text: "The bot wrote a new line – still a long run, reports continue." });
           }
         }
-        const silent = (Date.now() - lastGrow) / 1000;
-        // before the first log line the bot may still be loading (.NET start-up, ICON login screen): allow longer
-        if (silent >= (size ? this.hangSeconds : Math.max(this.hangSeconds, this.startupSeconds))) {
+        const now = Date.now();
+        const silent = (now - lastGrow) / 1000;
+        const busy = cpuKnown && now - lastBusy < 2 * this.sampleMs + 500;
+        // ── long run: silent but busy – report, never stop
+        if (!long && size && cpuKnown && busy && silent >= this.longRunSeconds) {
+          long = { since: now, lastReport: 0, busy: true, reports: 0 };
+          this.ev(run.guard ? "guard" : "bot", run.guard ? `Silent ${this.longRunSeconds}s but busy – long run, not hung` : "Window says Not Responding",
+            { kind: "longrun", run_id: run.run_id, text: run.guard
+              ? `No new log line, but the bot${names.length > 1 ? " and " + names.slice(1).join(", ") : ""} keep(s) using the CPU – it is working through a large input.\nGenieGuard does NOT stop it. It reports to Genie Pulse every ${this.reportSeconds}s (real: 5 min) so L2 can see it.`
+              : "The bot is busy (its UI thread does the work), so Windows shows it as Not Responding. Nobody can tell busy from stuck." });
+          if (!run.guard) this.ev("user", "Is it stuck?", { kind: "note", run_id: run.run_id, text: "After a long wait the user may kill it in Task Manager and phone support. Support has no way to see what the bot was doing." });
+        }
+        if (long && run.guard && now - long.lastReport >= this.reportSeconds * 1000) {
+          long.lastReport = now;
+          if (long.busy !== busy) {
+            long.busy = busy;
+            this.ev("guard", busy ? "Busy again" : "Gone quiet – no CPU activity", { kind: "note", run_id: run.run_id, text: busy ? "" :
+              `Silent and idle. If it stays like this for ${this.hangSeconds}s (real: 30 min), GenieGuard treats it as hung. The team gets one "possibly stuck" e-mail.` });
+          }
+          long.names = names;
+          this.report(run, { phase: busy ? "long_run" : "quiet", silent, busy, names, cpu: cpuRecent, lines: sent, long });
+          cpuRecent = 0;
+        }
+        // ── hung: silent AND idle (or no CPU information) for the hang time
+        const quietFor = (now - Math.max(lastGrow, cpuKnown ? lastBusy : 0)) / 1000;
+        const limit = size ? this.hangSeconds : Math.max(this.hangSeconds, this.startupSeconds);
+        if (silent >= limit && quietFor >= limit && !(run.guard === false && busy)) {
           if (run.guard) {
-            this.ev("guard", `No new log line for ${this.hangSeconds}s – bot is hung`, { kind: "hang", run_id: run.run_id,
-              text: "The bot window is frozen (its UI thread is blocked) – it will never upload its log.\nGenieGuard is a separate process, so it still works: it stops the bot and uploads the log written so far." });
+            this.ev("guard", `No log line and no activity for ${this.hangSeconds}s – bot is hung`, { kind: "hang", run_id: run.run_id,
+              text: "The bot window is frozen (its UI thread is blocked) and it uses no CPU – it will never finish.\nGenieGuard is a separate process, so it still works: it stops the bot and uploads the log written so far." });
             child.kill();
           } else {
             this.ev("bot", "Window frozen – the bot never ends", { kind: "frozen", run_id: run.run_id, level: "HANG",
@@ -196,6 +284,32 @@ export class GenieGuard extends EventEmitter {
       }, 250);
       child.on("exit", (code) => setTimeout(() => finish(code ?? 0, false), 300)); // let the last write land
     });
+  }
+
+  /** FR-26: incidents/watch/<run_id>.json – rewritten while the run is long. Genie Pulse keeps one Long run record. */
+  async report(run, { phase, silent, busy = true, names = [], cpu = 0, lines = 0, long }) {
+    if (!run.guard) return;
+    long.reports += 1;
+    const text = existsSync(run.logFile) ? readFileSync(run.logFile, "utf8") : "";
+    const log = readLog(text);
+    const progress = [...log.lines].reverse().map((l) => l.match(/Processed\s+([\d,]+\s*\/\s*[\d,]+)/i)).find(Boolean)?.[1] ?? "";
+    const doc = {
+      schema: 1, run_id: run.run_id, bot: run.bot, task: run.task, bot_version: "4.2.1", user_id: this.user, machine: this.machine,
+      mode: run.mode, started_at: iso(run.started), utc_offset: utcOffset(run.started), updated_at: iso(new Date()),
+      phase,                                     // long_run | quiet | completed
+      minutes_running: +((Date.now() - run.started) / 60000).toFixed(1),
+      silent_minutes: +(silent / 60).toFixed(1),
+      busy, cpu_seconds_recent: +(cpu / 1000).toFixed(1), // CPU of the bot + Excel / ICON client since the last report
+      lines: lines || log.lines.length, last_step: log.lastStep, progress, // "Processed 500 / 20000" if the bot logs it
+      processes: names.length ? names : long.names?.length ? long.names : ["bot"],
+      ...(this.simulated ? { simulated: true } : {}),
+    };
+    await this.putJson(`incidents/watch/${run.run_id}.json`, doc, run.run_id,
+      phase === "completed" ? "Final report: the long run finished. Genie Pulse closes the Long run record (kept for L2)."
+        : long.reports === 1 ? "First report: Genie Pulse opens a Long run record – L2 only. Not an error: no answer, no e-mail to the user, no ticket."
+          : `Report ${long.reports}: the same file is rewritten; Genie Pulse adds a point to the record's timeline.`);
+    if (long.reports === 1) this.ev("pulse", "Long run record (L2 only)", { kind: "note", run_id: run.run_id,
+      text: "Genie Pulse reads incidents/watch/ on every poll: Incidents → Long runs shows user, bot, task, minutes running, last step and busy / quiet. The user is not contacted." });
   }
 
   /** Today, without GenieGuard: the bot uploads its own log at the END of a run – if it reaches the end. */
@@ -232,6 +346,9 @@ export class GenieGuard extends EventEmitter {
       const w = this.runs.get(run.parent_run_id);
       if (w) w.watching = false;
     }
+    if (r.long && !ft) await this.report(run, { phase: "completed", silent: 0, busy: true, long: r.long });
+    if (r.long && ft) this.ev("guard", "The long run ended in an error", { kind: "note", run_id: run.run_id,
+      text: "The failure is uploaded with the SAME run ID, so Genie Pulse joins it to the Long run record: one incident, with the waiting history." });
     if (!ft) {
       this.ev("guard", "Clean run – nothing uploaded", { kind: "clean", run_id: run.run_id, text: "Exit code 0, no [ERROR] line. Genie Pulse is not involved." });
       this.ev("user", "Run finished", { kind: "ok", run_id: run.run_id, text: run.parent_run_id ? "The earlier problem is solved." : "Nothing to do." });

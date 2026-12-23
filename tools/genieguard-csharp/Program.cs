@@ -17,7 +17,10 @@ IMailbox mailbox = mb.StartsWith("s3:")
 var user = Arg("user", Environment.UserName); // Windows login = employee number
 var guard = new GenieGuard(mailbox, new ConsolePrompt(), user, Environment.MachineName)
 {
-    Hang = TimeSpan.FromSeconds(int.Parse(Arg("hang-seconds", "120"))),
+    Hang = TimeSpan.FromSeconds(int.Parse(Arg("hang-seconds", "1800"))),
+    LongAfter = TimeSpan.FromSeconds(int.Parse(Arg("long-run-seconds", "900"))),
+    ReportEvery = TimeSpan.FromSeconds(int.Parse(Arg("report-seconds", "300"))),
+    UsePulseLimits = !args.Any(a => a is "--hang-seconds" or "--long-run-seconds" or "--report-seconds"),
     BotVersion = Arg("bot-version", ""),
 };
 Console.WriteLine($"GenieGuard · mailbox {mailbox.Where} · user {user}");

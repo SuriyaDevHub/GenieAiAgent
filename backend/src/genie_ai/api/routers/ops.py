@@ -210,6 +210,13 @@ def get_incident(incident_id: int, user: User = Depends(current_user)) -> dict:
                    closed_reason=i.closed_reason, ticket_request=_ticket(s.scalar(
                        select(TicketRequest).where(TicketRequest.incident_id == i.id))))
         out["jira"] = _effective_jira(s, i, out["ticket_request"])
+        from genie_ai.db import LongRun
+
+        lr = s.scalar(select(LongRun).where(LongRun.run_id == i.run_id))
+        out["long_run"] = ({"id": lr.id, "state": lr.state, "minutes_running": lr.minutes_running,
+                            "silent_minutes": lr.silent_minutes, "last_step": lr.last_step, "progress": lr.progress,
+                            "reports": len(lr.points or []), "first_seen": lr.first_seen.isoformat()}
+                           if lr and sees_user_ids(user) else None)
         return out
 
 

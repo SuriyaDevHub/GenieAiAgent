@@ -369,6 +369,37 @@ class WorkClaim(Base):
     claimed_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
+class LongRun(Base):
+    """A bot that has been busy for a long time without logging (GenieGuard's incidents/watch/<run_id>.json).
+    Not an error: no L1 answer, no e-mail to the user, no ticket, not counted as a failure. If the run then
+    fails, the incident with the same run ID carries this history (incident_id)."""
+
+    __tablename__ = "long_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    bot: Mapped[str] = mapped_column(String(100), default="", index=True)
+    task: Mapped[str] = mapped_column(String(150), default="")
+    user_id: Mapped[str] = mapped_column(String(100), default="", index=True)
+    machine: Mapped[str] = mapped_column(String(100), default="")
+    mode: Mapped[str] = mapped_column(String(20), default="attended")
+    started_at: Mapped[str] = mapped_column(String(40), default="")  # the PC's clock, with its offset
+    state: Mapped[str] = mapped_column(String(20), default="WATCHING", index=True)  # WATCHING QUIET LOST FINISHED FAILED
+    minutes_running: Mapped[float] = mapped_column(Float, default=0.0)
+    silent_minutes: Mapped[float] = mapped_column(Float, default=0.0)
+    busy: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_step: Mapped[str] = mapped_column(Text, default="")  # masked
+    progress: Mapped[str] = mapped_column(String(100), default="")  # "500 / 20000" when the bot logs it
+    processes: Mapped[list] = mapped_column(JSON, default=list)  # e.g. ["IM.exe", "EXCEL.EXE"]
+    points: Mapped[list] = mapped_column(JSON, default=list)  # one per report: at, min, silent, busy, cpu, lines
+    alerts: Mapped[dict] = mapped_column(JSON, default=dict)  # team e-mails sent: limit / quiet / lost
+    incident_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    simulated: Mapped[bool] = mapped_column(Boolean, default=False)
+    first_seen: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
+    last_seen: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    ended_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+
 INCIDENT_STATES = ("DIAGNOSED", "AWAITING_RERUN", "RESOLVED", "FIX_FAILED", "TICKET_REQUESTED", "TICKET_RAISED", "TICKET_RESOLVED",
                    "CLOSED")
 

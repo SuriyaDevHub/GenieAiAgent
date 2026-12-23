@@ -54,3 +54,17 @@ public sealed class OpenTask
     public string Bot { get; set; } = ""; public string Task { get; set; } = ""; public string RunId { get; set; } = "";
     public string Phase { get; set; } = ""; public string Ticket { get; set; } = ""; public string Message { get; set; } = "";
 }
+
+/// <summary>incidents/watch/&lt;run_id&gt;.json – a long run: busy, silent log. Rewritten every report_every_min (FR-26).</summary>
+public sealed record WatchReport(
+    int Schema, string RunId, string Bot, string Task, string BotVersion, string UserId, string Machine, string Mode,
+    string StartedAt, string UtcOffset, string UpdatedAt, string Phase, double MinutesRunning, double SilentMinutes,
+    bool Busy, double CpuSecondsRecent, int Lines, string LastStep, string Progress, IReadOnlyList<string> Processes);
+
+/// <summary>status/dependencies.json → "long_run": limits per bot task, set by L2 in Genie Pulse (FR-25).</summary>
+public sealed class LongRunLimits
+{
+    public int LongAfterMin { get; set; } = 15;
+    public int HangIdleMin { get; set; } = 30;
+    public int ReportEveryMin { get; set; } = 5;
+}

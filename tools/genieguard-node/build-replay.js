@@ -17,13 +17,24 @@ const PACE = { log: 320, s3: 650, pulse: 900, user: 750, guard: 650, bot: 600 };
 
 /** A tiny stand-in for Genie Pulse: answers each upload and each ticket request in the mailbox. */
 class StandInPulse {
-  constructor(g, store, scenario) { Object.assign(this, { g, store, scenario, seen: new Set(), ticket: 200 }); }
+  constructor(g, store, scenario) { Object.assign(this, { g, store, scenario, seen: new Set(), ticket: 200, lr: new Map() }); }
   async tick() {
+    for (const key of await this.store.list("incidents/watch/")) { // long runs: one record per run, L2 only
+      const doc = JSON.parse((await this.store.get(key)).toString());
+      const run_id = doc.run_id;
+      if (!this.lr.has(run_id)) this.lr.set(run_id, { id: this.lr.size + 1, phase: "" });
+      const lr = this.lr.get(run_id);
+      if (doc.phase === "completed" && lr.phase !== "completed") this.g.ev("pulse", `LR-${lr.id} finished`, { kind: "note", run_id,
+        text: "Genie Pulse closes the Long run record as Finished and keeps it, so L2 can answer \"it took 2 hours – is that normal?\". Nothing was sent to the user." });
+      lr.phase = doc.phase;
+    }
     for (const key of await this.store.list("incidents/incoming/")) {
       if (!key.endsWith("meta.json") || this.seen.has(key)) continue;
       this.seen.add(key);
       const run_id = key.split("/")[2];
       const meta = JSON.parse((await this.store.get(key)).toString());
+      if (this.lr.has(run_id)) this.g.ev("pulse", `Failure joined to LR-${this.lr.get(run_id).id}`, { kind: "note", run_id,
+        text: "Same run ID as the long run: the incident is created from the log as usual (L1 answer, rerun, ticket) and keeps the long-run history." });
       const scen = meta.parent_run_id && this.scenario.endsWith("_again") ? this.scenario.replace("_again", "") : this.scenario;
       await this.answer(run_id, { ...ANSWERS[scen], run_id, generated_at: new Date().toISOString(), shadow: false });
     }
@@ -48,7 +59,8 @@ class StandInPulse {
 async function record(scenario, script) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "gg-replay-"));
   const store = new LocalStore(root);
-  const g = new GenieGuard({ store, user: "4529001", machine: "PC-DEMO-01", workDir: path.join(root, "C"), hangSeconds: 2, stepMs: 15, pollMs: 120 });
+  const g = new GenieGuard({ store, user: "4529001", machine: "PC-DEMO-01", workDir: path.join(root, "C"), hangSeconds: 2, stepMs: 15, pollMs: 120,
+    longRunSeconds: 2, reportSeconds: 3, sampleMs: 400 });
   const pulse = new StandInPulse(g, store, scenario);
   const events = [];
   g.on("event", (e) => events.push(e));
@@ -121,6 +133,13 @@ const STORIES = {
     await g.decline(events.find((e) => e.kind === "answer").run_id); await sleep(200);
     return [m1];
   },
+  slowok: async ({ g, until }) => { g.runTask({ scenario: "slowok" }); await until((e) => e.kind === "ok", 60000); return []; },
+  slowfail: async ({ g, until, events, mark }) => {
+    g.runTask({ scenario: "slowfail" }); await until((e) => e.kind === "answer", 60000);
+    const m1 = { at: mark(), id: "rerun", label: "Rerun – it works" };
+    g.rerun(events.find((e) => e.kind === "answer").run_id, "clean"); await until((e) => e.kind === "ok");
+    return [m1];
+  },
   crash: async ({ g, until, events, mark }) => {
     g.runTask({ scenario: "crash" }); await until((e) => e.kind === "answer");
     const rid = events.find((e) => e.kind === "answer").run_id;
@@ -134,7 +153,7 @@ const out = {};
 for (const [k, story] of Object.entries(STORIES)) {
   out[k] = {
     guard: await record(k, story),
-    noguard: await record(k, async ({ g, until }) => { g.runTask({ scenario: k, guard: false }); await until((e) => ["stuck", "ok"].includes(e.kind)); return []; }),
+    noguard: await record(k, async ({ g, until }) => { g.runTask({ scenario: k, guard: false }); await until((e) => ["stuck", "ok"].includes(e.kind), 60000); return []; }),
   };
   console.log("recorded", k);
 }

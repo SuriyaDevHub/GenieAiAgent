@@ -43,7 +43,7 @@ GenieGuard only watches, uploads and shows; every decision is made by Genie Puls
 
 ## Functional requirements
 
-Twenty-five requirements; FR-1 to FR-13, FR-20, FR-21, FR-22 and FR-23 are needed for the pilot.
+Twenty-seven requirements; FR-1 to FR-13, FR-20 to FR-23, FR-25 and FR-26 are needed for the pilot.
 
 ![GenieGuard in every scenario](images/genieguard-scenarios.png)
 
@@ -55,7 +55,7 @@ Every run passes through these five stages; a clean exit stops after stage 2, an
 | FR-2 | Create a unique run ID for every start (allowed characters: letters, digits, `_`, `-`; 8 to 64 long; starts with a letter or digit). A GUID without braces works. | MUST |
 | FR-3 | Record the run details: bot, task, bot version, employee number (Windows/AD login), machine, attended or unattended, start and end time, exit code. | MUST |
 | FR-4 | Treat a run as failed when any of these happen: non-zero exit code; an `[ERROR]` or `[FATAL]` line in the log; the process crashes or is killed; the run hangs (FR-5). | MUST |
-| FR-5 | Detect a hang: no new log line and no exit for a time set per task (default 10 minutes). The window freezing on its own does not count. | MUST |
+| FR-5 | Detect a hang: no new log line **and no CPU or disk activity** of the bot or the programs it started (Excel, the ICON client …) for a time set per task (default 30 minutes). A bot that is still busy is **never** stopped, however long its log is silent (FR-25). The window freezing on its own does not count: Genie bots work on the UI thread, so a busy bot looks frozen too. | MUST |
 | FR-6 | On a hang, stop the bot: attended runs first show a 60-second notice the user can cancel; unattended runs stop at once. Stopping means ending the bot's process tree, never GenieGuard's own. | MUST |
 | FR-7 | On failure, upload the log and run details to the S3 mailbox (interface section) within 30 seconds, including the part of the log written so far when the bot hangs or crashes. | MUST |
 | FR-8 | Track the last step: the most recent step line from the log, and whether a write step (records created or saved in ICON or another system) was reached before the failure. The Genie team supplies the write-step lines per task. | MUST |
@@ -67,6 +67,8 @@ Every run passes through these five stages; a clean exit stops after stage 2, an
 | FR-20 | Fix ready: when the wrapper starts (and at least every 30 minutes while it runs), re-read `status/<run_id>.json` for this user's failed runs of the last 14 days that were not rerun successfully. When `state` is `FIX_READY` (L2 moved the ticket to In Testing or Done), show a notice with the new `title`, `message` and a Rerun button, then rerun and report the outcome as in FR-11 and FR-12. Show each notice once per run. | MUST |
 | FR-21 | Ticket already raised: after the user raises a ticket, keep re-reading `status/<run_id>.json` until `ticket.key` appears and show `ticket.message` ("Ticket raised – GIAT-xx …"). When the answer's `ticket.action` is `add_me` (another user's ticket for the same problem is already open), show `ticket.message` ("Ticket already raised – GIAT-xx …") and an **Add me to GIAT-xx** button instead of Raise ticket; clicking it sends the normal ticket request (FR-10) and Genie Pulse adds the user's employee number to the ticket's Users Affected. The open answer window picks this up by itself (same re-read as FR-20). | MUST |
 | FR-22 | Per task, never blocking: keep open failures per bot **and task** (a bot with several tasks has one per task; an outage applies to every task that uses the system). Starting a task that has an open ticket shows a notice only (`ticket.message`, **Run anyway**, **Check for update**) – never block it, and never block other tasks. **Check for update** re-reads `status/<run_id>.json` of every open failure at once. A clean run of that task is its rerun (outcome `success`); a failed run is uploaded with `parent_run_id` = the open failure. When `ticket.state` is `already_on`, show `ticket.message` with no Raise ticket / Add me button. | MUST |
+| FR-25 | Long runs: when the log has been silent for the long-run time (default 15 minutes) but the bot or its child processes are still using the CPU, the run is a long run – large inputs can take 1–2 hours. Do not stop it and show the user nothing new. Read the limits per bot task from `status/dependencies.json` → `long_run` (`default` plus `tasks["<bot>\|<task>"]`: `long_after_min`, `hang_idle_min`, `report_every_min`) before each start, so L2 can change them without a release. | MUST |
+| FR-26 | Long-run reports: while a run is long, write `incidents/watch/<run_id>.json` (below) every `report_every_min` (default 5 minutes), rewriting the same file. When the run then ends cleanly, write it once more with `phase` = `completed`. When it ends in an error or really hangs, upload `log.txt` + `meta.json` as usual with the **same run ID** – Genie Pulse joins the failure to the long run. Genie Pulse shows long runs to L2 only; they are not errors. | MUST |
 | FR-23 | Pending failures from Genie Pulse: at start-up and just before each task, read `incidents/users/<employee no.>/open.json` (one entry per bot + task: `run_id`, `phase` = `waiting_rerun` / `ticket` / `fix_ready` / `with_support`, `ticket`, `message`). If the task about to start has an entry, show `message` (info only, never block) and treat this run as the rerun of that `run_id`: a clean run → outcome `success` for it; a failure → upload with `parent_run_id` = it. Works even when the PC has no local record (window closed, PC replaced). | MUST |
 | FR-14 | Before starting a task, read the shared status file; when a system the bot uses is down, warn the user and let them choose to wait or run anyway. | SHOULD |
 | FR-15 | Report a clean run that follows a failed one (no error) as an outcome, so Genie Pulse can close the incident. | SHOULD |
@@ -110,14 +112,15 @@ GenieGuard writes three kinds of file and reads two; Genie Pulse does the revers
 | `incidents/status/<run_id>.json` | Genie Pulse | 15–60 s after the upload | The answer to show the user (below) |
 | `incidents/submitted/<run_id>.json` | GenieGuard | User clicks "Raise ticket" | Ticket request (below) |
 | `incidents/outcome/<run_id>.json` | GenieGuard | After a rerun, or when the user declines | Rerun result for the failed run (below) |
+| `incidents/watch/<run_id>.json` | GenieGuard | Every few minutes while a run is long; once more at the end | Long-run report (FR-26, below) – rewritten, not a new file each time |
 | `incidents/users/<employee no.>/open.json` | Genie Pulse | Within about a minute of any change | The user's open failures per bot + task (FR-23) |
 | `status/dependencies.json` | Genie Pulse | On every change | Systems that are down, pilot mode, rerun kill switch |
 
 Rules for every file:
 
 - JSON files are UTF-8, at most 64 KB, and `run_id` inside must match the file or folder name. A file that breaks these rules is rejected and logged by Genie Pulse.
-- Files are written once and never changed; a new attempt uses a new run ID.
-- GenieGuard needs write access to `incidents/incoming/`, `incidents/submitted/`, `incidents/outcome/` and read access to `incidents/status/`, `incidents/users/` and `status/`. Nothing else.
+- Files are written once and never changed (except the long-run report, which is rewritten); a new attempt uses a new run ID.
+- GenieGuard needs write access to `incidents/incoming/`, `incidents/watch/`, `incidents/submitted/`, `incidents/outcome/` and read access to `incidents/status/`, `incidents/users/` and `status/`. Nothing else.
 
 ### meta.json (GenieGuard → Genie Pulse)
 
@@ -185,7 +188,34 @@ The file is named after the **failed** run, not the rerun.
 
 ### status/dependencies.json (Genie Pulse → every GenieGuard)
 
-Read before each task starts (FR-14). Lists each system with `name`, `status` (`OK`, `SUSPECTED`, `OPEN`), `message`, `eta` and `used_by_bots`, plus `pilot_mode` and `kill_switch`.
+Read before each task starts (FR-14). Lists each system with `name`, `status` (`OK`, `SUSPECTED`, `OPEN`), `message`, `eta` and `used_by_bots`, plus `pilot_mode`, `kill_switch` and `long_run` (FR-25):
+
+```json
+"long_run": {
+  "default": { "long_after_min": 15, "hang_idle_min": 30, "report_every_min": 5, "hard_limit_min": 180, "lost_after_min": 15 },
+  "tasks": { "IM|Corporate Actions Load": { "hang_idle_min": 60 } }
+}
+```
+
+### watch/\<run\_id>.json (GenieGuard → Genie Pulse, long runs)
+
+```json
+{
+  "schema": 1, "run_id": "6f1c2a9e4b7d4e0f9a21c3d4e5f60718",
+  "bot": "IM", "task": "DMDS Bond Set-up", "bot_version": "4.2.1", "user_id": "4529001", "machine": "PC-0042",
+  "mode": "attended", "started_at": "2026-12-22T09:02:11+05:30", "utc_offset": "+05:30",
+  "updated_at": "2026-12-22T10:28:40+05:30",
+  "phase": "long_run",
+  "minutes_running": 86.5, "silent_minutes": 33.0, "busy": true, "cpu_seconds_recent": 281.4,
+  "lines": 14, "last_step": "Creating ICON records", "progress": "18000 / 20000",
+  "processes": ["IM", "EXCEL"]
+}
+```
+
+- `phase`: `long_run` (busy), `quiet` (silent and no activity – may be stuck; after `hang_idle_min` it is a hang, FR-5) or `completed` (the final report of a clean run).
+- `busy` / `cpu_seconds_recent`: CPU used by the bot **and its child processes** since the last report.
+- `progress`: from the last `Processed N / total` log line, if the bot writes one (optional; see the log-format document). Empty otherwise.
+- Genie Pulse e-mails the team (never the user) once when a run passes `hard_limit_min`, once when it goes quiet, and once when reports stop for `lost_after_min` (PC off, user logged off).
 
 ## User experience
 
@@ -237,7 +267,7 @@ All settings live in one file shipped with the task download, except credentials
 | Environment prefix | `uat/` | Starts every S3 key; `prod/` in production |
 | Service bucket | (from the Genie server) | Not the bot log bucket |
 | S3 endpoint | (from the Genie server) | Same as the bot uses today |
-| Hang timeout per task | 10 minutes | Some tasks wait on slow systems and need longer |
+| Long-run and hang limits per task | 15 / 30 minutes | Read from `status/dependencies.json` (FR-25); this value is only the fallback |
 | Answer wait before "Email support" | 2 minutes |  |
 | Support email address | Genie support mailbox | Used by "Email support" |
 | Write-step lines per task | "Creating ICON record", "Saving to ICON" | Supplied by the Genie team; the same list is entered in Genie Pulse |
@@ -253,7 +283,7 @@ The requirements say what is needed; these choices are left to the Genie team.
 **For the Genie team to decide and tell Genie Pulse:**
 
 - How the wrapper starts GenieGuard and passes the task, mode and employee number.
-- How hang detection is done (log silence, window response, CPU), as long as FR-5 holds.
+- How hang detection is done, as long as FR-5 and FR-25 hold: log silence alone is not enough, because large inputs keep a bot busy and silent for hours. The reference uses CPU time of the bot's process tree (`Process.TotalProcessorTime` plus `Win32_Process.ParentProcessId` for child processes).
 - How unattended runs are recognised (a wrapper flag, a scheduler setting or something else).
 - Whether the bot is also changed to run its automation off the UI thread. This would stop the frozen window but is not required for GenieGuard.
 - Window technology and layout, within the user-experience rules.
@@ -262,7 +292,7 @@ The requirements say what is needed; these choices are left to the Genie team.
 
 ## Acceptance tests
 
-GenieGuard is accepted for the pilot when these eleven scenarios pass in UAT against Genie Pulse, each checked in the Genie Pulse console.
+GenieGuard is accepted for the pilot when these thirteen scenarios pass in UAT against Genie Pulse, each checked in the Genie Pulse console.
 
 | # | Scenario | Expected result |
 | --- | --- | --- |
@@ -277,6 +307,8 @@ GenieGuard is accepted for the pilot when these eleven scenarios pass in UAT aga
 | 9 | Write step reached before the failure | Warning shown; no automatic rerun |
 | 10 | S3 or Genie Pulse unreachable | Bot unaffected; "Email support" offered; upload sent once the connection is back |
 | 11 | Two different tasks run at once | Two GenieGuards, separate run IDs, no mix-up of logs or answers |
+| 12 | Large input: log silent past the long-run time while the bot is busy, then it completes | Bot not stopped; `watch/<run_id>.json` rewritten every report period; Genie Pulse shows a Long run, then Finished; nothing shown to the user |
+| 13 | Long run that then fails | Same run ID uploaded as usual; the incident links to the Long run record; the user gets the normal answer |
 
 Genie Pulse provides a UAT environment, test accounts and a way to declare test outages and known issues for these tests.
 

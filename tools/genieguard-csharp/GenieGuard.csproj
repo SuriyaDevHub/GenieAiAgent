@@ -9,5 +9,6 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="AWSSDK.S3" Version="3.7.405.4" />
+    <PackageReference Include="System.Management" Version="8.0.0" /> <!-- child processes (Excel, ICON client) on Windows -->
   </ItemGroup>
 </Project>

@@ -1,5 +1,6 @@
 // The demo scenarios – shared by the fake bot (bot.js, Node) and the flow page (browser replay).
-// Each log step is [level, message]; RAW = a stack-trace line; a number = exit code; "HANG" / "CRASH" = how it ends.
+// Each log step is [level, message]; RAW = a stack-trace line; ["BUSY", s] = s seconds of CPU work without logging;
+// a number = exit code; "HANG" / "CRASH" = how it ends.
 export const START = (bot, task) => [
   ["INFO", `${bot} Bot triggered`], ["INFO", "Version : 4.2.1"], ["INFO", `Task : ${task}`],
   ["INFO", "Logging in to ICON"], ["INFO", "ICON login successful"],
@@ -31,6 +32,14 @@ export const SCENARIOS = {
   hang: { label: "Bot hangs (frozen window)", hint: "The case nobody sees today: the bot never ends, so it never uploads its log.",
     steps: [["INFO", "Opening input file Bond_Input.xlsx"], ["INFO", "Processing 3 rows"],
       ["INFO", "Waiting for the ICON confirmation window"], "HANG"] },
+  slowok: { label: "Large file – slow but finishes", hint: "Busy for a long time with no new log line. GenieGuard reports it (L2 can see it) and never stops it.",
+    steps: [["INFO", "Opening input file Bond_Input_Large.xlsx"], ["INFO", "Processing 20000 rows"],
+      ["INFO", "Creating ICON records"], ["BUSY", 16], ["INFO", "Processed 20000 / 20000"], ["INFO", "Bot Run Completed"], 0] },
+  slowfail: { label: "Large file – slow, then fails", hint: "A long run that ends in an error: the same run ID, so the incident keeps the waiting history.",
+    steps: [["INFO", "Opening input file Bond_Input_Large.xlsx"], ["INFO", "Processing 20000 rows"],
+      ["INFO", "Creating ICON records"], ["BUSY", 12],
+      ["ERROR", "System.TimeoutException: The ICON session expired while records were being created."],
+      ["RAW", "   at Genie.IM.BondSetup.IconWriter.SaveBatch(IList`1 rows) in IconWriter.cs:line 311"], 1] },
   crash: { label: "Bot crashes", hint: "The process disappears with no error line.",
     steps: [["INFO", "Opening input file Bond_Input.xlsx"], ["INFO", "Processing 3 rows"], ["INFO", "Saving to ICON"], "CRASH"] },
 };

@@ -42,8 +42,8 @@ class Outcome:
     key: str
     label: str
     note: str
-    end: str  # clean | error | partial | hang
-    needs: str = ""  # "" | system | seconds | error
+    end: str  # clean | error | partial | hang | long | longfail
+    needs: str = ""  # "" | system | seconds | busy | error
 
 
 OUTCOMES = [
@@ -58,6 +58,12 @@ OUTCOMES = [
             "Runs of several users are grouped into one known issue.", "error"),
     Outcome("hang", "Bot hangs", "GenieGuard stops the bot after the chosen seconds of silence (HANG).", "hang",
             "seconds"),
+    Outcome("long-ok", "Large file – slow but finishes",
+            "Busy for the chosen seconds with no new log line. GenieGuard reports a long run (L2 only, Incidents → "
+            "Long runs) and never stops it; the user is not contacted.", "long", "busy"),
+    Outcome("long-fail", "Large file – slow, then fails",
+            "A long run that ends in an error: uploaded with the same run ID, so the incident links to the long run.",
+            "longfail", "busy"),
     Outcome("unknown", "An error no rule knows", "Answered from the knowledge base or by the AI, for L2 to check.",
             "error"),
     Outcome("custom", "My own error", "Type the exception and message; it is written into the log.", "error", "error"),
@@ -130,6 +136,8 @@ def lines_for(outcome: str, bot: str, task: str, *, system: dict | None = None, 
         return _for_bot(start + sc._steps("Building the record for item 1") + [sc.NULL_REF], bot)
     if outcome == "hang":
         return start + sc._steps(f"Waiting for the {task} window")
+    if outcome in ("long-ok", "long-fail"):  # the rest is written by the bot after its busy period (guard.run_bot)
+        return start + sc._steps("Opening input file Input_Large.xlsx", "Processing 20000 rows", "Creating ICON records")
     if outcome == "shared-defect":
         return start + [sc.Line("ERROR", "System.InvalidOperationException: ICON session token expired before login "
                                 "completed", ["at Genie.Common.IconLogin.Login() in IconLogin.cs:line 41",
@@ -883,7 +891,7 @@ class Pc:
             self.lines.append(ln)
 
         def on_hang(left: int) -> None:
-            self.phase, self.countdown = "hang", left
+            self.phase, self.countdown = ("long" if end in ("long", "longfail") else "hang"), left
 
         return g.run_bot(lines, job["task"], self.user, mode, end, on_line=on_line, on_hang=on_hang,
                          bot=job["bot"], hang_s=job.get("hang_s"))
@@ -929,7 +937,10 @@ class Pc:
         mode = "unattended" if job["unattended"] else "attended"
         self._note(f"Started {job['bot']} · {job['task']} – {o.label}")
         run = self._run_bot(job, job["lines"], o.end, mode)
-        if o.end == "clean":
+        if o.end == "long":
+            self._note("Finished after a long run – GenieGuard sent the final report; L2 sees it under Incidents → "
+                       "Long runs (the user was not contacted)")
+        if o.end in ("clean", "long"):
             self.phase = "done"
             if prior:  # the open failure of this task: this run is its rerun
                 g.outcome(prior["run_id"], "success", run["run_id"], 0)

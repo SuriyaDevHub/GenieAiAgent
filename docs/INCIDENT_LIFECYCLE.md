@@ -383,3 +383,30 @@ GenieGuard checks per bot **and task** and never blocks a run: a task with an op
   2. else the last log line's time compared with the S3 upload time (only real zone offsets, within 5 minutes);
   3. else the bot's default zone (Admin → Platform settings → Time zones).
 - Log lines keep the times the PC wrote.
+
+## Long runs – busy, silent, not an error (Dec 2026)
+
+Large inputs can keep a bot busy for 1–2 hours with the same last log line. The window then says *Not Responding*
+(the work runs on the UI thread), and users often think it is stuck. GenieGuard checks the CPU of the bot **and the
+programs it started** (Excel, the ICON client): silent but busy is a **long run** – never stopped; silent and idle for
+30 minutes is a hang.
+
+- **Record, not incident.** A long run is an **LR-n** record under **Incidents → Long runs** (L2 and managers only).
+  It is not an error: no answer, no ticket, no user e-mail, and it does not count in failure figures.
+- **Updated regularly.** GenieGuard rewrites `incidents/watch/<run_id>.json` every 5 minutes; each report adds a point
+  to the record's timeline: running for, log silent for, busy or quiet, last step, progress (when the bot logs
+  `Processed N / total`), processes watched.
+- **Ends one of four ways:**
+  - **Finished** – the final report after a clean end.
+  - **Ended in an error** – the failure is uploaded with the **same run ID**; the normal incident (L1 answer, ticket,
+    rerun …) is created as before, and it links to the long run, whose history shows on the incident page.
+  - **Quiet** – busy has stopped but the log is still silent; after 30 minutes GenieGuard treats it as a hang and
+    uploads it (same run ID, so it also links).
+  - **Lost contact** – no report for 15 minutes beyond the report period (PC off or user logged off).
+- **What L2 tells a user who calls:** the LR-n page starts with a sentence to read out, e.g. "It is working – leave it
+  running. Busy for 1 h 26 min … 18,000 / 20,000". Search by employee number, bot, task or LR-n.
+- **Team e-mails (no user IDs), once per run each:** passed the hard limit (3 h), gone quiet, lost contact.
+- **Limits** (**Long runs → Limits & usual times**, managers): long run after 15 min silent while busy, hung after
+  30 min silent and idle, report every 5 min, hard limit 180 min, lost after 15 min – plus overrides per bot task.
+  They are published to GenieGuard in `status/dependencies.json`, so no GenieGuard release is needed. The tab also
+  shows each task's usual and longest time from finished long runs.

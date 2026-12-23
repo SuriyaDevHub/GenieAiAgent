@@ -50,6 +50,9 @@ class IntegrationWorker:
                 from genie_ai.intake import user_open
 
                 _lc.expire_waiting()
+                from genie_ai import long_runs as _lr
+
+                result["long_runs"] = _lr.check()  # runs that stopped reporting → LOST
                 result["user_open"] = user_open.publish()
                 from genie_ai.notify import events as _ev
 

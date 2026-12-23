@@ -111,12 +111,59 @@ class Guard:
             say("\r  ■ GenieGuard stopped the bot: no log activity for "
                 f"{limit} s (failure type HANG)          ")
             failure_type, exit_code = "HANG", -1
+        elif end in ("long", "longfail"):  # FR-25/26: silent but busy – report it as a long run, never stop it
+            failure_type, exit_code = self._long_run(run_id, log_path, start, bot, task, user, mode, limit, end,
+                                                     on_hang)
         elif end in ("error", "partial"):
             failure_type, exit_code = "ERROR_EXIT", 2 if end == "partial" else 1
         return {"run_id": run_id, "log": log_path.read_bytes(), "bot": bot, "task": task, "user": user, "mode": mode,
                 "failure_type": failure_type, "exit_code": exit_code, "last_step": sc.last_step(lines),
                 "write_step": sc.write_step_reached(lines), "started_at": start.astimezone().isoformat(),
                 "ended_at": datetime.now().astimezone().replace(microsecond=0).isoformat()}
+
+    def _long_run(self, run_id: str, log_path, start: datetime, bot: str, task: str, user: str, mode: str,
+                  busy_s: int, end: str, on_busy=None, every_s: int = 3) -> tuple[str, int]:
+        """The bot works through a large input without logging (its UI thread is busy, so the window says
+        Not Responding). GenieGuard sees the CPU busy, does not stop it, and rewrites incidents/watch/<run_id>.json."""
+        key = f"incidents/watch/{run_id}.json"
+        lines_now = len(log_path.read_text(encoding="utf-8").splitlines())
+        say(f"  … busy, no new log line – GenieGuard reports a long run every {every_s} s (5 min in real life)")
+
+        def report(phase: str, silent_s: float) -> None:
+            doc = {"schema": 1, "run_id": run_id, "bot": bot, "task": task, "bot_version": sc.VERSION, "user_id": user,
+                   "machine": "PC-SIM-01", "mode": mode, "started_at": start.astimezone().isoformat(),
+                   "utc_offset": datetime.now().astimezone().strftime("%z"),
+                   "updated_at": datetime.now().astimezone().replace(microsecond=0).isoformat(), "phase": phase,
+                   "minutes_running": round((datetime.now() - start).total_seconds() / 60, 1),
+                   "silent_minutes": round(silent_s / 60, 1), "busy": True, "cpu_seconds_recent": round(every_s * 0.9, 1),
+                   "lines": lines_now, "last_step": "Creating ICON records",
+                   "progress": "20000 / 20000" if phase == "completed" else "", "processes": [bot, "EXCEL"],
+                   "simulated": True}
+            self.store.put(key, json.dumps(doc, indent=1).encode())
+
+        quiet_from = time.time()
+        for left in range(busy_s, 0, -1):
+            if on_busy:
+                on_busy(left)
+            else:
+                print(f"\r  … busy (CPU in use), log silent – finishes in {left:3d} s ", end="", flush=True)
+            if (busy_s - left) % every_s == 0:
+                report("long_run", time.time() - quiet_from)
+            time.sleep(1)
+        tail = ([sc.Line("INFO", "Processed 20000 / 20000"), sc.Line("INFO", "Bot Run Completed")] if end == "long" else
+                [sc.Line("ERROR", "System.TimeoutException: The ICON session expired while records were being created.",
+                         [f"at Genie.{bot}.IconWriter.SaveBatch(IList`1 rows) in IconWriter.cs:line 311"])])
+        with log_path.open("a", encoding="utf-8") as f:
+            for ln in sc.render(tail, datetime.now().replace(microsecond=0)):
+                f.write(ln + "\n")
+        self.state.add(run_id=run_id, parent=None, scenario="long-run", user=user, task=task, bot=bot, mode="guard",
+                       failed=False, keys=[key])  # the failure (long-fail) is added by upload()
+        if end == "long":
+            report("completed", 0)
+            say(f"\r  ✔ finished after a long run – final report sent ({key[:30]}…)          ")
+            return "", 0
+        say("\r  ■ the long run ended in an error – uploaded with the same run ID          ")
+        return "ERROR_EXIT", 1
 
     # ── GenieGuard → Genie Pulse ────────────────────────────────────────────────────────────────
     def upload(self, run: dict, parent: str | None, scenario: str) -> list[str]:

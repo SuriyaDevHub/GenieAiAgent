@@ -645,6 +645,11 @@ class PcWindow:
             else:
                 tk.Label(self.extra, text="No system is set up for this task (Runbooks → Systems).", bg=PANEL,
                          fg=MUTED).pack(side="left")
+        elif o.needs == "busy":
+            tk.Label(self.extra, text="Busy without logging for (seconds)", bg=PANEL).pack(side="left")
+            self.seconds = ttk.Spinbox(self.extra, from_=5, to=300, width=6)
+            self.seconds.set(20)
+            self.seconds.pack(side="left", padx=8)
         elif o.needs == "seconds":
             tk.Label(self.extra, text="Stop the bot after (seconds of silence)", bg=PANEL).pack(side="left")
             self.seconds = ttk.Spinbox(self.extra, from_=5, to=300, width=6)
@@ -819,6 +824,11 @@ class PcWindow:
         elif p == "hang":
             self.answer.configure(bg=AMBER_BG)
             text(f"No log activity – GenieGuard stops the bot in {snap['countdown']} s", bold=True)
+        elif p == "long":
+            text(f"Busy, no new log line – still working ({snap['countdown']} s to go)", bold=True)
+            text("The bot window says Not Responding, but the PC is busy (CPU), so GenieGuard does not stop it. It "
+                 "reports a long run to Genie Pulse every few seconds (5 minutes in real life): L2 sees it under "
+                 "Incidents → Long runs. Nothing is shown to the user.", MUTED)
         elif p == "waiting":
             text("Checking the problem…", bold=True)
             text("GenieGuard uploaded the failure; Genie Pulse is looking at the log.", MUTED)

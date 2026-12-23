@@ -8,7 +8,8 @@
 //     node server.js --store s3 --bucket <service bucket> [--prefix uat/] [--endpoint https://...] [--region ...]
 //     Credentials: the AWS SDK's usual chain on this PC (AWS_PROFILE, SSO, env). Nothing is stored here.
 //
-// Options: --port 5174  --user 4529001  --hang-seconds 8  --step-ms 500  --real (runs are not marked simulated)
+// Options: --port 5174  --user 4529001  --hang-seconds 8  --long-run-seconds 5  --report-seconds 4  --step-ms 500
+//          --real (runs are not marked simulated)
 import http from "node:http";
 import { promises as fs } from "node:fs";
 import os from "node:os";
@@ -32,7 +33,8 @@ const store = makeStore(opts);
 const guard = new GenieGuard({
   store, user, machine: arg("machine", `DEMO-${os.hostname().slice(0, 12).toUpperCase()}`),
   workDir: path.join(os.tmpdir(), "genieguard-demo", "C", "GenieBot", "Tasks"),
-  hangSeconds: Number(arg("hang-seconds", "8")), stepMs: Number(arg("step-ms", "500")), simulated: !flag("real"),
+  hangSeconds: Number(arg("hang-seconds", "8")), longRunSeconds: Number(arg("long-run-seconds", "5")),
+  reportSeconds: Number(arg("report-seconds", "4")), stepMs: Number(arg("step-ms", "500")), simulated: !flag("real"),
 });
 
 const history = [];
