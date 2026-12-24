@@ -36,7 +36,7 @@ def load_users() -> list[dict]:
         pass
     users = []
     for d in sorted(common.ROOT.glob("452*")):
-        tasks = [{"bot": b.name, "task": t.name} for b in (d / "Tasks").glob("*") for t in b.glob("*") if t.is_dir()]
+        tasks = [{"bot": b.name, "task": t.name} for b in (d / "Bots").glob("*") for t in b.glob("*") if t.is_dir()]
         users.append({"user": d.name, "name": d.name, "tasks": tasks})
     return users
 
@@ -474,8 +474,8 @@ def _task_or_all(c: Controls) -> str:
 
 def story_outage(c: Controls):
     return (lambda: common.arm("*", "*", "api_503"),
-            "The Pricing API is down for everyone.\n1. Start a task as two or three users (one Genie Bot window "
-            "each).\n2. Each GenieGuard shows the same outage answer; the console shows ONE outage and one ticket.\n"
+            "The Pricing API is down for everyone.\n1. As two or three users (one Genie Bot window each): open the "
+            "bot and run a task.\n2. Each GenieGuard shows the same outage answer; the console shows ONE outage and one ticket.\n"
             "3. Click 'System back', then let the users rerun – their incidents resolve.",
             "System back", lambda: common.save_armed([r for r in common.armed() if not r["scenario"].startswith("api_")]))
 
@@ -485,15 +485,17 @@ def story_defect(c: Controls):
     return (lambda: common.arm("*", task, "defect"),
             f"A bot defect in {'every task' if task == '*' else task}.\n1. User 1 runs it and clicks Raise ticket.\n"
             "2. User 2 runs it: 'Ticket already raised – Add me'.\n3. In Jira move the ticket to In Testing: the open "
-            "windows change to 'A fix is ready'.\n4. Click 'Fix released', users click Run the task again.",
+            "windows change to 'A fix is ready'.\n4. Click 'Fix released'; users click Run the task again – the Genie "
+            "Bot window opens: open the bot and pick the task again.",
             "Fix released", lambda: common.arm("*", task, "clean"))
 
 
 def story_user_fix(c: Controls):
     u, task = c.target_user(), _task_or_all(c)
     return (lambda: common.arm(u, task, "file_in_use"),
-            "The user left the input file open.\n1. Start the task: GenieGuard says close the file and rerun.\n"
-            "2. Click 'User closed the file', then Rerun in the GenieGuard window – resolved.",
+            "The user left the input file open.\n1. Open the bot and run the task: GenieGuard says close the file and "
+            "rerun.\n2. Click 'User closed the file', then Rerun in GenieGuard: the Genie Bot window opens – open the "
+            "bot, pick the task again – resolved.",
             "User closed the file", lambda: common.arm(u, task, "clean"))
 
 
@@ -507,8 +509,8 @@ def story_busy_or_stuck(c: Controls):
     def arm_now():
         common.arm(u, tasks[0], "long_run")
         common.arm(u, tasks[1], "frozen", "icon")
-    return (arm_now, f"One user, two tasks at once.\n1. Start {tasks[0]} (large file) and {tasks[1]} (freezes).\n"
-            "2. GenieGuard's strip shows both. The large one is reported as a long run and keeps going; only the "
+    return (arm_now, f"One user, two tasks at once.\n1. Open the bot twice: run {tasks[0]} (large file) in one window and "
+            f"{tasks[1]} (freezes) in the other.\n2. GenieGuard's strip shows both windows. The large one is reported as a long run and keeps going; only the "
             "frozen one is stopped after the hang limit.\n(Lower the limits in Incidents → Long runs → Limits for a "
             "shorter demo.)", "Everything clean", lambda: common.save_armed([]))
 
@@ -516,7 +518,7 @@ def story_busy_or_stuck(c: Controls):
 def story_form(c: Controls):
     u, task = c.target_user(), _task_or_all(c)
     return (lambda: common.arm(u, task, "wrong_selection"),
-            "A task with a form (set it in Users & tasks).\n1. Start it: the bot asks for fund, date… – leave the form "
+            "A task with a form (set it in Users & tasks).\n1. Open the bot and run it: the bot asks for fund, date… – leave the form "
             "open for a minute: GenieGuard shows 'waiting for the user's input', the Run monitor shows Waiting – never "
             "stopped.\n2. Press Run: nothing is found for the selection → answer: check the selection.\n3. Click "
             "'Selection fixed', rerun – resolved. (Cancel on the form = Cancelled, no incident.)",
@@ -528,7 +530,7 @@ STORIES = {
     "System down for several users": story_outage,
     "Bot defect: raise, Add me, fix ready": story_defect,
     "User can fix it (file in use)": story_user_fix,
-    "Two tasks at once: busy vs stuck": story_busy_or_stuck,
+    "Two bot windows: busy vs stuck": story_busy_or_stuck,
 }
 
 

@@ -38,13 +38,20 @@ GenieBot.bat → wrapper (sign in, task menu, download) → GenieGuard (status s
 
 1. Double-click **TestControls.bat** – keep it open beside the Genie Bot windows (it is the presenter's panel).
 2. Double-click **GenieBot.bat** – enter the Genie Pulse address, the key and the employee number, **Sign in**.
-3. Pick a task, **Start task**. The first start downloads the task into `%LOCALAPPDATA%\GenieSim\<employee no.>\Tasks\<bot>\<task>\`.
-4. Arm the next problem in Test controls, start the task again, and watch the bot, GenieGuard and the console.
+3. Pick a **bot** and press **Open bot** – as the real wrapper, it copies the bot's files to its folder
+   (`%LOCALAPPDATA%\GenieSim\<employee no.>\Bots\<bot>\` here; `C:\GenieBot\<bot>` on a real PC) and starts it.
+4. The bot window shows **its own task list**: pick a task and press **Run task**. When it ends the bot goes back to its
+   list – run another task, or **Close** the bot. A bot can be opened twice to run a different task in each window.
+5. Arm the next problem in Test controls, run the task again, and watch the bot, GenieGuard and the console.
 
-**Several tasks at once.** One GenieGuard per signed-in user watches every task they start from the Genie Bot
-window: start a second task while the first runs and both appear in GenieGuard's strip, each watched on its own. A
-frozen task is stopped without touching the other. Starting a task that is already running is refused (the button
-shows *Already running*). The Genie Bot window lists **Running now**.
+**Rerun.** The task is chosen inside the bot, so **Rerun** in GenieGuard's answer window relaunches the Genie Bot
+window with a note ("Run MF Task again: open IM and pick it"). The user's next run of that task, in any window of that
+bot, counts as the rerun.
+
+**Several bots at once.** One GenieGuard per signed-in user watches every bot window they open – of different bots or
+two windows of the same bot. It finds each task run from the new log file the bot writes (the bot and task names are in
+its first lines), so it works for any bot with no setup. A frozen task stops only its own window. The Genie Bot window
+lists **Open bots** and what each is doing; the console shows them under **Run monitor → Live → Bots open**.
 
 **Several users on one PC:** open GenieBot.bat again and sign in as another 452xxxx user – each has its own folder and
 its own GenieGuard. **Start with GenieGuard** off shows today's behaviour: only the bot, its log uploaded at the end,
@@ -65,7 +72,7 @@ and what Genie Pulse should do); right: **Arm**, what is armed now, **Everything
 | Bot defect: raise, Add me, fix ready | Defect for the chosen task | **Fix released** – after moving the Jira ticket to In Testing |
 | User can fix it (file in use) | File in use for the chosen user and task | **User closed the file** – then Rerun |
 | Form task: waiting, wrong selection, cancel | Wrong selection for the chosen form task | **Everything clean** – then leave the form open, and press Cancel once |
-| Two tasks at once: busy vs stuck | Large file on one task, frozen bot on another (one user) | **Everything clean** |
+| Two bot windows: busy vs stuck | Large file in one window, frozen task in the other (one user, same bot opened twice) | **Everything clean** |
 
 **Tasks that ask for input.** Some tasks show a form (drop-downs, a date, text fields) or a list of input files
 before they start, with **Run** and **Cancel**. All values are generic dummy data (Sample Fund A, ACC-0001,

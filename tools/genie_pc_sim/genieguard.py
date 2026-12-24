@@ -1,28 +1,28 @@
 """GenieGuard for the PC simulator – Python standard library only, no .NET needed.
 
-The same flow and the same files as the C# skeleton (tools/genieguard-csharp) and the Node reference, so the demo
-shows what the real GenieGuard will do:
+The flow on a real PC: the wrapper lists the user's BOTS; the user opens one; the bot shows its own task list and the
+user runs a task there, then maybe another, in the same window (a bot may be open twice, a different task in each).
+GenieGuard therefore watches bot WINDOWS, not tasks, and is generic across bots and tasks (FR-29):
 
-* a separate program that starts the bot and watches it from OUTSIDE – its log file and the CPU of its process tree
-  (the bot plus anything it started, e.g. Excel). Silent log + busy CPU = long run (reported, never stopped);
-  silent log + idle = hung (stopped and uploaded). FR-3..FR-5, FR-25.
-* before the start: this user's open failure of the task (the run counts as the rerun) and systems that are down
-  (FR-14, FR-23). On a failure: log.txt first, then meta.json (FR-6..FR-8); then the answer window, always on top,
-  which keeps re-reading the answer (ticket number, "Ticket already raised – Add me", "A fix is ready").
-* it talks to Genie Pulse through the simulator door with the 12-hour key – no S3 keys on the PC.
-
-Every run is reported to the Run monitor (FR-26): incidents/watch/<run_id>.json at the start, every few minutes while
-it runs and at its end – Genie Pulse shows L2 every run live, per bot and per user. The user is never contacted about
-it. A run that passes its task's long-run limit is a long run (busy, not an error).
+* it starts the bot and watches it from OUTSIDE – the CPU of its process tree (the bot plus anything it started, e.g.
+  Excel), whether its windows answer Windows, and the log files it writes. A new log file is a new task run; its first
+  lines name the bot and the task. The run ends at its end line (Bot Run Completed / Partially Completed / Cancelled),
+  or a quiet, idle bot after an [ERROR] (back at its task list), or a hang, or the bot ending mid-task (a crash). A bot
+  sitting at its task list is not a run. How to read a bot's log comes from Genie Pulse (status/dependencies.json →
+  "bots"), with defaults that fit today's bots – no per-bot code here.
+* silent log + busy CPU = long run (reported, never stopped); silent + idle but the window answers = waiting for the
+  user (FR-28); silent + idle + not responding = hung (the bot window is stopped and the run uploaded). FR-3..FR-5, FR-25.
+* when a bot opens: systems that are down and the user's open failures in this bot (FR-14, FR-23). When a run starts:
+  if that task has an open failure, or the user pressed Rerun, the run counts as its rerun (FR-30). On a failure:
+  log.txt first, then meta.json (FR-6..FR-8); then the answer window, always on top, which keeps re-reading the answer.
+  Rerun relaunches the wrapper with a note – the user opens the bot and picks the task again.
+* every run is reported to the Run monitor (FR-26) and the open bot windows to the "Bots open" strip – L2 only; the
+  user is never contacted about it. It talks to Genie Pulse through the simulator door with the 12-hour key.
 
 Nothing here needs admin rights or installs: no services, no registry, no listening ports, no code downloaded; the key
-is kept encrypted for this Windows user (DPAPI); only HTTPS to Genie Pulse; it reads the CPU of its own bot's processes
-with the lowest access right (PROCESS_QUERY_LIMITED_INFORMATION). Its own log: <profile>\\GenieSim\\<emp>\\GenieGuard\\guard.log.
-
-One GenieGuard per signed-in user watches every task that user starts (FR-27): the wrapper starts it once and hands
-it each task as a small request file in %LOCALAPPDATA%\\GenieSim\\<employee no.>\\GenieGuard\\requests\\. Tasks are watched
-independently – their own run ID, log, CPU and limits – so a frozen task is stopped without touching the others. The
-same task twice at the same time is refused.
+is kept encrypted for this Windows user (DPAPI); only HTTPS to Genie Pulse; processes are read with the lowest access
+right (PROCESS_QUERY_LIMITED_INFORMATION); windows and open files are only read (IsHungAppWindow, Restart Manager).
+Its own log: %LOCALAPPDATA%\\GenieSim\\<employee no.>\\GenieGuard\\guard.log.
 """
 
 from __future__ import annotations
@@ -230,9 +230,82 @@ def read_log(path: Path | None) -> str:
     return data.decode("utf-8-sig", "replace")
 
 
-def find_log(folder: Path, started: float) -> Path | None:
-    logs = [f for f in folder.glob("*_Log_*.txt") if f.stat().st_mtime >= started - 2]
-    return max(logs, key=lambda f: f.stat().st_mtime) if logs else None
+# ── generic: how GenieGuard reads ANY bot (defaults; Genie Pulse may override per bot in dependencies.json) ──
+DEFAULT_PROFILE = {
+    "log_glob": "**/*_Log_*.txt",  # where the bot writes a task run's log, relative to the bot's folder
+    "header_lines": 5,  # the bot and task names are in the first few lines
+    "bot_line": r"\]\s*:\s*(.+?)\s+(?:PROD\s+|UAT\s+|DEV\s+)?Bot triggered",
+    "task_line": r"Task\s*:\s*(.+?)\s*;?\s*$",
+    "version_line": r"Version\s*:\s*(?:Ver\.\s*)?([\w.\-]+)",
+    "error_settle_seconds": 15,  # after an [ERROR], a quiet, idle bot is back at its task list: the run has ended
+}
+
+
+def bot_profile(deps: dict, bot: str) -> dict:
+    return {**DEFAULT_PROFILE, **(((deps.get("bots") or {}).get(bot)) or {})}
+
+
+def run_header(log: str, prof: dict) -> tuple[str, str, str]:
+    """(bot, task, version) from the first lines of a task run's log – '' when not there yet."""
+    head = log.splitlines()[: int(prof.get("header_lines", 5))]
+    found = {}
+    for k in ("bot_line", "task_line", "version_line"):
+        try:
+            rx = re.compile(prof[k], re.I)
+        except re.error:
+            rx = re.compile(DEFAULT_PROFILE[k], re.I)
+        found[k] = next((m.group(1).strip() for line in head if (m := rx.search(line.rstrip("\r")))), "")
+    return found["bot_line"], found["task_line"], found["version_line"]
+
+
+if WIN:
+    class _RmUniqueProcess(ctypes.Structure):
+        _fields_ = [("dwProcessId", wintypes.DWORD), ("ProcessStartTime", wintypes.FILETIME)]
+
+    class _RmProcessInfo(ctypes.Structure):
+        _fields_ = [("Process", _RmUniqueProcess), ("strAppName", ctypes.c_wchar * 256),
+                    ("strServiceShortName", ctypes.c_wchar * 64), ("ApplicationType", ctypes.c_int),
+                    ("AppStatus", wintypes.ULONG), ("TSSessionId", wintypes.DWORD), ("bRestartable", wintypes.BOOL)]
+
+
+def log_owner(path: Path, pids: set[int]) -> int | None:
+    """Which of these processes has the log file open – so two windows of the same bot get their own runs.
+    Windows: the Restart Manager API (read-only, no admin rights); Linux: /proc/<pid>/fd. None when nobody holds it
+    open (a bot that opens and closes the file per line) – the caller then decides another way."""
+    if not pids:
+        return None
+    if WIN:
+        try:
+            rm = ctypes.WinDLL("rstrtmgr")
+            sess, key = wintypes.DWORD(), ctypes.create_unicode_buffer(64)
+            if rm.RmStartSession(ctypes.byref(sess), 0, key) != 0:
+                return None
+            try:
+                files = (ctypes.c_wchar_p * 1)(str(path))
+                if rm.RmRegisterResources(sess, 1, files, 0, None, 0, None) != 0:
+                    return None
+                needed, count, reasons = wintypes.UINT(0), wintypes.UINT(16), wintypes.DWORD(0)
+                infos = (_RmProcessInfo * 16)()
+                if rm.RmGetList(sess, ctypes.byref(needed), ctypes.byref(count), infos, ctypes.byref(reasons)) != 0:
+                    return None
+                return next((infos[i].Process.dwProcessId for i in range(count.value)
+                             if infos[i].Process.dwProcessId in pids), None)
+            finally:
+                rm.RmEndSession(sess)
+        except OSError:
+            return None
+    want = str(path.resolve())
+    for pid in pids:
+        try:
+            for fd in Path(f"/proc/{pid}/fd").iterdir():
+                try:
+                    if os.readlink(fd) == want:
+                        return pid
+                except OSError:
+                    continue
+        except OSError:
+            continue
+    return None
 
 
 def classify(exit_code: int | None, hung: bool, log: str) -> str | None:
@@ -264,218 +337,258 @@ def iso(t: float) -> str:
     return datetime.fromtimestamp(t).astimezone().isoformat(timespec="seconds")
 
 
-# ── GenieGuard ─────────────────────────────────────────────────────────────────────────────────────
-class Guard:
-    def __init__(self, ui: Ui, box: Mailbox, a: argparse.Namespace):
-        """a: bot, task, task_dir, mode, user and the optional limit overrides – one Guard per started task."""
-        self.ui, self.box, self.a = ui, box, a
-        self.key = f"{a.bot} · {a.task}"
-        self.user, self.machine = a.user, platform.node() or "TEST-PC"
-        self.folder = Path(a.task_dir)
-        task = common.read_json(self.folder / "task.json", {})
-        self.version = str(task.get("version", ""))
+# ── GenieGuard: one watcher per open bot window ───────────────────────────────────────────────────
+class Run:
+    """One task run inside a bot window: from its new log file to its end line (or error, hang, crash)."""
+
+    def __init__(self, path: Path, bot: str, task: str, version: str, mode: str, started: float):
+        self.id = uuid.uuid4().hex  # FR-2: a GUID without dashes
+        self.path, self.bot, self.task, self.version, self.mode = path, bot, task, version, mode
+        self.started = started
+        self.parent: str | None = None
+        self.trigger = "user"
+        self.size, self.last_grow = 0, started
+        self.long_since: float | None = None
+        self.last_report = started
+        self.waiting = False
+        self.last_wait_check = 0.0
+        self.cpu_since_report = 0.0
+        self.error_seen = False
+
+
+class BotWatch:
+    """FR-27/FR-29: watches ONE bot window from OUTSIDE – its process tree's CPU, its windows, and the log files it
+    writes. The bot shows its own task list; each task run writes a new log file whose first lines name the bot and the
+    task, so GenieGuard needs no knowledge of any bot or task. An idle bot at its task list is not a run."""
+
+    def __init__(self, session: Session, bot: str, folder: Path, mode: str, window: int):
+        self.s, self.ui, self.box = session, session.ui, session.box
+        self.a = session.a
+        self.bot, self.folder, self.mode, self.window = bot, folder, mode, window
+        self.user, self.machine = self.a.user, platform.node() or "TEST-PC"
+        self.key = f"{bot} · window {window}"
+        self.opened = time.time()
+        self.proc: subprocess.Popen | None = None
+        self.run: Run | None = None
+        self.state = "opening"
+        self.ran_any = False
+        self.last_cpu: float | None = None
+        self.last_sample = 0.0
+        self.last_busy = self.opened
+        self.recent_cpu = 0.0
+        self.names: list[str] = []
+        self.deps: dict = {}
+        self.prof = DEFAULT_PROFILE
+
+    # ── helpers ────────────────────────────────────────────────────────────────────────────────────
+    def pids(self) -> set[int]:
+        return {p for p, _ in _tree(self.proc.pid)} if self.proc and self.proc.poll() is None else set()
+
+    def set_state(self, text: str) -> None:
+        self.state = text
+        self.ui.status(self.key, f"{self.run.task} – {text}" if self.run else text)
+        self.s.changed()
+
+    def limits(self, task: str) -> tuple[float, float, float]:
+        """FR-25: limits from Genie Pulse – default, then this bot (key 'bot|*'), then this bot task."""
+        a = self.a
+        if a.hang_seconds:
+            return a.hang_seconds, a.long_run_seconds or 900, a.report_seconds or 300
+        lr = self.deps.get("long_run") or {}
+        t = lr.get("tasks") or {}
+        lim = {"long_after_min": 15, "hang_idle_min": 30, "report_every_min": 5, **(lr.get("default") or {}),
+               **(t.get(f"{self.bot}|*") or {}), **(t.get(f"{self.bot}|{task}") or {})}
+        return lim["hang_idle_min"] * 60, lim["long_after_min"] * 60, lim["report_every_min"] * 60
 
     def bot_cmd(self) -> list[str]:
         py = Path(sys.executable)
         pyw = py.with_name("pythonw.exe") if WIN and py.with_name("pythonw.exe").exists() else py
-        return [str(pyw), str(common.HERE / "bot.py"), "--task-dir", str(self.folder)]
+        return [str(pyw), str(common.HERE / "bot.py"), "--bot-dir", str(self.folder)]
 
-    def run(self, parent: str | None = None, trigger: str = "user") -> None:
-        a, run_id = self.a, uuid.uuid4().hex  # FR-2: a GUID without dashes
-        # FR-23: this user's open failure of this task – this run counts as its rerun (never blocks)
-        open_doc = self.box.get(f"incidents/users/{self.user}/open.json") or {}
-        mine = next((x for x in open_doc.get("tasks", []) if x.get("bot") == a.bot and x.get("task") == a.task), None)
-        if mine and parent is None:
-            self.ui.toast(mine.get("message", ""))
-            parent, trigger = mine.get("run_id"), "next_run"
-        # FR-14: a system this bot uses is down – say so before the start; the user may still run it
-        deps = self.box.get("status/dependencies.json") or {}
-        down = next((d for d in deps.get("dependencies", []) if d.get("status") == "OPEN" and
-                     (not d.get("used_by_bots") or a.bot.lower() in [b.lower() for b in d["used_by_bots"]])), None)
-        if down and a.mode == "attended":
+    # ── open the bot ───────────────────────────────────────────────────────────────────────────────
+    def open(self) -> bool:
+        self.deps = self.box.get("status/dependencies.json") or {}
+        self.prof = bot_profile(self.deps, self.bot)
+        # FR-14: a system this bot uses is down – say so before it opens; the user may still open it
+        down = next((d for d in self.deps.get("dependencies", []) if d.get("status") == "OPEN" and
+                     (not d.get("used_by_bots") or self.bot.lower() in [b.lower() for b in d["used_by_bots"]])), None)
+        if down and self.mode == "attended":
             eta = f" Expected back: {down['eta']}." if down.get("eta") else ""
             if not self.ui.ask_run_anyway(f"{down.get('name')} is not available. {down.get('message', '')}{eta}\n\n"
-                                          "The task will probably fail until it is back. Run it anyway?"):
-                return
-        hang, long_after, report_every = self.limits(deps)
+                                          f"{self.bot} tasks will probably fail until it is back. Open the bot anyway?"):
+                return False
+        # FR-23: this user's open failures in this bot – information only, never blocks
+        mine = [x for x in (self.box.get(f"incidents/users/{self.user}/open.json") or {}).get("tasks", [])
+                if x.get("bot") == self.bot]
+        new = [x for x in mine if (x.get("run_id"), x.get("phase")) not in self.s.told]  # once per session
+        if new and self.mode == "attended":
+            self.s.told.update((x.get("run_id"), x.get("phase")) for x in new)
+            self.ui.toast("\n\n".join(f"{x.get('task')}: {x.get('message', '')}" for x in new))
+        self.proc = subprocess.Popen(self.bot_cmd(), cwd=self.folder,  # noqa: S603 – the bot's own program
+                                     env={**os.environ, "GENIE_GUARD_ON": "1"})
+        glog.info("opened %s (pid %s)", self.key, self.proc.pid)
+        self.set_state("at its task list")
+        return True
 
-        # start the bot exactly as the wrapper does today – the bot itself is unchanged
-        started = time.time()
-        self.ui.status(self.key, "running")
-        common.note_run({"run_id": run_id, "user": self.user, "bot": a.bot, "task": a.task, "result": "running",
-                         "guard": True, "mode": a.mode})
-        self.parent = parent
-        bot = subprocess.Popen(self.bot_cmd(), cwd=self.folder, env={**os.environ, "GENIE_GUARD_RUN": run_id})  # noqa: S603 – the task's own program
-        glog.info("started %s run %s (pid %s)", self.key, run_id[:8], bot.pid)
-        self.report(run_id, started, "started", 0, True, 0, [], "")
-        code, hung, text, long_run = self.watch(bot, started, run_id, hang, long_after, report_every)
-        failure = classify(code, hung, text)
-        glog.info("%s run %s ended: exit %s, %s", self.key, run_id[:8], code, failure or "no failure")
-        end = (("hung" if hung else "failed") if failure else "cancelled" if CANCELLED.search(text)
-               else ("partial" if code == 2 else "completed"))
-        self.report(run_id, started, end, 0, True, 0, [], text)  # FR-26: every run's end, for the Run monitor
-        log = text
-        if parent and end != "cancelled":  # FR-12: report this run against the FAILED run (a cancel proves nothing)
-            self.box.put_json(f"incidents/outcome/{parent}.json", {
-                "run_id": parent, "result": "failed" if failure else "success", "rerun_run_id": run_id,
-                "trigger": trigger, "exit_code": code})
-        common.note_run({"run_id": run_id, "result": failure or {"cancelled": "cancelled", "partial": "partially completed"}.get(end, "completed"),
-                         "counted_as_rerun": bool(parent)})
-        if failure is None:
-            self.ui.status(self.key, "finished – nothing to report")
-            return
-
-        # FR-6..FR-8: log.txt FIRST, then meta.json (its arrival tells Genie Pulse the upload is complete)
-        raw = log.encode("utf-8")[-MAX_LOG:]
-        self.box.put(f"incidents/incoming/{run_id}/log.txt", raw)
-        self.box.put_json(f"incidents/incoming/{run_id}/meta.json", {
-            "run_id": run_id, "parent_run_id": parent, "bot": a.bot, "task": a.task, "bot_version": self.version,
-            "user_id": self.user, "machine": self.machine, "mode": a.mode, "failure_type": failure, "exit_code": code,
-            "last_step": last_step(log), "write_step_reached": "Saving to ICON" in log or "Creating ICON record" in log,
-            "started_at": iso(started), "ended_at": iso(time.time()),
-            "utc_offset": datetime.now().astimezone().strftime("%z")[:3] + ":" + datetime.now().astimezone().strftime("%z")[3:]})
-
-        # FR-9: wait for the answer and show it
-        self.ui.status(self.key, "failed – checking with Genie support")
-        if a.mode == "attended":
-            self.ui.checking(run_id, a.task, True)
-        answer = self.wait_answer(run_id)
-        self.ui.checking(run_id, a.task, False)
-        if answer:
-            common.note_run({"run_id": run_id, "answer": answer.get("title", "")})
-        if answer is None:
-            self.ui.toast("No answer from Genie support yet – your failure is recorded and they can see it.")
-            return
-        if a.mode == "unattended":  # FR-16: no window; a ticket is raised automatically when the answer says so
-            t = answer.get("ticket") or {}
-            if t.get("auto_submit") and not t.get("key"):
-                self.box.put_json(f"incidents/submitted/{run_id}.json",
-                                  {"run_id": run_id, "user_id": self.user, "comments": "Overnight run", "urgency": "normal"})
-            return
-        if answer.get("shadow"):
-            self.ui.toast("Genie support has your failure (shadow mode – no answer is shown yet).")
-            return
-        self.ui.status(self.key, "failed – answer shown")
-        choice = self.ui.show_answer(run_id, a.task, answer, following=False)
-        if choice == "rerun":  # FR-11: same task, NEW run ID, parent_run_id = this run
-            self.run(parent=run_id, trigger="user")
-        elif choice in ("ticket", "add_me"):  # FR-10 / FR-21
-            self.box.put_json(f"incidents/submitted/{run_id}.json",
-                              {"run_id": run_id, "user_id": self.user, "comments": "", "urgency": "normal"})
-            self.ui.show_answer(run_id, a.task, None, following=True)
-        else:  # FR-12: the user did not rerun
-            self.box.put_json(f"incidents/outcome/{run_id}.json",
-                              {"run_id": run_id, "result": "not_rerun", "rerun_run_id": None, "trigger": "user",
-                               "exit_code": None})
-
-    def limits(self, deps: dict) -> tuple[float, float, float]:
-        """FR-25: limits per bot task from Genie Pulse (status/dependencies.json) unless given on the command line."""
-        a = self.a
-        if a.hang_seconds:
-            return a.hang_seconds, a.long_run_seconds or 900, a.report_seconds or 300
-        lr = deps.get("long_run") or {}
-        lim = {"long_after_min": 15, "hang_idle_min": 30, "report_every_min": 5, **(lr.get("default") or {}),
-               **((lr.get("tasks") or {}).get(f"{a.bot}|{a.task}") or {})}
-        return lim["hang_idle_min"] * 60, lim["long_after_min"] * 60, lim["report_every_min"] * 60
-
-    def watch(self, bot: subprocess.Popen, started: float, run_id: str, hang: float, long_after: float,
-              report_every: float) -> tuple[int | None, bool, str, bool]:
-        """FR-3..FR-5, FR-25: watch from OUTSIDE – a frozen bot can't report itself."""
-        startup = max(hang, 180.0)
-        size, last_grow, last_busy = 0, started, started
-        last_cpu: float | None = None
-        last_sample, cpu_since_report = 0.0, 0.0
-        long_since: float | None = None
-        last_report: float | None = None
-        sample_every = min(max(hang / 10, 1), 60)
-        names: list[str] = []
-        log_path: Path | None = None
-        waiting = False  # FR-28: silent and idle, but the window answers (or the log says so) – the user's turn
-        last_wait_check = 0.0
-        while bot.poll() is None:
+    # ── the watch loop ─────────────────────────────────────────────────────────────────────────────
+    def watch(self) -> None:
+        hang0 = self.limits("")[0]
+        startup = max(hang0, 180.0)
+        last_scan = 0.0
+        while self.proc.poll() is None:
             time.sleep(0.5)
             now = time.time()
-            log_path = log_path or find_log(self.folder, started)
-            length = log_path.stat().st_size if log_path and log_path.exists() else 0
-            if length > size:
-                size, last_grow = length, now
-            if now - last_sample >= sample_every:
-                cpu, names = tree_cpu(bot.pid)
-                if last_cpu is not None:
-                    delta = cpu - last_cpu
-                    cpu_since_report += delta
-                    if delta >= 0.05 * (now - last_sample):  # ≥ 5 % of one core: busy
-                        last_busy = now
-                last_cpu, last_sample = cpu, now
-            silent = now - last_grow
-            busy = now - last_busy < sample_every * 2
-            if long_since is None and size > 0 and busy and silent >= long_after:
-                long_since = now  # a long run: report it, never stop it
-                self.ui.status(self.key, "long run – busy, Genie support can see it")
-            if last_report is None:
-                last_report = started
-            idle_for = now - max(last_grow, last_busy)
-            was = waiting
-            if busy or silent < min(hang, 60):
-                waiting = False
-            elif now - last_wait_check >= sample_every:  # checked at most once per CPU sample
-                last_wait_check = now
-                waiting = self.waiting_for_user(bot.pid, log_path)
-            if waiting != was:
-                self.ui.status(self.key, "waiting for the user's input" if waiting else "running")
-                glog.info("%s run %s %s", self.key, run_id[:8], "waits for the user" if waiting else "runs again")
-                last_report = 0.0  # tell Genie Pulse straight away
-            if now - last_report >= report_every:  # FR-26: every run reports every few minutes while it runs
-                last_report = now
-                phase = "waiting" if waiting else ("long_run" if busy else "quiet") if long_since is not None else "running"
-                self.report(run_id, started, phase, silent, busy, cpu_since_report, names, read_log(log_path))
-                cpu_since_report = 0.0
-            limit = hang if size > 0 else startup
-            if silent > limit and idle_for > limit and not waiting:  # silent AND idle AND not answering: really hung
-                self.ui.status(self.key, "stopped responding – stopped by GenieGuard")
-                kill_tree(bot)
-                return None, True, read_log(log_path), long_since is not None
+            r = self.run
+            hang, long_after, report_every = self.limits(r.task) if r else (hang0, 0, 0)
+            sample_every = min(max(hang / 10, 1), 60)
+            if now - self.last_sample >= sample_every:
+                cpu, self.names = tree_cpu(self.proc.pid)
+                if self.last_cpu is not None:
+                    delta = cpu - self.last_cpu
+                    self.recent_cpu = delta
+                    if r:
+                        r.cpu_since_report += delta
+                    if delta >= 0.05 * (now - self.last_sample):  # ≥ 5 % of one core: busy
+                        self.last_busy = now
+                self.last_cpu, self.last_sample = cpu, now
+            busy = now - self.last_busy < sample_every * 2
+            if r is None:
+                if now - last_scan >= 1:
+                    last_scan = now
+                    self.find_run()
+                elif not self.ran_any and now - self.opened > startup and not busy and \
+                        window_responding(self.pids()) is False:  # frozen before any task was picked
+                    self.hung(Run(self.folder / "-", self.bot, "Bot start", "", self.mode, self.opened))
+                    return
+                continue
+            self.watch_run(r, now, busy, hang, long_after, report_every, sample_every)
+            if self.proc.poll() is not None or self.run is None and self.state == "stopped":
+                return
         time.sleep(0.3)  # let the last write land
-        return bot.returncode, False, read_log(log_path or find_log(self.folder, started)), long_since is not None
+        if self.run:  # the bot ended in the middle of a task: a crash
+            code = self.proc.returncode
+            self.end_run(self.run, code if code else -1, False)
+        glog.info("%s closed", self.key)
 
-    def waiting_for_user(self, pid: int, log_path: Path | None) -> bool:
+    def find_run(self) -> None:
+        """A new log file under the bot's folder, written by THIS window, is a new task run (FR-29)."""
+        pattern = str(self.prof.get("log_glob") or DEFAULT_PROFILE["log_glob"])
+        for f in sorted(self.folder.glob(pattern), key=lambda x: x.stat().st_mtime):
+            try:
+                if f.stat().st_mtime < self.opened - 2 or not self.s.claim(f, self):
+                    continue
+            except OSError:
+                continue
+            text = read_log(f)
+            bot, task, version = run_header(text, self.prof)
+            if not task:
+                task = f.parent.name if f.parent != self.folder else "Unknown task"  # the log's folder names the task
+            r = Run(f, bot or self.bot, task, version or str(common.read_json(self.folder / "bot.json", {}).get("version", "")),
+                    self.mode, f.stat().st_mtime if f.stat().st_mtime > self.opened else time.time())
+            self.start_run(r)
+            return
+
+    def start_run(self, r: Run) -> None:
+        # FR-30 / FR-23: the run of a task the user was asked to rerun, or that has an open failure, is its rerun
+        r.parent = self.s.pending.pop((r.bot, r.task), None)
+        if r.parent is None:
+            mine = next((x for x in (self.box.get(f"incidents/users/{self.user}/open.json") or {}).get("tasks", [])
+                         if x.get("bot") == r.bot and x.get("task") == r.task), None)
+            if mine:
+                r.parent, r.trigger = mine.get("run_id"), "next_run"
+        self.run, self.ran_any = r, True
+        common.note_run({"run_id": r.id, "user": self.user, "bot": r.bot, "task": r.task, "result": "running",
+                         "guard": True, "mode": self.mode})
+        glog.info("%s: task %s started, run %s%s", self.key, r.task, r.id[:8],
+                  f" (rerun of {r.parent[:8]})" if r.parent else "")
+        self.set_state("running")
+        self.report(r, "started", 0, True)
+
+    def watch_run(self, r: Run, now: float, busy: bool, hang: float, long_after: float, report_every: float,
+                  sample_every: float) -> None:
+        length = r.path.stat().st_size if r.path.exists() else 0
+        if length > r.size:
+            r.size, r.last_grow = length, now
+            text = read_log(r.path)
+            if COMPLETED.search(text) or CANCELLED.search(text):  # the run's own end line: back at the task list
+                self.end_run(r, None, False, text)
+                return
+            r.error_seen = r.error_seen or any(ERROR_LINE.search(x) for x in text.splitlines())
+        silent = now - r.last_grow
+        settle = float(self.prof.get("error_settle_seconds", 15))
+        if r.error_seen and silent >= settle and not busy:  # error, then the bot went back to its task list
+            self.end_run(r, None, False)
+            return
+        if r.long_since is None and busy and silent >= long_after:
+            r.long_since = now  # a long run: report it, never stop it
+            self.set_state("long run – busy, Genie support can see it")
+        was = r.waiting
+        if busy or silent < min(hang, 60):
+            r.waiting = False
+        elif now - r.last_wait_check >= sample_every:  # FR-28: checked at most once per CPU sample
+            r.last_wait_check = now
+            r.waiting = self.waiting_for_user(r)
+        if r.waiting != was:
+            self.set_state("waiting for the user's input" if r.waiting else "running")
+            r.last_report = 0.0  # tell Genie Pulse straight away
+        if now - r.last_report >= report_every:  # FR-26: every run reports every few minutes while it runs
+            r.last_report = now
+            phase = "waiting" if r.waiting else ("long_run" if busy else "quiet") if r.long_since is not None else "running"
+            self.report(r, phase, silent, busy)
+            r.cpu_since_report = 0.0
+        idle_for = now - max(r.last_grow, self.last_busy)
+        if silent > hang and idle_for > hang and not r.waiting:  # silent AND idle AND not answering: really hung
+            self.hung(r)
+
+    def waiting_for_user(self, r: Run) -> bool:
         """A form is open: the window still answers Windows, or the bot's last line says it waits (FR-28)."""
-        responding = window_responding({p for p, _ in _tree(pid)})
+        responding = window_responding(self.pids())
         if responding is not None:
             return responding
-        tail = read_log(log_path).rstrip().splitlines()[-1:] if log_path else []
+        tail = read_log(r.path).rstrip().splitlines()[-1:]
         return bool(tail and WAITING.search(tail[0]))
 
-    def report(self, run_id: str, started: float, phase: str, silent: float, busy: bool, cpu: float,
-               names: list[str], log: str) -> None:
+    def hung(self, r: Run) -> None:
+        self.run = r
+        self.set_state("stopped responding – stopped by GenieGuard")
+        glog.info("%s: %s hung – stopping the bot", self.key, r.task)
+        kill_tree(self.proc)
+        self.end_run(r, None, True)
+        self.state = "stopped"
+
+    def end_run(self, r: Run, code: int | None, hung: bool, text: str | None = None) -> None:
+        """The run is over; the bot is (usually) back at its task list. Report it and, on a failure, hand it over
+        in its own thread – the window keeps being watched for the next task."""
+        self.run = None
+        text = read_log(r.path) if text is None else text
+        failure = classify(code, hung, text)
+        end = (("hung" if hung else "failed") if failure else "cancelled" if CANCELLED.search(text)
+               else "partial" if re.search(r"Partially Completed", text, re.I) else "completed")
+        glog.info("%s: %s ended (%s), run %s", self.key, r.task, failure or end, r.id[:8])
+        self.state = "at its task list"
+        self.ui.status(self.key, f"{r.task} – {'failed – checking with Genie support' if failure else end}; "
+                                 "back at its task list" if not hung else f"{r.task} – stopped (hung)")
+        self.s.changed()
+        threading.Thread(target=self.s.after_run, args=(self, r, failure, end, code, text), daemon=True,
+                         name=f"after {r.id[:8]}").start()
+
+    def report(self, r: Run, phase: str, silent: float, busy: bool, log: str | None = None) -> None:
         """FR-26: incidents/watch/<run_id>.json, rewritten at each report – L2 sees it on the Run monitor; the user is
         not contacted. A report that can't be sent is skipped (the next one replaces it); it never stops the watch."""
         now = time.time()
+        log = read_log(r.path) if log is None else log
         try:
-            self._report(run_id, started, phase, silent, busy, cpu, names, log, now)
+            self.box.put_json(f"incidents/watch/{r.id}.json", {
+                "parent_run_id": r.parent or "",
+                "schema": 1, "run_id": r.id, "bot": r.bot, "task": r.task, "bot_version": r.version,
+                "user_id": self.user, "machine": self.machine, "mode": r.mode, "started_at": iso(r.started),
+                "utc_offset": datetime.now().astimezone().isoformat()[-6:], "updated_at": iso(now), "phase": phase,
+                "minutes_running": round((now - r.started) / 60, 1), "silent_minutes": round(silent / 60, 1),
+                "busy": busy, "cpu_seconds_recent": round(r.cpu_since_report, 1),
+                "lines": len([x for x in log.splitlines() if x.strip()]), "last_step": last_step(log),
+                "progress": progress(log), "processes": self.names})
         except Exception as e:  # noqa: BLE001
-            glog.warning("report %s for %s not sent: %s", phase, run_id[:8], e)
-
-    def _report(self, run_id: str, started: float, phase: str, silent: float, busy: bool, cpu: float,
-                names: list[str], log: str, now: float) -> None:
-        a = self.a
-        self.box.put_json(f"incidents/watch/{run_id}.json", {
-            "parent_run_id": getattr(self, "parent", None) or "",
-            "schema": 1, "run_id": run_id, "bot": a.bot, "task": a.task, "bot_version": self.version,
-            "user_id": self.user, "machine": self.machine, "mode": a.mode, "started_at": iso(started),
-            "utc_offset": datetime.now().astimezone().isoformat()[-6:], "updated_at": iso(now), "phase": phase,
-            "minutes_running": round((now - started) / 60, 1), "silent_minutes": round(silent / 60, 1), "busy": busy,
-            "cpu_seconds_recent": round(cpu, 1), "lines": len([x for x in log.splitlines() if x.strip()]),
-            "last_step": last_step(log), "progress": progress(log), "processes": names})
-
-    def wait_answer(self, run_id: str) -> dict | None:
-        until = time.time() + 120
-        while time.time() < until:
-            doc = self.box.get(f"incidents/status/{run_id}.json")
-            if doc:
-                return doc
-            time.sleep(3)
-        return None
+            glog.warning("report %s for %s not sent: %s", phase, r.id[:8], e)
 
 
 # ── the windows (Tk runs on the main thread; GenieGuard's work runs in a background thread) ──────────
@@ -500,7 +613,7 @@ class Ui:
         self.lines.pack(fill="x")
         self.rows: dict[str, tk.Label] = {}
         self.state: dict[str, str] = {}
-        self.idle = tk.Label(self.lines, text="Waiting for a task…", anchor="w", width=48, font=("Segoe UI", 9))
+        self.idle = tk.Label(self.lines, text="Waiting for a bot to open…", anchor="w", width=48, font=("Segoe UI", 9))
         self.idle.pack(fill="x")
         self.checking_wins: dict[str, tk.Toplevel] = {}
         self.windows = 0
@@ -539,8 +652,21 @@ class Ui:
             if row is None:
                 row = self.rows[key] = tk.Label(self.lines, anchor="w", width=48, font=("Segoe UI", 9))
                 row.pack(fill="x")
-            row.config(text=f"{key} – {text}", fg="#a4262c" if "failed" in text or "stopped" in text else
+            row.config(text=f"{key}: {text}", fg="#a4262c" if "failed" in text or "stopped" in text else
                        "#9a6700" if "long run" in text else "#1b1b1b")
+            self._place()
+        self.calls.put(go)
+
+    def gone(self, key: str) -> None:
+        """The bot window was closed: its line goes."""
+        self.state.pop(key, None)
+
+        def go():
+            row = self.rows.pop(key, None)
+            if row is not None:
+                row.destroy()
+            if not self.rows:
+                self.idle.pack(fill="x")
             self._place()
         self.calls.put(go)
 
@@ -677,19 +803,26 @@ class AnswerWindow:
 
 
 class Session:
-    """FR-27: one GenieGuard per signed-in user. Picks up the wrapper's start requests and watches each task in its
-    own thread; refuses a task that is already running; tells the wrapper what is running (running.json)."""
+    """FR-27: one GenieGuard per signed-in user. Picks up the wrapper's 'open bot' requests and watches each bot window
+    in its own thread; tells the wrapper (running.json) and Genie Pulse (the Bots open strip) what is open."""
 
     def __init__(self, ui: Ui, box: Mailbox, a: argparse.Namespace):
         self.ui, self.box, self.a = ui, box, a
         self.dir = common.guard_dir(a.user)
         (self.dir / "requests").mkdir(parents=True, exist_ok=True)
-        self.running: dict[str, dict] = {}
-        self.lock = threading.Lock()
+        self.watches: list[BotWatch] = []
+        self.claimed: set[str] = set()
+        self.pending: dict[tuple[str, str], str] = {}  # (bot, task) → the failed run the user was asked to rerun
+        self.told: set[tuple] = set()  # open failures already shown in this session
+        self.lock = threading.RLock()
         self.last_busy = time.time()
+        self.dirty, self.last_sent = True, 0.0
+
+    def changed(self) -> None:
+        self.dirty = True
 
     def loop(self) -> None:
-        """Never ends on an error (one bad file or a busy file on Windows must not stop new tasks being picked up)."""
+        """Never ends on an error (one bad file or a busy file on Windows must not stop new bots being picked up)."""
         while True:
             try:
                 if self.tick():
@@ -698,8 +831,13 @@ class Session:
                 glog.exception("session loop")
             time.sleep(1)
 
+    def open_bots(self) -> list[dict]:
+        with self.lock:
+            return [{"window": w.window, "bot": w.bot, "task": w.run.task if w.run else "", "state": w.state,
+                     "since": w.opened, "mode": w.mode} for w in self.watches]
+
     def tick(self) -> bool:
-        """One pass; True when GenieGuard should close: signed out, or nothing to watch for idle_minutes (default 1)."""
+        """One pass; True when GenieGuard should close: signed out, or no bot open for idle_minutes (default 1)."""
         common.write_json(self.dir / "alive.json", {"at": time.time(), "pid": os.getpid()})
         for req in sorted((self.dir / "requests").glob("*.json")):
             doc = common.read_json(req, None)
@@ -709,15 +847,18 @@ class Session:
                 continue  # the wrapper is still writing it: next pass
             if doc:
                 self.start(doc)
+        bots = self.open_bots()
+        common.write_json(self.dir / "running.json", {"runs": bots})
+        if self.dirty or time.time() - self.last_sent > 120:
+            self.send_sessions(bots)
         with self.lock:
-            common.write_json(self.dir / "running.json", {"runs": [
-                {**r, "state": self.ui.state.get(k, "starting")} for k, r in self.running.items()]})
-            if self.running:
+            if self.watches:
                 self.last_busy = time.time()
-            idle = not self.running and time.time() - self.last_busy > self.a.idle_minutes * 60
+            idle = not self.watches and time.time() - self.last_busy > self.a.idle_minutes * 60
         stop = self.dir / "stop"
         if stop.exists() or idle:
-            glog.info("closing: %s", "signed out" if stop.exists() else "nothing to watch")
+            glog.info("closing: %s", "signed out" if stop.exists() else "no bot open")
+            self.send_sessions([])
             stop.unlink(missing_ok=True)
             (self.dir / "alive.json").unlink(missing_ok=True)
             (self.dir / "running.json").unlink(missing_ok=True)
@@ -725,37 +866,137 @@ class Session:
             return True
         return False
 
-    def start(self, doc: dict) -> None:
-        key = f"{doc['bot']} · {doc['task']}"
+    def send_sessions(self, bots: list[dict]) -> None:
+        """incidents/sessions/<user>.json – the bots this user has open right now, for L2's 'Bots open' strip."""
+        self.dirty, self.last_sent = False, time.time()
+        try:
+            self.box.put_json(f"incidents/sessions/{self.a.user}.json", {
+                "user_id": self.a.user, "updated_at": iso(time.time()), "machine": platform.node() or "TEST-PC",
+                "bots": [{**b, "since": iso(b["since"])} for b in bots]})
+        except Exception as e:  # noqa: BLE001 – the strip is nice to have; it never affects the bots
+            glog.warning("sessions not sent: %s", e)
+
+    def claim(self, path: Path, w: BotWatch) -> bool:
+        """A new log file belongs to exactly one bot window: the one that has it open, else the only free window of
+        that bot (no task running), else the free window that used the CPU most just now."""
+        k = str(path)
         with self.lock:
-            if key in self.running:  # the same task twice at the same time – as the real wrapper refuses it
-                self.ui.toast(f"{doc['task']} is already running. Wait for it to finish before starting it again.")
-                return
-            self.running[key] = {"bot": doc["bot"], "task": doc["task"], "mode": doc.get("mode", "attended"),
-                                 "since": time.time()}
-        a = argparse.Namespace(bot=doc["bot"], task=doc["task"], task_dir=doc["task_dir"],
-                               mode=doc.get("mode", "attended"), user=self.a.user, hang_seconds=self.a.hang_seconds,
-                               long_run_seconds=self.a.long_run_seconds, report_seconds=self.a.report_seconds)
+            if k in self.claimed:
+                return False
+            peers = [x for x in self.watches if x.folder == w.folder and x.proc and x.proc.poll() is None]
+            owner = log_owner(path, {p for x in peers for p in x.pids()})
+            if owner is not None:
+                if owner not in w.pids():
+                    return False
+            else:
+                free = [x for x in peers if x.run is None]
+                if w not in free or w is not max(free, key=lambda x: (x.recent_cpu, -x.opened)):
+                    return False
+            self.claimed.add(k)
+            return True
+
+    def start(self, doc: dict) -> None:
+        bot = str(doc.get("bot", ""))
+        with self.lock:
+            n = 1 + max((x.window for x in self.watches if x.bot == bot), default=0)
+            w = BotWatch(self, bot, Path(doc["bot_dir"]), doc.get("mode", "attended"), n)
+            self.watches.append(w)
 
         def work():
             try:
-                Guard(self.ui, self.box, a).run()
+                if w.open():
+                    w.watch()
             except common.PulseError as e:
-                self.ui.status(key, "could not reach Genie Pulse")
+                self.ui.status(w.key, "could not reach Genie Pulse")
                 self.ui.toast(f"GenieGuard could not reach Genie Pulse:\n{e}")
-            except Exception as e:  # noqa: BLE001 – one task's problem never stops the others
-                glog.exception("task %s", key)
-                self.ui.status(key, f"GenieGuard error: {type(e).__name__}")
+            except Exception as e:  # noqa: BLE001 – one bot's problem never stops the others
+                glog.exception("bot %s", w.key)
+                self.ui.status(w.key, f"GenieGuard error: {type(e).__name__}")
             finally:
                 with self.lock:
-                    self.running.pop(key, None)
-        threading.Thread(target=work, daemon=True, name=key).start()
+                    self.watches.remove(w)
+                self.ui.gone(w.key)
+                self.changed()
+        threading.Thread(target=work, daemon=True, name=w.key).start()
 
+    # ── after a run: report, rerun result, upload, answer ─────────────────────────────────────────
+    def after_run(self, w: BotWatch, r: Run, failure: str | None, end: str, code: int | None, text: str) -> None:
+        try:
+            self._after_run(w, r, failure, end, code, text)
+        except Exception:  # noqa: BLE001
+            glog.exception("after run %s", r.id[:8])
 
-def request_start(user: str, bot: str, task: str, task_dir: str, mode: str) -> None:
-    """Used by the wrapper: hand a task to the user's GenieGuard."""
-    common.write_json(common.guard_dir(user) / "requests" / f"{time.time_ns()}.json",
-                      {"bot": bot, "task": task, "task_dir": task_dir, "mode": mode})
+    def _after_run(self, w: BotWatch, r: Run, failure: str | None, end: str, code: int | None, text: str) -> None:
+        w.report(r, end, 0, False, text)  # FR-26: every run's end, for the Run monitor
+        if r.parent and end != "cancelled":  # FR-12: report this run against the FAILED run (a cancel proves nothing)
+            self.box.put_json(f"incidents/outcome/{r.parent}.json", {
+                "run_id": r.parent, "result": "failed" if failure else "success", "rerun_run_id": r.id,
+                "trigger": r.trigger, "exit_code": code})
+        common.note_run({"run_id": r.id, "result": failure or {"cancelled": "cancelled", "partial": "partially completed"}.get(end, "completed"),
+                         "counted_as_rerun": bool(r.parent)})
+        if failure is None:
+            return
+        # FR-6..FR-8: log.txt FIRST, then meta.json (its arrival tells Genie Pulse the upload is complete)
+        self.box.put(f"incidents/incoming/{r.id}/log.txt", text.encode("utf-8")[-MAX_LOG:])
+        off = datetime.now().astimezone().strftime("%z")
+        self.box.put_json(f"incidents/incoming/{r.id}/meta.json", {
+            "run_id": r.id, "parent_run_id": r.parent, "bot": r.bot, "task": r.task, "bot_version": r.version,
+            "user_id": self.a.user, "machine": w.machine, "mode": r.mode, "failure_type": failure, "exit_code": code,
+            "last_step": last_step(text), "write_step_reached": "Saving to ICON" in text or "Creating ICON record" in text,
+            "started_at": iso(r.started), "ended_at": iso(time.time()), "utc_offset": off[:3] + ":" + off[3:]})
+        # FR-9: wait for the answer and show it
+        if r.mode == "attended":
+            self.ui.checking(r.id, r.task, True)
+        answer = w_answer = self.wait_answer(r.id)
+        self.ui.checking(r.id, r.task, False)
+        if answer:
+            common.note_run({"run_id": r.id, "answer": answer.get("title", "")})
+        if answer is None:
+            self.ui.toast("No answer from Genie support yet – your failure is recorded and they can see it.")
+            return
+        if r.mode == "unattended":  # FR-16: no window; a ticket is raised automatically when the answer says so
+            t = answer.get("ticket") or {}
+            if t.get("auto_submit") and not t.get("key"):
+                self.box.put_json(f"incidents/submitted/{r.id}.json",
+                                  {"run_id": r.id, "user_id": self.a.user, "comments": "Overnight run", "urgency": "normal"})
+            return
+        if answer.get("shadow"):
+            self.ui.toast("Genie support has your failure (shadow mode – no answer is shown yet).")
+            return
+        choice = self.ui.show_answer(r.id, f"{r.bot} · {r.task}", w_answer, following=False)
+        if choice == "rerun":  # FR-30: the user picks the task again – relaunch the wrapper; the next run is linked
+            self.ask_rerun(r)
+        elif choice in ("ticket", "add_me"):  # FR-10 / FR-21
+            self.box.put_json(f"incidents/submitted/{r.id}.json",
+                              {"run_id": r.id, "user_id": self.a.user, "comments": "", "urgency": "normal"})
+            self.ui.show_answer(r.id, f"{r.bot} · {r.task}", None, following=True)
+        else:  # FR-12: the user did not rerun (the failure stays open; a later run of the task still counts)
+            self.box.put_json(f"incidents/outcome/{r.id}.json",
+                              {"run_id": r.id, "result": "not_rerun", "rerun_run_id": None, "trigger": "user",
+                               "exit_code": None})
+
+    def ask_rerun(self, r: Run) -> None:
+        """The task is chosen inside the bot, so GenieGuard can't start it: it relaunches the wrapper with a note
+        ('open the bot and pick the task again') and treats the user's next run of that task as the rerun."""
+        with self.lock:
+            self.pending[(r.bot, r.task)] = r.id
+        common.write_json(common.rerun_note(self.a.user), {"bot": r.bot, "task": r.task, "run_id": r.id,
+                                                           "at": time.time()})
+        if time.time() - float(common.read_json(self.dir / "wrapper.json", {}).get("at", 0)) > 6:
+            py = Path(sys.executable)
+            pyw = py.with_name("pythonw.exe") if WIN and py.with_name("pythonw.exe").exists() else py
+            subprocess.Popen([str(pyw), str(common.HERE / "wrapper.py"), "--user", self.a.user],  # noqa: S603
+                             cwd=common.HERE, env=os.environ.copy())
+        glog.info("rerun of %s · %s asked – wrapper relaunched", r.bot, r.task)
+
+    def wait_answer(self, run_id: str) -> dict | None:
+        until = time.time() + 120
+        while time.time() < until:
+            doc = self.box.get(f"incidents/status/{run_id}.json")
+            if doc:
+                return doc
+            time.sleep(3)
+        return None
 
 
 def main() -> None:

@@ -6,13 +6,18 @@ viewers see counts. Records are kept RETENTION_DAYS (90) days.
 
 from __future__ import annotations
 
+import json
+import logging
 from datetime import UTC, timedelta
 
 from sqlalchemy import or_, select
 
+from genie_ai.config import get_settings
 from genie_ai.db import Incident, LongRun, Run, session_scope, utcnow
 from genie_ai.intake.user_open import OPEN_STATES
 from genie_ai.long_runs import ACTIVE, _dur, limits, limits_for, usual_minutes
+
+log = logging.getLogger(__name__)
 
 RESULTS = ("completed", "partial", "cancelled", "failed", "hung", "lost")
 _FROM_STATE = {"FINISHED": "completed", "FAILED": "failed", "LOST": "lost"}  # rows from before the Run monitor
@@ -69,7 +74,61 @@ def live(show_user: bool) -> dict:
         for r in rows:
             r["open_incident"] = open_by.get((r["user_id"], r["bot"], r["task"] or ""))
     counts = {st: sum(1 for r in rows if r["state"] == st) for st in ACTIVE}
-    return {"items": rows, "counts": counts, "limits": limits()["default"]}
+    return {"items": rows, "counts": counts, "limits": limits()["default"], "bots_open": bots_open(show_user)}
+
+
+_OPEN_CACHE: dict = {"at": 0.0, "docs": []}
+
+
+def _session_docs() -> list[dict]:
+    """incidents/sessions/<user>.json – what each GenieGuard says is open on its PC (rewritten on every change and
+    every 2 minutes; empty when GenieGuard closes). Read at most every 15 s; older than 10 minutes = gone."""
+    import time
+
+    if time.time() - _OPEN_CACHE["at"] < 15:
+        return _OPEN_CACHE["docs"]
+    from genie_ai.connectors.storage import get_store
+
+    docs: list[dict] = []
+    try:
+        store = get_store(get_settings())
+        fresh = utcnow() - timedelta(minutes=10)
+        for o in store.list("incidents/sessions/")[:500]:
+            mod = o.modified if o.modified.tzinfo else o.modified.replace(tzinfo=UTC)
+            if not o.key.endswith(".json") or mod < fresh or o.size > 65536:
+                continue
+            try:
+                d = json.loads(store.get(o.key))
+            except (ValueError, OSError):
+                continue
+            if isinstance(d, dict) and isinstance(d.get("bots"), list):
+                docs.append(d)
+    except Exception as e:  # noqa: BLE001 – the strip is extra; Live works without it
+        log.warning("bots open not read: %s", type(e).__name__)
+    _OPEN_CACHE.update(at=time.time(), docs=docs)
+    return docs
+
+
+def bots_open(show_user: bool) -> dict:
+    """Bot windows open on users' PCs: idle at their task list or running a task. L2: one row per window with the
+    user; viewers: counts per bot only."""
+    rows = []
+    for d in _session_docs():
+        for b in d["bots"][:20]:
+            if not isinstance(b, dict):
+                continue
+            rows.append({"bot": str(b.get("bot", ""))[:80], "task": str(b.get("task", ""))[:120],
+                         "window": b.get("window"), "state": str(b.get("state", ""))[:80],
+                         "since": str(b.get("since", ""))[:40], "user_id": str(d.get("user_id", ""))[:20]})
+    per_bot: dict[str, dict] = {}
+    for r in rows:
+        x = per_bot.setdefault(r["bot"], {"bot": r["bot"], "open": 0, "idle": 0})
+        x["open"] += 1
+        x["idle"] += 0 if r["task"] else 1
+    if not show_user:
+        return {"per_bot": sorted(per_bot.values(), key=lambda x: -x["open"]), "windows": []}
+    return {"per_bot": sorted(per_bot.values(), key=lambda x: -x["open"]),
+            "windows": sorted(rows, key=lambda r: (r["bot"], r["user_id"], r["window"] or 0))}
 
 
 def _stats(rows: list[LongRun]) -> dict:

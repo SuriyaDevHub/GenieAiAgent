@@ -38,6 +38,7 @@ WRITE = [
     (re.compile(rf"^incidents/submitted/({RUN})\.json$"), "submitted"),
     (re.compile(rf"^incidents/outcome/({RUN})\.json$"), "outcome"),
     (re.compile(rf"^incidents/watch/({RUN})\.json$"), "watch"),
+    (re.compile(r"^incidents/sessions/(452\d{4})\.json$"), "session"),  # the bots this user has open (L2's strip)
 ]
 READ = [
     re.compile(rf"^incidents/status/{RUN}\.json$"),
@@ -174,6 +175,8 @@ def put(key: str, body: bytes) -> str:
         user = str(doc.get("user_id", ""))
         if kind in ("meta", "watch", "submitted") and not USER_RE.match(user):
             raise SimPcError("the PC simulator only takes test users 452xxxx")
+        if kind == "session" and user != run_id:
+            raise SimPcError(f"{key}: user_id inside does not match the file name")
         if kind in ("meta", "watch"):
             doc["simulated"] = True  # never a real run, never proof that a fix works
         body = json.dumps(doc).encode()

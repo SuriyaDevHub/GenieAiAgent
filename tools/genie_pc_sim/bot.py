@@ -1,11 +1,14 @@
-"""A fake Genie bot: its own process and window, doing its work on the UI thread like the real WinForms bots.
+"""A fake Genie bot: one window per bot, with its own task list – like the real WinForms bots.
 
-Started by GenieGuard (or by the wrapper when GenieGuard is off) with --task-dir. It reads task.json and the input file
-in that folder, writes its log there line by line in the real format and – at the end of the run, as today – uploads
-its log to the simulator's BOT_LOG folder in Genie Pulse.
+The wrapper copies the bot's files to its folder and starts it (through GenieGuard, or directly when GenieGuard is off)
+with --bot-dir. The window lists the user's tasks for this bot; the user picks one and presses Run task. Each task run
+writes its OWN log file in <bot folder>\\<task>\\, line by line in the real format (bot and task name in the first
+lines), and at its end uploads that log to the simulator's BOT_LOG folder, as today. Then the bot goes back to its task
+list: the user can run another task, or close the bot. A user may open the same bot twice and run a different task in
+each window.
 
-What the run runs into is the scenario armed for this user and task in Test controls (common.SCENARIOS). The window
-shows only what a real user would see – never the scenario's name.
+What a run runs into is the scenario armed for this user and task in Test controls (common.SCENARIOS). The window shows
+only what a real user would see – never the scenario's name.
 """
 
 from __future__ import annotations
@@ -34,35 +37,96 @@ class BotError(Exception):
 class Bot:
     def __init__(self, folder: Path):
         self.folder = folder
-        self.cfg = json.loads((folder / "task.json").read_text("utf-8"))
-        sc = common.scenario_for(self.cfg["user"], self.cfg["bot"], self.cfg["task"])
-        self.scenario, self.freeze_step = sc["scenario"], sc.get("step") or "icon"
-        self.bot, self.task, self.user = self.cfg["bot"], self.cfg["task"], self.cfg["user"]
+        self.info = json.loads((folder / "bot.json").read_text("utf-8"))
+        self.bot, self.user, self.mode = self.info["bot"], self.info["user"], self.info.get("mode", "attended")
+        self.tasks = list(self.info.get("tasks", []))
         self.ns = "".join(ch for ch in self.bot if ch.isalnum()) or "Bot"
-        self.started = datetime.now()
-        self.log_path = folder / common.log_name(self.user, self.started)
-        self.log = self.log_path.open("w", encoding="utf-8")
-        self.warnings = 0
-        self.code = 0
-        self.profile = common.task_profile(self.bot, self.task)
-        self.chosen: dict[str, str] = {}
+        self.running = False
+        self.done = 0
+        self.log = None
 
         self.root = tk.Tk()
-        self.root.title(f"{self.bot} Bot – {self.task}")
-        self.root.geometry("560x300" if self.profile["type"] == "batch" else "560x480")
-        self.root.protocol("WM_DELETE_WINDOW", lambda: None)  # like the real bots: it closes itself when done
+        self.root.title(f"{self.bot} Bot")
+        self.root.geometry("600x600")
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
         tk.Label(self.root, text=f"{self.bot} Bot", font=("Segoe UI", 15, "bold")).pack(anchor="w", padx=16, pady=(14, 0))
-        tk.Label(self.root, text=f"Task: {self.task}   ·   User: {self.user}   ·   {self.cfg.get('mode', 'attended')}",
+        tk.Label(self.root, text=f"User: {self.user}   ·   Version {self.info.get('version', '4.2.1')}   ·   {self.mode}",
                  fg="#555").pack(anchor="w", padx=16)
-        self.status = tk.Label(self.root, text="Starting…", font=("Segoe UI", 11), anchor="w")
-        self.status.pack(fill="x", padx=16, pady=(18, 6))
+        top = tk.Frame(self.root)
+        top.pack(fill="x", padx=16, pady=(12, 0))
+        tk.Label(top, text="Tasks", font=("Segoe UI", 10, "bold")).pack(anchor="w")
+        self.list = tk.Listbox(top, height=min(6, max(3, len(self.tasks))), exportselection=False, width=50)
+        for t in self.tasks:
+            self.list.insert("end", t)
+        if self.tasks:
+            self.list.selection_set(0)
+        self.list.pack(anchor="w", fill="x")
+        self.list.bind("<Double-Button-1>", lambda _e: self.run_task())
+        row = tk.Frame(top)
+        row.pack(fill="x", pady=6)
+        self.run_btn = ttk.Button(row, text="Run task", command=self.run_task)
+        self.run_btn.pack(side="left")
+        self.close_btn = ttk.Button(row, text="Close", command=self.close)
+        self.close_btn.pack(side="left", padx=8)
+        self.status = tk.Label(self.root, text="Pick a task and press Run task." if self.tasks else
+                               "No tasks are allocated to you for this bot.", font=("Segoe UI", 11), anchor="w")
+        self.status.pack(fill="x", padx=16, pady=(10, 6))
         self.bar = ttk.Progressbar(self.root, mode="determinate", maximum=100)
         self.bar.pack(fill="x", padx=16)
         self.detail = tk.Label(self.root, text="", fg="#555", anchor="w")
         self.detail.pack(fill="x", padx=16, pady=6)
         self.ask = tk.Frame(self.root)  # the task's own input form, when it has one
         self.ask.pack(fill="both", expand=True, padx=16)
-        self.root.after(400, self.run)
+        # automated checks only: tasks to run one after another without clicks (from the env, or written by the test
+        # into bot.json just before this window opens)
+        self.auto = [t for t in (os.environ.get("GENIE_SIM_AUTO_TASKS") or self.info.get("test_auto_tasks", "")).split(";") if t]
+        if self.auto:
+            self.root.after(1500, self.next_auto)
+
+    def next_auto(self) -> None:
+        if not self.auto:
+            if os.environ.get("GENIE_SIM_AUTO_CLOSE"):
+                self.root.after(1500, self.close)
+            return
+        task = self.auto.pop(0)
+        if task in self.tasks:
+            self.list.selection_clear(0, "end")
+            self.list.selection_set(self.tasks.index(task))
+        self.run_task()
+
+    def close(self) -> None:
+        if self.running:  # like the real bots: it can't be closed while a task runs
+            return
+        self.root.destroy()
+
+    def run_task(self) -> None:
+        if self.running or not self.tasks:
+            return
+        sel = self.list.curselection()
+        self.task = self.tasks[sel[0] if sel else 0]
+        self.running = True
+        self.list.config(state="disabled")
+        self.run_btn.config(state="disabled")
+        self.close_btn.config(state="disabled")
+        self.status.config(fg="#1b1b1b")
+        self.bar["value"] = 0
+        self.detail.config(text="")
+        self.task_folder = common.task_dir(self.user, self.bot, self.task)
+        self.task_folder.mkdir(parents=True, exist_ok=True)
+        if not (self.task_folder / "Input.csv").exists():
+            common.write_input(self.task_folder / "Input.csv", "normal")
+        self.cfg = {"bot": self.bot, "task": self.task, "user": self.user, "mode": self.mode,
+                    "version": self.info.get("version", "4.2.1"), "input": "Input.csv"}
+        sc = common.scenario_for(self.user, self.bot, self.task)
+        self.scenario, self.freeze_step = sc["scenario"], sc.get("step") or "icon"
+        self.started = datetime.now()
+        self.log_path = self.task_folder / common.log_name(self.user, self.started)
+        self.log = self.log_path.open("w", encoding="utf-8")  # kept open for the whole run, like a .NET StreamWriter
+        self.warnings = 0
+        self.code = 0
+        self.profile = common.task_profile(self.bot, self.task)
+        self.chosen: dict[str, str] = {}
+        self.root.after(200, self.run)
 
     # ── the log (flushed per line: GenieGuard reads it while the bot runs) ──────────────────────
     def line(self, level: str, text: str, stack: list[str] | None = None) -> None:
@@ -100,7 +164,7 @@ class Bot:
         p = self.profile
         if p["type"] == "batch":
             return True
-        unattended = self.cfg.get("mode") == "unattended"
+        unattended = self.mode == "unattended"
         if unattended:  # nobody to ask: the task's defaults
             self.chosen = self.defaults()
             self.line("INFO", "Unattended run – default selections used")
@@ -216,7 +280,7 @@ class Bot:
         self.step("ICON login successful", 10)
 
         name = self.chosen.get("Input file") or c["input"]
-        inp = self.folder / common.safe(name)
+        inp = self.task_folder / common.safe(name)
         if self.profile["type"] == "form":
             self.step(f"Fetching records for {self.selection_text()}", 15)
         else:
@@ -340,12 +404,17 @@ class Bot:
         self.detail.config(text="Uploading the log…")
         self.pump(0.3)
         self.upload()
-        if not os.environ.get("GENIE_GUARD_RUN"):  # GenieGuard off: note the run for Test controls ourselves
+        if not os.environ.get("GENIE_GUARD_ON"):  # GenieGuard off: note the run for Test controls ourselves
             common.note_run({"run_id": self.log_path.name, "user": self.user, "bot": self.bot, "task": self.task,
                              "result": {0: "completed", 2: "partially completed", 3: "cancelled"}.get(self.code, "failed"),
                              "guard": False})
-        self.pump(3)
-        self.root.destroy()
+        # back to the task list – the bot stays open for the next task
+        self.running = False
+        self.done += 1
+        self.list.config(state="normal")
+        self.run_btn.config(state="normal")
+        self.close_btn.config(state="normal")
+        self.root.after(1500, self.next_auto)
 
     def upload(self) -> None:
         """Today's flow, unchanged: the bot uploads its own log at the end of the run (not when it hangs)."""
@@ -362,10 +431,10 @@ class Bot:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--task-dir", required=True)
-    b = Bot(Path(ap.parse_args().task_dir))
+    ap.add_argument("--bot-dir", required=True)
+    b = Bot(Path(ap.parse_args().bot_dir))
     b.root.mainloop()
-    return b.code
+    return 0
 
 
 if __name__ == "__main__":

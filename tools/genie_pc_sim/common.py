@@ -218,7 +218,19 @@ def safe(name: str) -> str:
 
 
 def task_dir(user: str, bot: str, task: str) -> Path:
-    return ROOT / user / "Tasks" / safe(bot) / safe(task)
+    """Where the bot writes a task's log and input: inside the bot's folder, one sub-folder per task."""
+    return bot_dir(user, bot) / safe(task)
+
+
+def bot_dir(user: str, bot: str) -> Path:
+    """Where the wrapper copies a bot's files – C:\\GenieBot\\<bot> on a real PC; under the user's own profile here, so the
+    simulator never needs admin rights."""
+    return ROOT / user / "Bots" / safe(bot)
+
+
+def rerun_note(user: str) -> Path:
+    """GenieGuard → wrapper: 'run <task> of <bot> again' (Rerun in the answer window relaunches the wrapper)."""
+    return guard_dir(user) / "rerun.json"
 
 
 def stamp(t: datetime) -> str:

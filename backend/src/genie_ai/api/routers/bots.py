@@ -16,6 +16,38 @@ from genie_ai.db import BotTask, Incident, audit, session_scope, utcnow
 router = APIRouter(tags=["bots"])
 
 
+class ProfileIn(BaseModel):
+    values: dict | None = None  # None = back to the defaults
+    sample: str | None = Field(None, max_length=4000)  # only for /test
+
+
+@router.get("/bots/profiles")
+def get_profiles() -> dict:
+    from genie_ai import bot_profiles as bp
+
+    return {"defaults": bp.DEFAULT, "fields": bp.FIELDS, "bots": bp.profiles()}
+
+
+@router.put("/bots/profiles/{bot}")
+def put_profile(bot: str, body: ProfileIn, user: User = Depends(current_user)) -> dict:
+    from genie_ai import bot_profiles as bp
+
+    try:
+        return bp.save(bot, body.values, user.id)
+    except (bp.ProfileError, ValueError) as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.post("/bots/profiles/test")
+def test_profile(body: ProfileIn) -> dict:
+    from genie_ai import bot_profiles as bp
+
+    try:
+        return bp.test(body.values or {}, body.sample or "")
+    except (bp.ProfileError, ValueError) as e:
+        raise HTTPException(400, str(e)) from e
+
+
 @router.get("/bots")
 def list_bots(days: int = 30) -> dict:
     since = utcnow() - timedelta(days=max(1, min(days, 365)))

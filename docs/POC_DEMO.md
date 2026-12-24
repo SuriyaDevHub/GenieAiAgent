@@ -69,17 +69,21 @@ For an audience that should see the real thing – a bot window that freezes, Ge
 PC simulator (`tools/genie_pc_sim/README.md`) on your PC instead of the workbench. Nothing is chosen from a list: you
 set up the cause in **Test controls** before the user starts the task, so the audience discovers it with them.
 
-Use the **Stories** in Test controls – each arms the scenario and shows the next button to click.
+As on a real PC, the Genie Bot window lists the user's **bots**; **Open bot** opens the bot, which shows its own task
+list – the user runs a task there, then maybe another. **Rerun** in GenieGuard brings the Genie Bot window back: open
+the bot and pick the task again. Use the **Stories** in Test controls – each arms the scenario and shows the next button
+to click.
 
-1. **"I can fix it myself"** – story *User can fix it*. Start the task: GenieGuard says close the file and rerun.
-   Click **User closed the file**, then **Rerun** in GenieGuard – resolved in the console.
-2. **"It's not the bot"** – story *System down for several users*. Start the task as two users (two Genie Bot
+1. **"I can fix it myself"** – story *User can fix it*. Open the bot and run the task: GenieGuard says close the
+   file and rerun. Click **User closed the file**, then **Rerun** in GenieGuard, open the bot and pick the task again –
+   resolved in the console.
+2. **"It's not the bot"** – story *System down for several users*. Run a task as two users (two Genie Bot
    windows): one outage, one ticket. Click **System back**; both users rerun.
 3. **"One problem, one ticket"** – story *Bot defect*. User 1 raises a ticket; user 2 sees "Ticket already raised –
    Add me". Move the Jira ticket to In Testing: "A fix is ready" appears in the open GenieGuard window. Click
    **Fix released**; users run the task again.
-4. **"Busy or stuck?"** – story *Two tasks at once* for one user. Start both tasks: GenieGuard's strip shows both; the
-   large one is a long run (Run monitor → Long runs), only the frozen one is stopped. (Lower the task limits first if
+4. **"Busy or stuck?"** – story *Two bot windows* for one user. Open the bot twice and run one task in each:
+   GenieGuard's strip shows both windows and **Run monitor → Live → Bots open** lists them; the large one is a long run (Run monitor → Long runs), only the frozen one is stopped. (Lower the task limits first if
    you can't wait 15 / 30 minutes.)
 5. **"A form waits for the user"** – story *Form task*. Start a form task (e.g. MF Task) and leave the form open
    past the hang limit: the Run monitor shows **Waiting for the user** and nothing is stopped. Fill it in and press

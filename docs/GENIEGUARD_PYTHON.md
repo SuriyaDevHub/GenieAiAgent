@@ -22,14 +22,17 @@ GenieGuard runs **next to** the bot, in its own process. It needs no change to t
 
 ## 2. The parts and who starts whom
 
+On a real PC the user runs the batch file; the **wrapper lists their bots**; the user opens one; the wrapper copies the bot's files to the C: drive and starts it; the **bot shows its own task list**, and the user picks and runs a task there – then maybe another task in the same window. A bot can be open twice, running a different task in each window.
+
 ```
-GenieBot.bat ──► Wrapper (task menu) ──request file──► GenieGuard (one per signed-in user)
-                                                           │ starts and watches
-                                                           ▼
-                                                    Bot task (its own process and window)
-                                                           │ writes its log line by line
-                                                           ▼
-                                                    <task folder>\<user>_Log_<date time>.txt
+GenieBot.bat ──► Wrapper (bot list) ──copy files + request──► GenieGuard (one per signed-in user)
+                                                                 │ starts and watches each bot window
+                                                                 ▼
+                                             Bot window (own process, own task list; the user picks a task)
+                                                                 │ each task run writes a NEW log file
+                                                                 ▼
+                                             <bot folder>\<task>\<user>_Log_<date time>.txt
+                                             first lines: "IM PROD Bot triggered" … "Task : MF Task"
 
 GenieGuard ──HTTPS──► Genie Pulse "simulator door" ──► S3 mailbox (incidents/…)
                                                          ▲
@@ -39,9 +42,9 @@ Genie Pulse intake (polls the mailbox every few seconds) ┘ → incident, answe
 | Part | File | What it does |
 | --- | --- | --- |
 | Launcher | `GenieBot.bat` | What users run today. Opens the wrapper. |
-| Wrapper | `wrapper.py` | Sign-in, the user's task menu (from Genie Pulse), "download" of the task, start. Shows **Running now**. |
-| GenieGuard | `genieguard.py` | One per signed-in user. Starts each task, watches it, reports it, shows answers. |
-| Bot | `bot.py` | A fake bot with its own window: logs in the real format, asks for input when the task has a form, processes, and uploads its log at the end as today. |
+| Wrapper | `wrapper.py` | Sign-in, the user's **bots** (from their task menu in Genie Pulse), "copy" of the bot's files, open. Shows **Open bots**. Relaunched by GenieGuard for a rerun. |
+| GenieGuard | `genieguard.py` | One per signed-in user. Starts each bot window, finds each task run from its log, watches, reports, shows answers. No code for any particular bot. |
+| Bot | `bot.py` | A fake bot with its own window and task list: each task run logs in the real format, may ask for input, processes, and uploads its log at the end as today; then the bot goes back to its list. |
 | Test controls | `controls.py` | Presenter / tester only: chooses what the next run runs into (scenarios); edits test users, their tasks and how each task asks for input. |
 | Shared | `common.py` | Folders, settings, log format, Genie Pulse calls. |
 
@@ -51,14 +54,26 @@ In the **simulator** every S3 read and write goes through Genie Pulse's *simulat
 
 ## 3. A run from start to end
 
-### 3.1 Start
+### 3.1 Opening a bot, and a task run starting
 
-1. **The user picks a task in the wrapper.** The wrapper writes a small *request file* to `%LOCALAPPDATA%\GenieSim\<employee no.>\GenieGuard\requests\` and starts GenieGuard if it isn't running yet.
-2. **GenieGuard picks up the request** (FR-27). If the same task is already running, it refuses with a message. Different tasks run side by side, each watched on its own.
-3. **Before starting, GenieGuard reads two files:**
-   - `incidents/users/<employee no.>/open.json` (FR-23): does this user have an open failure of this task? If so, it shows the message, and this run counts as the **rerun** of that failure (`parent_run_id`).
-   - `status/dependencies.json` (FR-14, FR-25): is a system this bot uses down? If so, the user can **Wait** or **Run anyway**. The file also gives the per-task limits (long-run time, hang time, report interval) that L2 sets in Genie Pulse.
-4. **GenieGuard creates a new run ID** (a GUID without dashes, FR-2), starts the bot and sends the first **run report**: `incidents/watch/<run_id>.json` with `phase = started`.
+1. **The user picks a bot in the wrapper** and presses **Open bot**. The wrapper copies the bot's files, writes a small *request file* to `%LOCALAPPDATA%\GenieSim\<employee no.>\GenieGuard\requests\` and starts GenieGuard if it isn't running yet.
+2. **GenieGuard opens the bot window** (FR-1, FR-27). Before that it reads `status/dependencies.json`: if a system this bot uses is down, the user can **Wait** or **Open anyway** (FR-14). It also reads `incidents/users/<employee no.>/open.json` and shows the user's open failures in this bot once (FR-23, information only).
+3. **The bot sits at its task list.** That is not a run: nothing is reported, and it is never treated as hung.
+4. **The user runs a task.** The bot writes a **new log file**. GenieGuard notices it, reads the bot and task names from its first lines (FR-29), creates a new run ID (FR-2) and sends the first **run report**: `incidents/watch/<run_id>.json` with `phase = started`.
+   - **Which window wrote it?** With the same bot open twice, the log belongs to the window whose process has the file open (Windows Restart Manager, read-only). If no process holds it open, it goes to the window of that bot that isn't running a task.
+   - **Is it a rerun?** If the user pressed **Rerun** for this task, or this task has an open failure in `open.json`, the run counts as its rerun (`parent_run_id`, FR-30 / FR-23).
+   - **Limits:** the long-run, hang and report times for this bot task (or this bot, or the default) come from `dependencies.json` (FR-25).
+
+### How GenieGuard reads a bot (the only per-bot knowledge)
+
+| Setting | Default (today's Genie bots) |
+| --- | --- |
+| Where a task run's log is written | `**/*_Log_*.txt` under the bot's folder |
+| Lines that name the bot and the task | the first 5 lines: `… IM PROD Bot triggered`, `… Task : MF Task` (else the log's folder name) |
+| Bot version | `Version : Ver. 4.2.1` |
+| Quiet time after an `[ERROR]` before the run counts as ended | 15 seconds |
+
+L2 can change these per bot in **Bots & tasks → How GenieGuard reads a bot** (with a "Try it" box). GenieGuard picks them up the next time a bot is opened. A new bot needs nothing.
 
 ### 3.2 While the bot runs
 
@@ -66,7 +81,7 @@ Every half second GenieGuard checks:
 
 | Signal | How | Meaning |
 | --- | --- | --- |
-| Log grows | file size of the newest `*_Log_*.txt` in the task folder | the bot is working and saying so |
+| Log grows | file size of the run's own log file | the bot is working and saying so |
 | CPU used | CPU time of the bot **and every process it started** (Excel, the ICON client …) | the bot is busy, even when its log is silent |
 | Window responds | Windows `IsHungAppWindow` on the bot's visible windows | a form is waiting for the user, not frozen |
 | Optional log line | `[INFO] : Waiting for user input: …` (FR-28, later) | the same, stated by the bot |
@@ -83,17 +98,20 @@ From these it decides the run's **phase**. GenieGuard rewrites the run report ev
 
 > A Genie bot that works hard on the UI thread *looks* frozen to Windows, but its CPU is busy, so it is a long run. A bot waiting on a form uses no CPU, but its window still responds, so it is waiting. Only a bot that is silent, idle **and** unresponsive is stuck.
 
-### 3.3 End
+### 3.3 End of a task run
 
-The bot exits. GenieGuard reads the whole log and classifies the run (same rules in Python, C# and Node):
+The bot usually stays open, so GenieGuard decides from the log when a run is over (FR-29), and classifies it (same rules in Python, C# and Node):
 
-| Log / exit | Result | Incident? |
+| What GenieGuard sees | Result | Incident? |
 | --- | --- | --- |
 | `Bot Run Completed` | `completed` | no |
 | `Bot Run Partially Completed` (data warnings, no `[ERROR]`) | `partial` | no; L2 sees the data warnings from the BOT_LOG upload |
 | `Bot Run Cancelled` (user pressed Cancel on the form) | `cancelled` | no; and not counted as a rerun |
-| `[ERROR]` / `[FATAL]` line, or a non-zero exit with no completion line | failure (`ERROR_EXIT` or `CRASH`) | yes |
-| stopped by GenieGuard | failure (`HANG`) | yes |
+| an `[ERROR]` / `[FATAL]` line, then the bot quiet and idle for 15 s (back at its task list) | failure (`ERROR_EXIT`) | yes |
+| the bot window ends in the middle of a task | failure (`CRASH`, or `ERROR_EXIT` with an error line) | yes |
+| stopped by GenieGuard after a hang | failure (`HANG`) – only that window is stopped | yes |
+
+The bot then waits at its task list for the next task; GenieGuard keeps watching it.
 
 It writes the final run report (`completed`, `partial`, `cancelled`, `failed` or `hung`).
 
@@ -107,7 +125,7 @@ If this run was a **rerun** (`parent_run_id`), GenieGuard also writes `incidents
    - it tries, in order, outage checks, known-error rules, known issues, the knowledge base and only then the AI;
    - it writes the answer to `incidents/status/<run_id>.json`.
 3. **GenieGuard shows the answer** (FR-9) in a window with the task's name. The buttons depend on the answer:
-   - **Rerun**: same task, new run ID, `parent_run_id` = this run (FR-11);
+   - **Rerun**: the task is chosen inside the bot, so GenieGuard relaunches the **wrapper** with a note ("Run MF Task again: open IM and pick it"). The user's next run of that task, in any window of that bot, is linked as the rerun (FR-30);
    - **Raise ticket**, or **Add me to GIAT-xx** when another user already raised one for the same problem (FR-10, FR-21);
    - **Close**: GenieGuard writes `outcome = not_rerun`.
 4. **The window keeps re-reading the answer** (FR-20, FR-21). When L2 moves the ticket to In Testing, the user sees "A fix is ready" with a Rerun button.
@@ -121,6 +139,7 @@ If this run was a **rerun** (`parent_run_id`), GenieGuard also writes `incidents
 | Key | Written by | Read by | Purpose |
 | --- | --- | --- | --- |
 | `incidents/watch/<run_id>.json` | GenieGuard | Genie Pulse | Run report, every run (FR-26). Rewritten, not appended |
+| `incidents/sessions/<employee no.>.json` | GenieGuard | Genie Pulse | The bot windows open on the PC and what each is doing (FR-31) – Run monitor → Live → **Bots open** |
 | `incidents/incoming/<run_id>/log.txt` | GenieGuard | Genie Pulse | The failed run's log so far |
 | `incidents/incoming/<run_id>/meta.json` | GenieGuard | Genie Pulse | Run details; its arrival starts the diagnosis |
 | `incidents/status/<run_id>.json` | Genie Pulse | GenieGuard | The answer for the user, updated as the ticket moves |
@@ -136,7 +155,8 @@ If this run was a **rerun** (`parent_run_id`), GenieGuard also writes `incidents
 
 | Situation | What happens |
 | --- | --- |
-| **One user, two tasks at once** | Two run IDs, two run records, two answer windows. A hang stops only that task. Each task has its own entry in `open.json`. |
+| **One user, two bot windows at once** (different bots, or the same bot twice) | Each task run has its own run ID, run record and answer window. A hang stops only that window. Each task has its own entry in `open.json`. |
+| **Several tasks one after another in one bot window** | One run per task, each with its own log file and run ID; the window itself is shown under **Bots open** (idle at its task list, or the task it is running). |
 | **A rerun of one task** | Counted only against that task's open failure (`parent_run_id`). The user's other open tasks are untouched. On the Run monitor the running row shows "rerun of #12". The incident page lists **Runs of this problem**: the failure and every rerun. |
 | **A rerun that fails again** | The first incident becomes "fix failed". The new failure is its own incident, linked by `parent_run_id`. The user's notice talks about the latest one only. |
 | **Several users, the same problem in one bot** | One incident per user's run, grouped into **one known issue** and one Jira ticket. Later users see "Ticket already raised – Add me". |
@@ -164,12 +184,13 @@ All under `%LOCALAPPDATA%\GenieSim\`: the user's own profile. No admin rights ar
 | `scenarios.json` | What the next runs run into (Test controls). |
 | `task_profiles.json` | How each task asks for input (form fields, dummy choices, file list, row count). Simulator only. |
 | `runs.jsonl` | Runs on this PC, for Test controls. |
-| `<employee no.>\Tasks\<bot>\<task>\` | The task folder: `task.json`, the input file, the bot's log. |
+| `<employee no.>\Bots\<bot>\` | The bot's folder (`C:\GenieBot\<bot>` on a real PC): `bot.json` (the user's tasks for this bot), and one sub-folder per task with its input file and logs. |
 | `<employee no.>\GenieGuard\requests\` | Start requests from the wrapper. |
-| `<employee no.>\GenieGuard\alive.json`, `running.json` | Heartbeat and what is running (for the wrapper). |
+| `<employee no.>\GenieGuard\alive.json`, `running.json` | Heartbeat and the open bot windows (for the wrapper). |
+| `<employee no.>\GenieGuard\rerun.json`, `wrapper.json` | Rerun note for the wrapper; the wrapper's heartbeat (so GenieGuard relaunches it only when it is closed). |
 | `<employee no.>\GenieGuard\guard.log` | GenieGuard's own log (no bot log content). Rotates at 512 KB. |
 
-GenieGuard closes itself 1 minute after its last task ends, or when the user signs out.
+GenieGuard closes itself 1 minute after its last bot window is closed, or when the user signs out.
 
 ---
 

@@ -99,7 +99,8 @@ These `[INFO]` lines tell Genie Pulse where the run got to and whether a rerun i
 
 | Line | Exact wording | Used for |
 | --- | --- | --- |
-| Run start | `<Bot> Bot triggered`, e.g. `IM Bot triggered` | Marks the start of a run |
+| Run start | `<Bot> Bot triggered`, e.g. `IM PROD Bot triggered`, in the **first 5 lines** | Marks the start of a run; GenieGuard reads the bot name here |
+| Task | `Task : <name>`, e.g. `Task : MF Task`, in the **first 5 lines** | GenieGuard and Genie Pulse read the task name here – the bot shows its own task list, so this is how GenieGuard learns which task runs |
 | Version | `Version : 4.2.1` | Shows which bot build failed; a fix can be tied to a version |
 | Step | Starts with Running, Opening, Checking, Processing, Creating, Saving, Submitting or Updating | The last step reached, shown to L2 and the user |
 | Write step | The task’s write-step message, e.g. `Creating ICON record` | Once logged, Genie Pulse tells the user not to rerun blindly, because records may already exist |
@@ -109,6 +110,7 @@ These `[INFO]` lines tell Genie Pulse where the run got to and whether a rerun i
 | Cancelled | `User cancelled the task`, then `Bot Run Cancelled` | The user pressed Cancel on the task's form: not a failure, no incident |
 | Waiting (optional, later) | `Waiting for user input: <form name>` | Not needed today – GenieGuard asks Windows whether the window still responds (FR-28). If added, GenieGuard knows without asking |
 
+- **One new log file per task run,** in the task's folder under the bot's folder, even when the user runs several tasks in the same bot window. GenieGuard treats each new file as a new run.
 - **Log the write step just before writing,** not after. Otherwise a failure during the write looks safe to rerun.
 - **Tell Prod Support the write-step message for each new task.** L2 enters it in Bots & tasks.
 - **Optional, recommended for large inputs: log progress every few hundred items,** for example `Processed 500 / 20000` (the exact words `Processed`, the count, `/`, the total). A bot that works through a big file can be silent for an hour or more. Without progress lines GenieGuard and L2 can only say "busy" (the CPU is in use); with them, L2 can tell a user "18,000 of 20,000 done – about 10 minutes left". It also makes the log grow, so the run is never mistaken for a hang. Every 500 items or every few minutes is enough – not every item.

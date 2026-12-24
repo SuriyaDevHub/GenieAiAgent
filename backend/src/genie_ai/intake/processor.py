@@ -679,6 +679,16 @@ def _initial_state(source: str, status_doc: dict) -> str:
     return "AWAITING_RERUN" if trusted and not (status_doc.get("ticket") or {}).get("recommended") else "DIAGNOSED"
 
 
+def _bot_profiles() -> dict:
+    """FR-29: how GenieGuard reads each bot (only the fields L2 changed; GenieGuard has the same defaults)."""
+    from genie_ai import bot_profiles
+
+    try:
+        return bot_profiles.profiles()
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def _long_run_limits() -> dict:
     """FR-25: GenieGuard's long-run / hang limits per bot task (Long runs → Limits), so no release is needed."""
     from genie_ai import long_runs
@@ -709,7 +719,7 @@ def publish_dependencies(store: ObjectStore | None = None) -> dict:
             })
     doc = {"generated_at": datetime.now(UTC).isoformat(), "pilot_mode": pilot.get("pilot_mode"),
            "kill_switch": {"auto_rerun": settings.auto_rerun_enabled and bool(pilot.get("auto_rerun"))},
-           "dependencies": deps, "long_run": _long_run_limits()}
+           "dependencies": deps, "long_run": _long_run_limits(), "bots": _bot_profiles()}
     (store or get_store(settings)).put("status/dependencies.json", json.dumps(doc, indent=1).encode())
     return doc
 

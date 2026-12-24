@@ -80,7 +80,7 @@ const pct = (s: Stats) => (s.success_pct == null ? "–" : `${s.success_pct} %`)
 
 export function MonitorLive() {
   const nav = useNavigate();
-  const q = useQuery({ queryKey: ["monitor-live"], refetchInterval: 15000, queryFn: () => api.get<{ items: MonRun[]; counts: Record<string, number> }>("/monitor/live") });
+  const q = useQuery({ queryKey: ["monitor-live"], refetchInterval: 15000, queryFn: () => api.get<{ items: MonRun[]; counts: Record<string, number>; bots_open?: BotsOpen }>("/monitor/live") });
   const c = q.data?.counts ?? {};
   const slow = (q.data?.items ?? []).filter((r) => r.longer_than_usual).length;
   return (
@@ -94,7 +94,8 @@ export function MonitorLive() {
         <Kpi label="Longer than usual" value={slow} />
       </div>
       <ErrorBar error={q.error} />
-      {q.data && q.data.items.length === 0 && <Empty title="No bot is running right now" />}
+      {q.data?.bots_open && <BotsOpenStrip b={q.data.bots_open} />}
+      {q.data && q.data.items.length === 0 && <Empty title="No task is running right now" />}
       {q.data && q.data.items.length > 0 && (
         <div className="table-scroll"><table className="t">
           <thead><tr><th>Status</th><th>User</th><th>Bot · task</th><th>Started</th><th>Running for</th><th>Usual</th><th>Log silent</th><th>Last step</th><th>Last report</th></tr></thead>
@@ -109,6 +110,37 @@ export function MonitorLive() {
               <td className="small">{Math.round(r.silent_minutes)} min</td>
               <td className="small">{r.last_step || "–"}</td>
               <td className="small">{fmt(r.last_seen)}</td>
+            </tr>))}</tbody>
+        </table></div>)}
+    </div>
+  );
+}
+
+type BotsOpen = {
+  per_bot: { bot: string; open: number; idle: number }[];
+  windows: { bot: string; task: string; window: number | null; state: string; since: string; user_id: string }[];
+};
+
+/** Bot windows open on users' PCs (from GenieGuard): idle at their task list or running a task. */
+function BotsOpenStrip({ b }: { b: BotsOpen }) {
+  if (!b.per_bot.length) return <div className="muted small" style={{ margin: "4px 0 10px" }}>No bot window is open on any PC.</div>;
+  return (
+    <div className="card" style={{ marginBottom: 12 }}>
+      <div style={{ fontWeight: 600, marginBottom: 4 }}>Bots open</div>
+      <div className="muted small" style={{ marginBottom: 8 }}>Bot windows open on users' PCs. A bot at its task list is idle – not a run.</div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {b.per_bot.map((x) => (
+          <Badge key={x.bot} appearance="tint" size="large">{x.bot}: {x.open} open{x.idle ? ` · ${x.idle} idle` : ""}</Badge>))}
+      </div>
+      {b.windows.length > 0 && (
+        <div className="table-scroll" style={{ marginTop: 8 }}><table className="t">
+          <thead><tr><th>User</th><th>Bot window</th><th>Doing</th><th>Open since</th></tr></thead>
+          <tbody>{b.windows.map((w, i) => (
+            <tr key={i}>
+              <td className="mono">{w.user_id}</td>
+              <td>{w.bot}{w.window ? <span className="muted"> · window {w.window}</span> : null}</td>
+              <td>{w.task ? <>{w.task}<span className="muted small"> – {w.state}</span></> : <span className="muted">at its task list</span>}</td>
+              <td className="small">{fmt(w.since)}</td>
             </tr>))}</tbody>
         </table></div>)}
     </div>
