@@ -11,7 +11,7 @@ Genie Pulse is the new name of the console (subtitle: AI L1 Production Support).
 | | Incidents | All incidents (five stages: New, Needs L2, With user, With L2 ticket, Closed); Grouped by known issue; Correlation | everyone |
 | | Run monitor | Every bot run GenieGuard reports (start, every 5 minutes, end): **Overview** (runs per day, what ran when, how long each task takes, weekday × hour, where it fails; click to open those runs), **Live** (incl. "Waiting for the user", "rerun of #n") (running now, "longer than usual"), **Bots & tasks** (runs, results, success %, usual and longest time; per user for L2), **Users**, **History** (90 days), **Long runs** (busy runs with a silent log, LR-n). Users never see it | Bots & tasks: everyone (counts only); the rest: L2 and managers |
 | | Tickets & Follow-up | Tickets & SLA (pick-up within 2 h, closed/updated within 1 business day); Waiting for reruns | L2 |
-| Teach Genie | Knowledge | Overview, Review, Articles, Ask (L2); Sources (manager) – see KNOWLEDGE_BASE.md | L2 / manager |
+| Teach Genie | Knowledge | Review (three buckets), Published (with Try a question), Import & settings – see KNOWLEDGE_BASE.md | L2 / manager |
 | | Runbooks | Known-error rules, exception glossary, systems & outages, user wording | L2 |
 | | Findings | Code findings, data warnings | L2 |
 | Run the service | Intake & Pipeline | Fetch logs, try a log, bots & tasks | L2 |

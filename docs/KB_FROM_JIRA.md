@@ -5,7 +5,7 @@ comments. The knowledge base therefore treats every past ticket's fix as **evide
 not as a fact.
 
 ## 1 · Import (manager)
-**Knowledge → Sources → Import from Jira epics**
+**Knowledge → Import & settings → Import from Jira epics**
 
 | Field | Meaning |
 |---|---|

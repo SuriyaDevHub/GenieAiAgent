@@ -4,8 +4,7 @@ import json
 
 from genie_ai.config import Settings, get_settings
 from genie_ai.contracts import ChatReply
-from genie_ai.kb.description_sections import normalize_layout, split_sections
-from genie_ai.kb.preprocess import clean_jira_markup
+from genie_ai.kb.extract import clean_jira_markup, normalize_layout, split_sections
 
 
 def _sections(raw: str):

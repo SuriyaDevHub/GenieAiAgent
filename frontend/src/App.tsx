@@ -6,8 +6,8 @@ import { Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Popover, PopoverSur
 import { atLeast, resetSession, ROLE_LABEL, useMe } from "./api/auth";
 import Login from "./pages/Login";
 import LogLab from "./pages/LogLab";
-import { KbArticlesPage, KbAsk, KbOverview, KbSources } from "./pages/Knowledge";
-import ReviewBoard from "./pages/KbBoard";
+import { KbArticlesPage, KbSources } from "./pages/Knowledge";
+import KbReview from "./pages/KbReview";
 import Placeholder from "./pages/Placeholder";
 import { Correlation } from "./pages/Correlation";
 import { LongRuns } from "./pages/LongRuns";
@@ -73,10 +73,9 @@ const SECTIONS: Section[] = [
     purpose: "After the L1 resolution or the ticket: Jira tickets (picked up within 2 hours, closed or updated within 1 business day) and the reruns we are waiting for.",
     tabs: [{ path: "/tickets/sla", label: "Tickets & SLA", min: "admin" }, { path: "/automation/reruns", label: "Waiting for reruns", min: "admin" }] },
   { group: "Teach Genie", path: "/kb", label: "Knowledge", icon: <BookDatabase24Regular />,
-    purpose: "One knowledge article per problem and root cause, built from Jira tickets. Publish an article so the next user gets its answer at once.",
-    tabs: [{ path: "/kb/overview", label: "Overview", min: "admin" }, { path: "/kb/review", label: "Review", min: "admin" },
-           { path: "/kb/articles", label: "Articles", min: "admin" }, { path: "/kb/ask", label: "Ask", min: "admin" },
-           { path: "/kb/sources", label: "Sources", min: "manager" }] },
+    purpose: "One knowledge article per problem, built from Jira tickets: review it in three buckets, publish it, and the next user gets its answer at once.",
+    tabs: [{ path: "/kb/review", label: "Review", min: "admin" }, { path: "/kb/articles", label: "Published", min: "admin" },
+           { path: "/kb/sources", label: "Import & settings", min: "admin" }] },
   { group: "Teach Genie", path: "/runbooks", label: "Runbooks", icon: <DocumentBulletList24Regular />, purpose: "What the service answers without AI: known-error rules, the bot's own exceptions, the systems each task depends on (declare or end an outage here) and the wording users read. Changes apply immediately.",
     tabs: [{ path: "/intake/rules", label: "Known-error rules", min: "admin" }, { path: "/intake/glossary", label: "Exception glossary", min: "admin" },
            { path: "/incidents/outages", label: "Systems & outages", min: "viewer" }, { path: "/intake/wording", label: "User wording", min: "admin" }] },
@@ -111,7 +110,7 @@ function activeSection(pathname: string): string | undefined {
 const MOVED: Record<string, string> = {
   "/dashboard": "/metrics", "/outages": "/incidents/outages", "/review": "/incidents/review", "/notifications": "/incidents/notifications",
   "/intake": "/intake/fetch", "/lab": "/intake/lab", "/bots": "/intake/bots", "/integrations": "/admin/integrations",
-  "/pilot": "/admin/pilot", "/users": "/admin/users", "/audit": "/admin/audit", "/kb": "/kb/overview", "/kb/documents": "/kb/review", "/kb/search": "/kb/ask", "/kb/imports": "/kb/sources", "/kb/index": "/kb/sources", "/kb/groups": "/kb/review", "/admin": "/admin/integrations",
+  "/pilot": "/admin/pilot", "/users": "/admin/users", "/audit": "/admin/audit", "/kb": "/kb/review", "/kb/overview": "/kb/review", "/kb/ask": "/kb/articles", "/kb/documents": "/kb/review", "/kb/search": "/kb/ask", "/kb/imports": "/kb/sources", "/kb/index": "/kb/sources", "/kb/groups": "/kb/review", "/admin": "/admin/integrations",
   "/requests": "/work", "/my-work": "/work", "/findings": "/incidents/code-findings", "/insights": "/metrics", "/runbooks": "/intake/rules", "/automation": "/automation/reruns", "/tickets/reruns": "/automation/reruns",
   "/tickets": "/tickets/sla", "/system": "/health", "/deps": "/health/dependencies", "/svc": "/health/service",
 };
@@ -292,10 +291,8 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
           </Route>
           <Route element={<SectionPage section={sec("/kb")} />}>
             <Route path="/incidents/suggestions" element={page("/incidents/suggestions", <AiSuggestions />)} />
-            <Route path="/kb/overview" element={page("/kb/overview", <KbOverview />)} />
-            <Route path="/kb/review" element={page("/kb/review", <ReviewBoard />)} />
+            <Route path="/kb/review" element={page("/kb/review", <KbReview />)} />
             <Route path="/kb/articles" element={page("/kb/articles", <KbArticlesPage />)} />
-            <Route path="/kb/ask" element={page("/kb/ask", <KbAsk />)} />
             <Route path="/kb/sources" element={page("/kb/sources", <KbSources />)} />
           </Route>
           <Route element={<SectionPage section={sec("/runbooks")} />}>

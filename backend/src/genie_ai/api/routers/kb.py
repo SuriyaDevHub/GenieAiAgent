@@ -17,7 +17,8 @@ from genie_ai.api.schemas import (
 )
 from genie_ai.config import get_settings
 from genie_ai.db import IndexVersion, KbDocument, KbImport, audit, session_scope
-from genie_ai.kb import fix_extract, service, snapshot
+from genie_ai.kb import extract as fix_extract
+from genie_ai.kb import service, snapshot
 from genie_ai.kb.jira_import import FIELD_HINTS, MULTI_FIELDS, REQUIRED_FIELDS
 from genie_ai.kb.vector_index import active_index
 

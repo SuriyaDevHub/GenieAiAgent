@@ -27,7 +27,8 @@ import hashlib
 import logging
 import re
 import threading
-from collections import Counter, defaultdict
+import uuid
+from collections import Counter
 from datetime import UTC, datetime
 
 import numpy as np
@@ -40,7 +41,6 @@ from genie_ai.db import (
     EmbeddingCache,
     KbArticle,
     KbDocument,
-    KbFamily,
     KbImport,
     KbMember,
     KbPairLabel,
@@ -49,6 +49,7 @@ from genie_ai.db import (
     session_scope,
     utcnow,
 )
+from genie_ai.kb.extract import NOISE
 from genie_ai.masking.masker import LeakGate, get_masker
 
 log = logging.getLogger(__name__)
@@ -57,15 +58,12 @@ KEY = "kb_articles"
 PAIRS_KEY = "kb_article_pairs"
 MIGRATED_KEY = "kb_articles_migrated"
 CARD_IMPORT = "Knowledge articles"
-WEIGHTS = {"problem": 0.25, "symptoms": 0.20, "cause": 0.25, "errors": 0.15, "meta": 0.15}
-DEFAULTS = {"group": 0.85, "strong": 0.95, "related": 0.70, "rca_conflict": 0.60, "weights": WEIGHTS,
-            "auto_publish": True, "sync_every_hours": 0}
-STATUSES = ("draft", "review", "published", "revalidate", "retired", "rejected")
-FIXED = ("published", "revalidate", "retired", "rejected")  # their tickets stay; their text is L2's
+DEFAULTS = {"group": 0.85, "strong": 0.95, "related": 0.70, "auto_publish": True, "sync_every_hours": 0}
+STATUSES = ("draft", "review", "published", "revalidate", "reference", "retired", "rejected")
+FIXED = ("published", "revalidate", "reference", "retired", "rejected")  # their tickets stay; their text is L2's
 ANSWERING = ("published", "revalidate")
 SOLUTION_KINDS = ("fix", "workaround")
 MAX_SOLUTIONS = 10
-TOP_K = 25
 _lock = threading.Lock()
 
 
@@ -75,7 +73,7 @@ class ArticleError(ValueError):
 
 # ── settings ──────────────────────────────────────────────────────────────────────────
 def settings() -> dict:
-    v = {**DEFAULTS, "weights": dict(WEIGHTS)}
+    v = dict(DEFAULTS)
     with session_scope() as s:
         row = s.get(ControlSetting, KEY)
         if row and isinstance(row.value, dict):
@@ -87,7 +85,7 @@ def settings() -> dict:
 
 def save_settings(values: dict, actor: str) -> dict:
     new = settings()
-    for k in ("group", "strong", "related", "rca_conflict"):
+    for k in ("group", "strong", "related"):
         if values.get(k) is not None:
             x = float(values[k])
             if not 0.3 <= x <= 1.0:
@@ -95,12 +93,6 @@ def save_settings(values: dict, actor: str) -> dict:
             new[k] = round(x, 3)
     if not new["related"] < new["group"] <= new["strong"]:
         raise ArticleError("Keep related < group ≤ strong")
-    if values.get("weights") is not None:
-        w = {k: float(values["weights"].get(k, new["weights"][k])) for k in WEIGHTS}
-        if any(x < 0 for x in w.values()) or sum(w.values()) <= 0:
-            raise ArticleError("Weights must be 0 or more and not all 0")
-        total = sum(w.values())
-        new["weights"] = {k: round(x / total, 3) for k, x in w.items()}
     if values.get("auto_publish") is not None:
         new["auto_publish"] = bool(values["auto_publish"])
     if values.get("sync_every_hours") is not None:
@@ -220,163 +212,181 @@ def _embed(texts: list[str], prefix: str) -> tuple[np.ndarray, int]:
     return m / np.where(norms == 0, 1, norms), len(todo)
 
 
-class _Field:
-    """Vectors of one text field; tickets without that text have no vector (unknown)."""
-
-    def __init__(self, texts: list[str], prefix: str):
-        self.idx = {i: n for n, i in enumerate(i for i, t in enumerate(texts) if t)}
-        self.m, self.new = _embed([t for t in texts if t], prefix)
-
-    def sim(self, i: int, j: int) -> float | None:
-        a, b = self.idx.get(i), self.idx.get(j)
-        if a is None or b is None:
-            return None
-        return float(max(0.0, min(1.0, self.m[a] @ self.m[b])))
-
-
 # ── grouping ──────────────────────────────────────────────────────────────────────────
+_ERR_NOISE = re.compile(r"<[a-z_]+(_\d+)?>|'[^']*'|\"[^\"]*\"|\b\d[\d.,:/-]*\b|[^a-z0-9 .]")
+# Messages too common to say anything on their own: they group only with the code location (signature).
+_GENERIC = re.compile(r"object reference not set|index was outside|sequence contains no|not in a correct format|"
+                      r"specified cast is not valid|value cannot be null|operation has timed out|exception of type|"
+                      r"an error occurred|unknown error|unhandled exception", re.I)
+_WORD = re.compile(r"[a-z]{3,}")
+
+
+def error_key(d: KbDocument) -> str:
+    """The ticket's error with numbers, names and placeholders removed – "" when there is no usable error."""
+    if d.signature:
+        return f"sig:{d.signature}"
+    ex = d.extraction or {}
+    line = next((x[7:] for x in (d.symptom_text or "").splitlines() if x.startswith("Error: ")), "")
+    for c in [line, *(ex.get("error_signatures") or [])]:
+        k = re.sub(r"\s+", " ", _ERR_NOISE.sub(" ", (c or "").lower())).strip(" .")
+        if len(k) >= 12 and len(k.split()) >= 2 and not _GENERIC.search(k):
+            return k[:160]
+    return ""
+
+
+def _words(t: str) -> set[str]:
+    return set(_WORD.findall((t or "").lower()))
+
+
 class _Ticket:
-    __slots__ = ("cause", "cause_rank", "cause_status", "doc", "errors", "i", "key", "links", "problem_hash",
-                 "summary_norm", "bot", "task")
+    __slots__ = ("bot", "cause", "cause_status", "doc", "err", "i", "key", "links", "problem_hash", "summary_norm",
+                 "task")
 
     def __init__(self, i: int, d: KbDocument, bot: str, task: str, rest: str):
         self.i, self.doc, self.key, self.bot, self.task = i, d, d.jira_key, bot, task
-        self.cause, self.cause_status, self.cause_rank = _cause(d)
-        self.errors = _errors(d)
+        self.cause, self.cause_status, _ = _cause(d)
+        self.err = error_key(d)
         p = _norm((d.extraction or {}).get("problem") or (d.sections or {}).get("problem") or "")
         self.problem_hash = hashlib.sha1(p.encode()).hexdigest() if len(p) >= 30 else ""
         self.summary_norm = _norm(rest) if len(_norm(rest)) >= 12 else ""
         self.links = {(x.get("key") or "").upper(): (x.get("type") or "") for x in d.links or [] if x.get("key")}
 
 
-def _pair(a: _Ticket, b: _Ticket, f: dict[str, _Field], cfg: dict) -> tuple[float, str, str] | None:
-    """(score, how, kind) with kind exact | similar | conflict:<why>; None = never together (different bots)."""
+def _apart(a: _Ticket, b: _Ticket) -> bool:
+    """Never together: different bots, or two confirmed causes that share almost no words."""
     if a.bot and b.bot and a.bot.lower() != b.bot.lower():
-        return None
-    if "duplicate" in (a.links.get(b.key, "") + b.links.get(a.key, "")).lower():
-        return 1.0, "Jira duplicate link", "exact"
-    if a.problem_hash and a.problem_hash == b.problem_hash:
-        return 1.0, "same problem text", "exact"
-    w = cfg["weights"]
-    parts: dict[str, float] = {}
-    for name in ("problem", "symptoms", "cause"):
-        x = f[name].sim(a.i, b.i)
-        if x is not None:
-            parts[name] = x
-    if a.errors and b.errors:
-        parts["errors"] = len(a.errors & b.errors) / len(a.errors | b.errors)
-    meta = 1.0 if a.bot and a.task and a.task.lower() == (b.task or "").lower() and a.bot == b.bot else \
-        0.8 if a.bot and a.bot == b.bot else 0.5
-    parts["meta"] = meta
-    total_w = sum(w[k] for k in parts)
-    score = sum(w[k] * v for k, v in parts.items()) / total_w if total_w else 0.0
-    if a.summary_norm and a.summary_norm == b.summary_norm:
-        score = max(score, 0.85)
-    label = {"problem": "problem", "symptoms": "symptoms", "cause": "cause", "errors": "errors"}
-    how = ", ".join(f"{label[k]} {v:.2f}" for k, v in parts.items() if k != "meta")
-    how += ", same bot & task" if meta == 1.0 else ", same bot" if meta == 0.8 else ""
-    kind = "similar"
-    if a.cause_status == b.cause_status == "confirmed" and parts.get("cause", 1.0) < cfg["rca_conflict"]:
-        kind = "conflict:different confirmed causes"
-    return round(score, 4), f"similar {score:.2f} ({how.strip(', ')})", kind
+        return True
+    if a.cause_status == b.cause_status == "confirmed":
+        wa, wb = _words(a.cause), _words(b.cause)
+        if len(wa) >= 3 and len(wb) >= 3 and len(wa & wb) / len(wa | wb) < 0.25:
+            return True
+    return False
 
 
-class _UF:
-    def __init__(self, n: int):
-        self.p = list(range(n))
+def _group(tickets: list[_Ticket], vec: np.ndarray, idx: dict[int, int], labels: list[tuple[str, str, str]],
+           fixed: dict[int, int], cfg: dict) -> list[dict]:
+    """Step A: exact signals. Step B: the rest joins the most similar group of its bot, above the threshold.
 
-    def find(self, x: int) -> int:
-        while self.p[x] != x:
-            self.p[x] = self.p[self.p[x]]
-            x = self.p[x]
-        return x
+    fixed: ticket index → article id L2 owns – those tickets stay where they are."""
+    by_key = {t.key: t for t in tickets}
+    cannot: set[tuple[int, int]] = set()
+    must: list[tuple[int, int, str]] = []
+    for a_key, b_key, label in labels:
+        if a_key in by_key and b_key in by_key:
+            x, y = sorted((by_key[a_key].i, by_key[b_key].i))
+            if label == "same":
+                must.append((x, y, "L2: same problem"))
+            else:
+                cannot.add((x, y))
+    for t in tickets:
+        for k2, typ in t.links.items():
+            if k2 in by_key and "duplicate" in typ.lower():
+                must.append((min(t.i, by_key[k2].i), max(t.i, by_key[k2].i), "Jira duplicate link"))
+    signals = (("err", "same bot and error"), ("problem_hash", "same problem text"),
+               ("summary_norm", "same title"))
+    for attr, how in signals:
+        seen: dict[tuple[str, str], int] = {}
+        for t in tickets:
+            v = getattr(t, attr)
+            if v:
+                k = ((t.bot or "").lower(), v)
+                if k in seen:
+                    must.append((seen[k], t.i, how))
+                else:
+                    seen[k] = t.i
+    groups: dict[int, dict] = {}
+    where: dict[int, int] = {}
 
-    def union(self, a: int, b: int) -> None:
-        self.p[self.find(a)] = self.find(b)
+    def new(i: int, how: str, score: float) -> None:
+        groups[i] = {"members": {i}, "fixed": fixed.get(i), "how": {i: (how, score)}, "conf": 1.0, "exact": True}
+        where[i] = i
 
+    def blocked(ga: dict, gb: dict) -> bool:
+        if ga["fixed"] is not None and gb["fixed"] is not None and ga["fixed"] != gb["fixed"]:
+            return True  # two L2-owned articles: only L2 merges them
+        return any((min(x, y), max(x, y)) in cannot or _apart(tickets[x], tickets[y])
+                   for x in ga["members"] for y in gb["members"])
 
-def _cluster(tickets: list[_Ticket], pairs: dict[tuple[int, int], tuple[float, str, str]],
-             cannot: set[tuple[int, int]], must: list[tuple[int, int]], fixed: dict[int, int],
-             cfg: dict) -> list[dict]:
-    """Constrained average linkage. fixed: ticket index → existing article id whose membership must not change."""
-    n = len(tickets)
-    uf = _UF(n)
-    by_article: dict[int, list[int]] = defaultdict(list)
-    for i, aid in fixed.items():
-        by_article[aid].append(i)
-    for ms in by_article.values():
-        for x in ms[1:]:
-            uf.union(x, ms[0])
-    for a, b in must:
-        ra, rb = uf.find(a), uf.find(b)
-        fa = {fixed[i] for i in range(n) if uf.find(i) == ra and i in fixed}
-        fb = {fixed[i] for i in range(n) if uf.find(i) == rb and i in fixed}
-        if fa and fb and fa != fb:
-            continue  # two L2-owned articles: only L2 merges them
-        uf.union(a, b)
-    groups: dict[int, set[int]] = defaultdict(set)
-    for i in range(n):
-        groups[uf.find(i)].add(i)
-    clusters = {cid: {"members": ms, "fixed": next((fixed[i] for i in ms if i in fixed), None), "conf": 1.0,
-                      "exact": True} for cid, ms in enumerate(groups.values())}
-    where = {i: cid for cid, c in clusters.items() for i in c["members"]}
-    # Score sums and "never together" flags between clusters.
-    sums: dict[tuple[int, int], float] = defaultdict(float)
-    blocked: set[tuple[int, int]] = set()
-    for (i, j), (score, _, kind) in pairs.items():
-        ci, cj = where[i], where[j]
-        if ci == cj:
+    def join(gid: int, i: int, how: str, score: float) -> None:
+        old = where[i]
+        if old == gid:
+            return
+        g, o = groups[gid], groups.pop(old)
+        g["members"] |= o["members"]
+        g["how"].update(o["how"])
+        g["how"][i] = (how, score)
+        g["fixed"] = g["fixed"] if g["fixed"] is not None else o["fixed"]
+        g["conf"] = min(g["conf"], o["conf"], score)
+        g["exact"] = g["exact"] and o["exact"] and score >= 1.0
+        for m in o["members"]:
+            where[m] = gid
+
+    for t in tickets:
+        new(t.i, "only ticket", 1.0)
+    for i, aid in fixed.items():  # L2-owned articles start whole
+        first = next(j for j, a2 in fixed.items() if a2 == aid)
+        if first != i:
+            join(where[first], i, "kept by L2", 1.0)
+    for x, y, how in sorted(must, key=lambda m: (not m[2].startswith("L2"), m[0], m[1])):
+        gx, gy = where[x], where[y]
+        if gx != gy and not blocked(groups[gx], groups[gy]):
+            join(gx, y, how, 1.0)
+    # Step B – by meaning: single tickets (no exact signal) join the closest group of their bot.
+    full = vec @ vec.T if vec.shape[0] else np.zeros((0, 0), np.float32)
+
+    def sim(i: int, members: set[int]) -> float | None:
+        a = idx.get(i)
+        vs = [idx[m] for m in members if m in idx]
+        if a is None or not vs:
+            return None
+        return float(full[a, vs].mean())
+
+    singles = sorted((g for g in groups.values() if len(g["members"]) == 1 and g["fixed"] is None),
+                     key=lambda g: tickets[next(iter(g["members"]))].key)
+    for g in singles:
+        i = next(iter(g["members"]))
+        if where[i] != i or len(groups[i]["members"]) > 1:
             continue
-        k = (min(ci, cj), max(ci, cj))
-        sums[k] += score
-        if kind.startswith("conflict"):
-            blocked.add(k)
-    for i, j in cannot:
-        ci, cj = where[i], where[j]
-        if ci != cj:
-            blocked.add((min(ci, cj), max(ci, cj)))
-    while True:
-        best, best_k = 0.0, None
-        for k, total in sums.items():
-            if k in blocked:
+        best, best_gid = 0.0, None
+        for gid, other in groups.items():
+            if gid == i:
                 continue
-            a, b = clusters[k[0]], clusters[k[1]]
-            if a["fixed"] is not None and b["fixed"] is not None:
+            bot_o = next((tickets[m].bot for m in other["members"] if tickets[m].bot), "")
+            if (tickets[i].bot or "").lower() != (bot_o or "").lower():
                 continue
-            avg = total / (len(a["members"]) * len(b["members"]))
-            if avg > best:
-                best, best_k = avg, k
-        if best_k is None or best < cfg["group"]:
-            break
-        keep, gone = best_k
-        a, b = clusters[keep], clusters.pop(gone)
-        a["members"] |= b["members"]
-        a["fixed"] = a["fixed"] if a["fixed"] is not None else b["fixed"]
-        a["conf"] = min(a["conf"], b["conf"], best)
-        a["exact"] = False
-        new_sums: dict[tuple[int, int], float] = defaultdict(float)
-        new_blocked: set[tuple[int, int]] = set()
-        for (x, y), total in sums.items():
-            x2, y2 = (keep if x == gone else x), (keep if y == gone else y)
-            if x2 != y2:
-                new_sums[(min(x2, y2), max(x2, y2))] += total
-        for x, y in blocked:
-            x2, y2 = (keep if x == gone else x), (keep if y == gone else y)
-            if x2 != y2:
-                new_blocked.add((min(x2, y2), max(x2, y2)))
-        sums, blocked = new_sums, new_blocked
-    related: dict[int, list[tuple[int, float]]] = defaultdict(list)
-    for (x, y), total in sums.items():
-        if x in clusters and y in clusters:
-            avg = total / (len(clusters[x]["members"]) * len(clusters[y]["members"]))
-            if cfg["related"] <= avg < cfg["group"] or (avg >= cfg["group"] and (x, y) in blocked):
-                related[x].append((y, avg))
-                related[y].append((x, avg))
-    out = []
-    for cid, c in clusters.items():
-        c["related"] = sorted(related.get(cid, []), key=lambda r: -r[1])[:5]
-        c["cid"] = cid
-        out.append(c)
+            sc = sim(i, other["members"])
+            if sc is not None and sc > best and not blocked(groups[i], other):
+                best, best_gid = sc, gid
+        if best_gid is not None and best >= cfg["group"]:
+            join(best_gid, i, f"similar problem {best:.2f}", round(best, 4))
+    # Related groups (information only): same bot, similar on average, below the threshold.
+    out = list(groups.values())
+    for g in out:
+        g["related"] = []
+    if len(out) > 1 and vec.shape[0]:
+        cent = {}
+        for n, g in enumerate(out):
+            vs = [idx[m] for m in g["members"] if m in idx]
+            if vs:
+                c = vec[vs].mean(axis=0)
+                cent[n] = c / (np.linalg.norm(c) or 1)
+        for n, g in enumerate(out):
+            if n not in cent:
+                continue
+            bot = next((tickets[m].bot for m in g["members"] if tickets[m].bot), "")
+            rel = []
+            for m2, g2 in enumerate(out):
+                if m2 == n or m2 not in cent:
+                    continue
+                if (next((tickets[m].bot for m in g2["members"] if tickets[m].bot), "") or "").lower() != \
+                        (bot or "").lower():
+                    continue
+                sc = float(cent[n] @ cent[m2])
+                if cfg["related"] <= sc < cfg["group"]:
+                    rel.append((m2, sc))
+            g["related"] = sorted(rel, key=lambda r: -r[1])[:5]
+    for n, g in enumerate(out):
+        g["cid"] = n
     return out
 
 
@@ -525,102 +535,86 @@ def regroup(user: str = "genie-ai", index: bool = True) -> dict:
     """Match, group and consolidate all tickets into articles. Safe to run any time; L2's work is kept."""
     with _lock:
         out = _regroup(user)
-        try:  # problem families for the Review board
-            from genie_ai.kb import families
-
-            out["families"] = families.rebuild(user)
-        except Exception as e:  # noqa: BLE001 – the board still works; families come back at the next regroup
-            log.warning("families not rebuilt: %s", e)
     if index and out.get("changed_cards"):
         schedule_index(user)
     return out
 
 
-def _regroup(user: str) -> dict:
-    cfg = settings()
-    _migrate(user)
-    with session_scope() as s:
-        docs = _latest_tickets(s)
-        bots, tasks = _catalog(s)
-        members = {m.jira_key: m for m in s.scalars(select(KbMember))}
-        arts = {a.id: a for a in s.scalars(select(KbArticle))}
-        labels = list(s.execute(select(KbPairLabel.a_key, KbPairLabel.b_key, KbPairLabel.label)))
-        for d in docs:
-            s.expunge(d)
-        for a in arts.values():
-            s.expunge(a)
-        for m in members.values():
-            s.expunge(m)
-    if not docs:
-        return {"tickets": 0, "articles": 0, "changed_cards": 0}
+def _load(s) -> tuple:
+    members0 = {m.jira_key: m.locked for m in s.scalars(select(KbMember))}
+    docs = [d for d in _latest_tickets(s) if NOISE not in (d.exclude_reason or "")
+            or (d.jira_key in members0 and members0[d.jira_key])]
+    bots, tasks = _catalog(s)
+    members = {m.jira_key: m for m in s.scalars(select(KbMember))}
+    arts = {a.id: a for a in s.scalars(select(KbArticle))}
+    labels = list(s.execute(select(KbPairLabel.a_key, KbPairLabel.b_key, KbPairLabel.label)))
+    for x in (*docs, *arts.values(), *members.values()):
+        s.expunge(x)
+    return docs, bots, tasks, members, arts, labels
+
+
+def _compute(docs, bots, tasks, members, arts, labels, cfg) -> tuple:
     tickets: list[_Ticket] = []
     titles: dict[str, str] = {}
     for i, d in enumerate(docs):
         b, t, rest = bot_task(d.summary or "", bots, tasks)
         tickets.append(_Ticket(i, d, b, t, rest))
         titles[d.jira_key] = rest[:200]
-    by_key = {t.key: t for t in tickets}
-    fields = {
-        "problem": _Field([problem_text(t.doc) for t in tickets], "kbp"),
-        "symptoms": _Field(["\n".join((t.doc.extraction or {}).get("symptoms") or []) for t in tickets], "kbs"),
-        "cause": _Field([t.cause for t in tickets], "kbr"),
-    }
-    new_vectors = sum(f.new for f in fields.values())
-    # Candidates: the nearest problems of each ticket, plus every exact signal.
-    cand: set[tuple[int, int]] = set()
-    pm = fields["problem"]
-    if pm.m.shape[0]:
-        sims = pm.m @ pm.m.T
-        rev = {n: i for i, n in pm.idx.items()}
-        k = min(TOP_K, sims.shape[0] - 1)
-        if k > 0:
-            nearest = np.argpartition(-sims, kth=k, axis=1)[:, :k + 1]
-            for a in range(sims.shape[0]):
-                for b in nearest[a]:
-                    if a != b and sims[a, b] >= cfg["related"] - 0.15:
-                        x, y = rev[a], rev[int(b)]
-                        cand.add((min(x, y), max(x, y)))
-    for t in tickets:
-        for k2 in t.links:
-            if k2 in by_key:
-                cand.add((min(t.i, by_key[k2].i), max(t.i, by_key[k2].i)))
-    same_text: dict[str, list[int]] = defaultdict(list)
-    for t in tickets:
-        for h in (t.problem_hash, t.summary_norm and "s:" + t.summary_norm):
-            if h:
-                same_text[h].append(t.i)
-    for ids in same_text.values():
-        for x in ids:
-            for y in ids:
-                if x < y:
-                    cand.add((x, y))
-    pairs: dict[tuple[int, int], tuple[float, str, str]] = {}
-    cannot: set[tuple[int, int]] = set()
-    must: list[tuple[int, int]] = []
-    for x, y in cand:
-        r = _pair(tickets[x], tickets[y], fields, cfg)
-        if r is None:
-            cannot.add((x, y))
-            continue
-        pairs[(x, y)] = r
-        if r[2] == "exact":
-            must.append((x, y))
-    for a_key, b_key, label in labels:
-        if a_key in by_key and b_key in by_key:
-            x, y = sorted((by_key[a_key].i, by_key[b_key].i))
-            if label == "same":
-                must.append((x, y))
-                pairs[(x, y)] = (1.0, "L2: same problem", "exact")
-            else:
-                cannot.add((x, y))
-                pairs.pop((x, y), None)
     # Tickets whose place L2 decided (or whose article L2 owns) do not move.
     fixed: dict[int, int] = {}
     for t in tickets:
         m = members.get(t.key)
         if m and m.article_id in arts and (m.locked or arts[m.article_id].status in FIXED or arts[m.article_id].edited):
             fixed[t.i] = m.article_id
-    clusters = _cluster(tickets, pairs, cannot, must, fixed, cfg)
+    texts = [problem_text(t.doc) for t in tickets]
+    have = [n for n, x in enumerate(texts) if x]
+    vec, new_vectors = _embed([texts[n] for n in have], "kbp")
+    idx = {n: k for k, n in enumerate(have)}
+    return tickets, titles, _group(tickets, vec, idx, labels, fixed, cfg), new_vectors
+
+
+def compare() -> dict:
+    """Dry run: what grouping the current tickets would give now, next to what is stored – nothing is written."""
+    cfg = settings()
+    with session_scope() as s:
+        docs, bots, tasks, members, arts, labels = _load(s)
+        filtered = sum(1 for d in _latest_tickets(s) if NOISE in (d.exclude_reason or ""))
+    tickets, _, clusters, _ = _compute(docs, bots, tasks, members, arts, labels, cfg)
+    now_of = {tickets[i].key: c["cid"] for c in clusters for i in c["members"]}
+    stored_of = {k: m.article_id for k, m in members.items()}
+
+    def agree(of: dict) -> dict:
+        tp = fp = fn = tn = 0
+        for a, b, label in labels:
+            together = a in of and of.get(a) == of.get(b)
+            if label == "same":
+                tp, fn = tp + together, fn + (not together)
+            else:
+                fp, tn = fp + together, tn + (not together)
+        return {"precision": round(tp / (tp + fp), 3) if tp + fp else None,
+                "recall": round(tp / (tp + fn), 3) if tp + fn else None, "labelled": len(labels)}
+
+    stored_sizes = Counter(stored_of.values())
+    with_fix = sum(1 for t in tickets if t.doc.resolution)
+    by_how = Counter(h[0].split(" 0.")[0] for c in clusters for h in c["how"].values())
+    return {
+        "tickets": len(tickets), "filtered_out": filtered, "tickets_with_fix": with_fix,
+        "now": {"groups": len(clusters), "multi": sum(1 for c in clusters if len(c["members"]) > 1),
+                "single": sum(1 for c in clusters if len(c["members"]) == 1), "agreement": agree(now_of),
+                "joined_by": dict(by_how.most_common())},
+        "stored": {"groups": len(stored_sizes), "multi": sum(1 for n in stored_sizes.values() if n > 1),
+                   "single": sum(1 for n in stored_sizes.values() if n == 1), "agreement": agree(stored_of)},
+    }
+
+
+def _regroup(user: str) -> dict:
+    cfg = settings()
+    _migrate(user)
+    with session_scope() as s:
+        docs, bots, tasks, members, arts, labels = _load(s)
+    if not docs:
+        return {"tickets": 0, "articles": 0, "changed_cards": 0}
+    tickets, titles, clusters, new_vectors = _compute(docs, bots, tasks, members, arts, labels, cfg)
     # Keep article ids stable: a group keeps the article most of its tickets were in.
     claimed: dict[int, int] = {}
     order = sorted(clusters, key=lambda c: (c["fixed"] is None, -len(c["members"])))
@@ -637,6 +631,9 @@ def _regroup(user: str) -> dict:
     stats = Counter()
     pending_pairs = []
     with session_scope() as s:
+        # Tickets that left the KB (filtered out as not useful) no longer count for their article.
+        s.execute(delete(KbMember).where(KbMember.jira_key.not_in([t.key for t in tickets]),
+                                         KbMember.locked.is_(False)))
         for c in order:
             keys = sorted(tickets[i].key for i in c["members"])
             mdocs = [tickets[i].doc for i in c["members"]]
@@ -654,8 +651,10 @@ def _regroup(user: str) -> dict:
             joined = [k for k in keys if k not in before]
             for i in c["members"]:
                 t = tickets[i]
-                best = max(((pairs.get((min(i, j), max(i, j))) or (0.0, "", ""))) for j in c["members"] if j != i) \
-                    if len(c["members"]) > 1 else (1.0, "only ticket", "exact")
+                how, score = c["how"].get(i, ("only ticket", 1.0))
+                if len(c["members"]) > 1 and how == "only ticket":
+                    how = "first ticket of the group"
+                best = (score, how)
                 m = s.get(KbMember, t.key)
                 if m is None:
                     s.add(KbMember(jira_key=t.key, article_id=a.id, how=best[1][:200], score=best[0]))
@@ -727,17 +726,17 @@ def _regroup(user: str) -> dict:
                     s.execute(delete(KbDocument).where(KbDocument.id == a.card_doc_id))
                 s.delete(a)
             stats["removed"] += 1
-        # Borderline pairs for L2's optional "same problem?" check.
+        # Optional quality check: pairs that were put together by meaning (not by an exact signal).
         labelled = {(a2, b2) for a2, b2, _ in labels}
-        aid_of = {tickets[i].key: c["aid"] for c in order for i in c["members"]}
-        for (x, y), (score, how, kind) in pairs.items():
-            if kind == "exact" or not cfg["related"] <= score <= cfg["strong"]:
-                continue
-            ka, kb = sorted((tickets[x].key, tickets[y].key))
-            if (ka, kb) not in labelled:
-                pending_pairs.append({"a": ka, "b": kb, "score": score, "how": how,
-                                      "together": aid_of.get(ka) == aid_of.get(kb)})
-        pending_pairs.sort(key=lambda p: abs(p["score"] - cfg["group"]))
+        for c in order:
+            joined_by_meaning = [i for i in c["members"] if c["how"].get(i, ("", 1.0))[1] < 1.0]
+            first = min(c["members"], key=lambda i: tickets[i].key)
+            for i in joined_by_meaning:
+                ka, kb = sorted((tickets[first].key, tickets[i].key))
+                if ka != kb and (ka, kb) not in labelled:
+                    pending_pairs.append({"a": ka, "b": kb, "score": c["how"][i][1], "how": c["how"][i][0],
+                                          "together": True})
+        pending_pairs.sort(key=lambda p: hashlib.sha1(f"{utcnow():%Y-%m}{p['a']}{p['b']}".encode()).hexdigest())
         row = s.get(ControlSetting, PAIRS_KEY) or ControlSetting(key=PAIRS_KEY)
         row.value, row.updated_by = {"pairs": pending_pairs[:200], "at": utcnow().isoformat()}, user
         s.merge(row)
@@ -745,7 +744,7 @@ def _regroup(user: str) -> dict:
         audit(s, user, "kb.articles.regrouped", "kb_articles", "", tickets=len(tickets), articles=total,
               **{k: v for k, v in stats.items()})
     return {"tickets": len(tickets), "articles": int(total), "new_embeddings": new_vectors,
-            "pairs_scored": len(pairs), **{k: stats[k] for k in ("new", "auto_published", "needs_check",
+            "by_meaning": len(pending_pairs), **{k: stats[k] for k in ("new", "auto_published", "needs_check",
                                                                "revalidate", "removed", "changed_cards")}}
 
 
@@ -841,7 +840,8 @@ def _row(a: KbArticle, n_members: int) -> dict:
             "workarounds": sum(1 for x in a.solutions or [] if x.get("kind") == "workaround"),
             "confidence": a.confidence, "needs_check": a.needs_check, "check_reason": a.check_reason,
             "revalidate_reason": a.revalidate_reason, "auto_published": a.auto_published, "edited": a.edited,
-            "conflicts": len(a.conflicts or []), "version": a.version,
+            "conflicts": len(a.conflicts or []), "version": a.version, "proven_runs": a.proven_runs or 0,
+            "validated": a.status in ANSWERING and bool(a.proven_runs),
             "answers_users": a.status in ANSWERING and a.rca_status != "unconfirmed" and bool(usable_solutions(a)),
             "published_by": a.published_by, "published_at": a.published_at.isoformat() if a.published_at else None,
             "updated_at": a.updated_at.isoformat() if a.updated_at else None}
@@ -922,11 +922,7 @@ def detail(aid: int) -> dict:
                          "status": rel[r["id"]].status} for r in a.related or [] if r.get("id") in rel],
             "tickets_detail": tickets, "versions": versions,
             "why": _why(a, tickets)})
-        from genie_ai.kb import families
-
-        f = s.get(KbFamily, a.family_id) if a.family_id else None
-        out.update(quality=families.quality(a, len(ms)), lane=families.lane(a, len(ms)),
-                   family={"id": f.id, "name": f.name} if f else None)
+        out.update(quality=quality(a, len(ms)), bucket=bucket(a, len(ms)))
         return out
 
 
@@ -1022,7 +1018,8 @@ def save(aid: int, user: str, values: dict, publish: bool = False) -> dict:
 
 
 def set_status(aid: int, user: str, status: str, reason: str = "") -> dict:
-    """reject (not useful knowledge) | retire (out of date) | review (take back for review) | confirm (revalidated)."""
+    """reject (archive: not useful) | retire (out of date) | reference (keep as L2 context, never answers users) |
+    review (take back for review) | confirm (revalidated)."""
     with session_scope() as s:
         a = s.get(KbArticle, aid)
         if a is None:
@@ -1032,7 +1029,7 @@ def set_status(aid: int, user: str, status: str, reason: str = "") -> dict:
                 raise ArticleError("Only an article to revalidate can be confirmed")
             a.status, a.revalidate_reason, a.published_by, a.published_at = "published", "", user, utcnow()
             a.needs_check, a.check_reason = False, ""
-        elif status in ("rejected", "retired", "review"):
+        elif status in ("rejected", "retired", "review", "reference"):
             a.status = status
             if reason:
                 a.revalidate_reason = _clean(reason, 300)
@@ -1200,7 +1197,7 @@ def split(aid: int, keys: list[str], user: str) -> dict:
         keys = [k for k in keys if k in current]
         if not keys or len(keys) == len(current):
             raise ArticleError("Choose some, not all, of the article's tickets")
-        a = KbArticle(status="review", created_at=utcnow(), family_id=s.get(KbArticle, aid).family_id)
+        a = KbArticle(status="review", created_at=utcnow())
         s.add(a)
         s.flush()
         _version(s, a, user, "created")
@@ -1268,6 +1265,158 @@ def metrics() -> dict:
             "note": "" if rows else "No answers yet – grouping uses the default thresholds."}
 
 
+# ── review queue: three buckets ───────────────────────────────────────────────────────
+BUCKETS = ("ready", "fix", "oneoff")
+OPEN = ("draft", "review", "revalidate")
+
+
+def jira_solutions(a: KbArticle) -> list[dict]:
+    """Fixes and workarounds from Jira or L2 – an AI suggestion counts only once a real rerun proved it."""
+    return [x for x in a.solutions or [] if x.get("text") and (x.get("source") != "AI" or x.get("proven"))]
+
+
+def quality(a: KbArticle, tickets: int) -> dict:
+    """Checklist on each card. must = needed to publish; the rest show what would make the article better."""
+    from genie_ai import plain_language
+
+    sols = a.solutions or []
+    ut = a.user_text or {}
+    user_ok = plain_language.check(ut.get("message", ""), ut.get("steps") or [])["ok"] if ut else None
+    items = [
+        ("title", "Has a title", bool((a.title or "").strip()), True),
+        ("problem", "Problem described", len((a.problem or a.title or "").strip()) >= 15, True),
+        ("solution", "Has a workaround or fix", any(x.get("text") for x in sols), True),
+        ("cause", "Cause written down", bool((a.root_cause or "").strip()), False),
+        ("confirmed", "Cause confirmed", a.rca_status == "confirmed", False),
+        ("workaround", "Workaround for the user", any(x.get("kind") == "workaround" for x in sols), False),
+        ("from_jira", "Fix comes from Jira or L2 (not only AI)", bool(jira_solutions(a)), False),
+        ("evidence", "Seen in 2 or more tickets", tickets >= 2, False),
+        ("environment", "Bot known", bool(a.bot), False),
+    ]
+    if user_ok is not None:
+        items.append(("user_text", "User wording is plain", bool(user_ok), False))
+    checks = [{"key": k, "label": lab, "ok": ok, "must": must} for k, lab, ok, must in items]
+    return {"checks": checks, "score": round(sum(c["ok"] for c in checks) / len(checks), 2),
+            "can_approve": all(c["ok"] for c in checks if c["must"])}
+
+
+def bucket(a: KbArticle, tickets: int) -> str:
+    """ready: a cause and a fix from Jira/L2, seen in 2+ tickets or confirmed – L2 reads and publishes.
+    fix: cause or fix missing – ask the AI on click, or write it. oneoff: a single ticket that is not ready.
+    done: published, reference, retired or rejected – not in the queue."""
+    if a.status not in OPEN:
+        return "done"
+    has_fix, has_cause = bool(jira_solutions(a)), bool((a.root_cause or "").strip())
+    if has_fix and has_cause and (tickets >= 2 or a.rca_status == "confirmed") and not a.conflicts:
+        return "ready"
+    if a.status == "revalidate" or tickets >= 2:
+        return "ready" if a.status == "revalidate" else "fix"
+    return "oneoff"
+
+
+def queue(bot: str = "", bucket_: str = "", q: str = "") -> dict:
+    """The Review queue: counts per bot and bucket, and the cards of one bot / bucket."""
+    with session_scope() as s:
+        counts = dict(s.execute(select(KbMember.article_id, func.count()).group_by(KbMember.article_id)).all())
+        arts = list(s.scalars(select(KbArticle).where(KbArticle.status.in_(OPEN))))
+        info = [(bucket(a, counts.get(a.id, 0)), a) for a in arts]
+        per_bot: dict[str, Counter] = {}
+        for b, a in info:
+            per_bot.setdefault(a.bot or "", Counter())[b] += 1
+        bots = [{"bot": k, "buckets": {x: c.get(x, 0) for x in BUCKETS}, "open": sum(c.values())}
+                for k, c in sorted(per_bot.items(), key=lambda x: (-sum(x[1].values()), x[0]))]
+        totals = {x: sum(c.get(x, 0) for c in per_bot.values()) for x in BUCKETS}
+        ql = (q or "").strip().lower()
+        hit_keys = set(s.scalars(select(KbMember.article_id).where(func.lower(KbMember.jira_key) == ql))) if ql else set()
+        items = []
+        for b, a in info:
+            if bot and (a.bot or "") != bot or bucket_ and b != bucket_:
+                continue
+            if ql and not (a.id in hit_keys or ql in (a.title or "").lower() or ql in (a.problem or "").lower()
+                           or ql == f"kb-{a.id}"):
+                continue
+            row = _row(a, counts.get(a.id, 0))
+            row.update(bucket=b, quality=quality(a, counts.get(a.id, 0)), ai_draft=bool(a.ai_fix),
+                       approve_batch=a.approve_batch, root_cause=(a.root_cause or "")[:300],
+                       first_solution=next((x["text"][:300] for x in jira_solutions(a)), ""))
+            items.append(row)
+        order = {"ready": 0, "fix": 1, "oneoff": 2}
+        items.sort(key=lambda r: (order.get(r["bucket"], 9), r["status"] != "revalidate", -r["tickets"], r["id"]))
+        return {"bots": bots, "totals": totals, "items": items[:300], "total": len(items)}
+
+
+def publish_many(ids: list[int], user: str) -> dict:
+    """Publish several ready articles at once. One batch id: Undo takes them all back to review."""
+    batch = uuid.uuid4().hex[:12]
+    done, skipped = [], []
+    with session_scope() as s:
+        counts = dict(s.execute(select(KbMember.article_id, func.count()).group_by(KbMember.article_id)).all())
+        now = utcnow()
+        for aid in dict.fromkeys(ids[:300]):
+            a = s.get(KbArticle, aid)
+            if a is None or bucket(a, counts.get(aid, 0)) != "ready" or not quality(a, counts.get(aid, 0))["can_approve"]:
+                skipped.append(aid)
+                continue
+            a.status, a.auto_published, a.published_by, a.published_at = "published", False, user, now
+            a.needs_check, a.check_reason, a.revalidate_reason = False, "", ""
+            a.reviewed_at, a.approve_batch = now, batch
+            _version(s, a, user, "published (several)")
+            _write_card(s, a, _members(s, aid))
+            done.append(aid)
+        if not done:
+            raise ArticleError("None of these is ready to publish")
+        audit(s, user, "kb.articles.published_many", "kb_article", "", batch=batch, articles=done)
+    schedule_index(user)
+    return {"published": len(done), "skipped": skipped, "batch": batch, "articles": done}
+
+
+def undo_batch(batch: str, user: str) -> dict:
+    with session_scope() as s:
+        back = []
+        for a in s.scalars(select(KbArticle).where(KbArticle.approve_batch == batch)):
+            if a.status == "published":
+                a.status, a.published_by, a.published_at = "review", "", None
+                _version(s, a, user, "publish undone")
+                _write_card(s, a, _members(s, a.id))
+                back.append(a.id)
+            a.approve_batch = None
+        audit(s, user, "kb.articles.publish_undone", "kb_article", "", batch=batch, articles=back)
+    if back:
+        schedule_index(user)
+    return {"batch": batch, "back_to_review": len(back)}
+
+
+def draft_ids(bot: str = "", bucket_: str = "fix") -> list[int]:
+    """Articles for AI drafts: in the 'needs a fix' bucket (or the given one), no saved AI draft yet."""
+    with session_scope() as s:
+        counts = dict(s.execute(select(KbMember.article_id, func.count()).group_by(KbMember.article_id)).all())
+        q = select(KbArticle).where(KbArticle.status.in_(OPEN))
+        if bot:
+            q = q.where(KbArticle.bot == bot)
+        return [a.id for a in s.scalars(q.order_by(KbArticle.id))
+                if not a.ai_fix and bucket(a, counts.get(a.id, 0)) == bucket_]
+
+
+# ── proof from real reruns ────────────────────────────────────────────────────────────
+def record_proof(s, kb_key: str, incident_id: int) -> bool:
+    """A user's real rerun worked after this article answered (called in the outcome transaction). Simulated and test
+    reruns never get here. A published article with a proof is "Validated"."""
+    if not (kb_key or "").startswith("KB-") or not kb_key[3:].isdigit():
+        return False
+    a = s.get(KbArticle, int(kb_key[3:]))
+    if a is None:
+        return False
+    a.proven_runs = (a.proven_runs or 0) + 1
+    a.last_proven_at = utcnow()
+    audit(s, "genie-ai", "kb.article.proven", "kb_article", a.id, incident_id=incident_id, runs=a.proven_runs)
+    return True
+
+
+def proven_this_month(s) -> int:
+    start = utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    return int(s.scalar(select(func.count(KbArticle.id)).where(KbArticle.last_proven_at >= start)) or 0)
+
+
 # ── overview ──────────────────────────────────────────────────────────────────────────
 def overview() -> dict:
     with session_scope() as s:
@@ -1283,6 +1432,10 @@ def overview() -> dict:
         imports = list(s.scalars(select(KbImport).where(KbImport.source == "jira")))
         last_sync = max(((i.stats or {}).get("jira") or {}).get("last_sync", "") for i in imports) if imports else ""
         in_articles = len(member_keys(s))
+        validated = sum(1 for a in pub if a.proven_runs)
+        proven_month = proven_this_month(s)
+        filtered = sum(1 for d in tickets if NOISE in (d.exclude_reason or ""))
+    queue_totals = queue()["totals"]
     ai = sum(1 for d in tickets if (d.extraction or {}).get("source") == "ai")
     with_cause = sum(1 for d in tickets if _cause(d)[0])
     return {
@@ -1295,4 +1448,6 @@ def overview() -> dict:
         "rca_confirmed_pct": round(100 * sum(1 for a in pub if a.rca_status == "confirmed") / len(pub)) if pub else None,
         "tickets_with_cause_pct": round(100 * with_cause / len(tickets)) if tickets else None,
         "last_sync": last_sync, "sources": len(imports), "metrics": metrics(), "settings": settings(),
+        "validated": validated, "proven_this_month": proven_month, "filtered_out": filtered,
+        "queue": queue_totals,
     }

@@ -404,7 +404,7 @@ def platform() -> dict:
             shown = v if isinstance(v, (str, int, float, bool, list, dict)) or v is None else str(v)
         values.append({"name": name, "env": "GENIE_" + name.upper(), "value": shown})
     from genie_ai import l2_suggest
-    from genie_ai.kb import fix_extract
+    from genie_ai.kb import extract as fix_extract
     from genie_ai.triage import llm
 
     known = {"diagnosis": llm.SYSTEM_PROMPT, l2_suggest.PURPOSE: l2_suggest.SYSTEM, fix_extract.PURPOSE: fix_extract.SYSTEM,

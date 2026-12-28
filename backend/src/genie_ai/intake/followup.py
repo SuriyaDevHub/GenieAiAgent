@@ -102,6 +102,14 @@ def _apply_outcome(doc: dict, actor: str = "guard") -> int | None:
                     learning.suggest_from_success(s, inc)
             except Exception as e:  # noqa: BLE001 – learning must never block the fix check
                 log.warning("AI suggestion failed: %s", type(e).__name__)
+            if inc.source == "kb":
+                from genie_ai.kb import articles
+
+                try:
+                    with s.begin_nested():
+                        articles.record_proof(s, (inc.decision or {}).get("kb_key") or "", inc.id)
+                except Exception as e:  # noqa: BLE001 – same: never blocks the fix check
+                    log.warning("KB proof not recorded: %s", type(e).__name__)
         audit(s, actor, "incident.outcome", "incident", inc.id, result=result, trigger=inc.outcome["trigger"])
         return inc.id
 

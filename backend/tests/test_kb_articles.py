@@ -4,7 +4,7 @@ from sqlalchemy import select
 
 from genie_ai.db import BotTask, KbArticle, KbDocument, KbImport, KbMember, session_scope
 from genie_ai.kb import articles
-from genie_ai.kb.preprocess import rules_extraction
+from genie_ai.kb.extract import rules_extraction
 
 
 def _imp(s, name="art-test.csv"):

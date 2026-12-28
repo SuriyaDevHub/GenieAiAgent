@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from genie_ai.contracts import ChatReply, IntegrationError
-from genie_ai.kb.fix_evidence import Comment, find_fix
+from genie_ai.kb.extract import Comment, find_fix
 
 FAKE_ISIN = "US0378331005"
 
@@ -107,7 +107,7 @@ def test_comment_scoring_picks_the_real_fix():
 def test_jira_epic_import_review_and_ai(jira, monkeypatch):
     from genie_ai.api.main import create_app
     from genie_ai.auth import allowed
-    from genie_ai.kb import fix_extract
+    from genie_ai.kb import extract as fix_extract
 
     body = {"epic_names": ["GIAT 2026 Q1 - Prod Issues", "GIAT 2026 Q2 - Prod Issues"], "summary_text": "IM",
             "extra_jql": "", "max_comments": 0, "project_key": "giat"}
@@ -162,16 +162,23 @@ def test_jira_epic_import_review_and_ai(jira, monkeypatch):
 
             def complete(self, system, user, *, max_tokens, temperature, json_mode):
                 assert FAKE_ISIN not in user and system == fix_extract.SYSTEM and "[D]" in user
-                if "window title is different" in user:
-                    return ChatReply(json.dumps({
-                        "problem": "IM bot cannot find the ICON window", "symptoms": ["Window not found"],
-                        "confirmed_rca": "Window title changed after the app upgrade", "rca_status": "confirmed",
-                        "suspected_rca": ["ICON slow to open"], "resolution_steps": ["Update the window selector"],
-                        "evidence": [{"ref": 3, "type": "CONFIRMED_RCA", "statement": "window title is different"},
-                                     {"ref": 99, "type": "RESOLUTION", "statement": "made up"}],
-                        "confidence": 0.8}), 300, 40)
-                return ChatReply(json.dumps({"problem": "something", "rca_status": "confirmed",
-                                             "confirmed_rca": "a guess without evidence", "confidence": 0.4}), 200, 20)
+                import re as _re
+                parts = _re.split(r'<ticket id="(\d+)">', user)[1:]
+                assert 1 <= len(parts) // 2 <= fix_extract.BATCH  # several tickets per call
+                out = []
+                for n, body in zip(parts[::2], parts[1::2], strict=True):
+                    if "window title is different" in body:
+                        out.append({"id": int(n),
+                            "problem": "IM bot cannot find the ICON window", "symptoms": ["Window not found"],
+                            "confirmed_rca": "Window title changed after the app upgrade", "rca_status": "confirmed",
+                            "suspected_rca": ["ICON slow to open"], "resolution_steps": ["Update the window selector"],
+                            "evidence": [{"ref": 3, "type": "CONFIRMED_RCA", "statement": "window title is different"},
+                                         {"ref": 99, "type": "RESOLUTION", "statement": "made up"}],
+                            "confidence": 0.8})
+                    else:
+                        out.append({"id": int(n), "problem": "something", "rca_status": "confirmed",
+                                    "confirmed_rca": "a guess without evidence", "confidence": 0.4})
+                return ChatReply(json.dumps({"tickets": out}), 300, 40)
 
         monkeypatch.setenv("GENIE_LLM_PROVIDER", "openai")
         monkeypatch.setenv("GENIE_KB_AI_EXTRACT_MAX_DOCS", "200")
@@ -188,10 +195,10 @@ def test_jira_epic_import_review_and_ai(jira, monkeypatch):
         from genie_ai.db import KbDocument, session_scope
         with session_scope() as s:
             ex = s.get(KbDocument, g12["id"]).extraction
-            other = s.get(KbDocument, by_key["GIAT-11"]["id"]).extraction
+            others = [s.get(KbDocument, x["id"]).extraction or {} for k, x in by_key.items() if k != "GIAT-12"]
         assert ex["source"] == "ai" and ex["rca_status"] == "confirmed"
         assert [e["where"] for e in ex["evidence"]] == ["comment 3"]  # evidence that does not exist is dropped
-        assert other["rca_status"] != "confirmed"  # "confirmed" without a cited statement is not trusted
+        assert not any(o.get("source") == "ai" and o.get("rca_status") == "confirmed" for o in others)  # no cited statement
         assert c.post("/api/v1/kb/ai-extract/estimate", json={}).json()["tickets"] == 0  # never paid twice
         one = c.post("/api/v1/kb/ai-extract/estimate", json={"doc_ids": [g12["id"]], "force": True}).json()
         assert one["tickets"] == 1  # per ticket, forced: re-read on purpose

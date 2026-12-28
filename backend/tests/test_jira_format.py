@@ -3,8 +3,7 @@
 from datetime import UTC, datetime, timedelta
 
 from genie_ai.integrations import jira_format as jf
-from genie_ai.kb.description_sections import split_sections
-from genie_ai.kb.preprocess import clean_jira_markup
+from genie_ai.kb.extract import clean_jira_markup, split_sections
 
 
 def _members(n: int, users: int) -> list[jf.Member]:

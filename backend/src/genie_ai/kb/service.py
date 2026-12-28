@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from genie_ai.config import Settings, get_settings
 from genie_ai.contracts import IntegrationError
 from genie_ai.db import (
+    ControlSetting,
     EmbeddingCache,
     IndexVersion,
     Job,
@@ -31,9 +32,16 @@ from genie_ai.db import (
 )
 from genie_ai.kb import jira_source, snapshot
 from genie_ai.kb.embedder import get_embedder
-from genie_ai.kb.fix_evidence import NO_FIX_REASON
+from genie_ai.kb.extract import (
+    KEEP_KEY,
+    NO_FIX_REASON,
+    NOISE,
+    PreparedDoc,
+    estimate_tokens,
+    prepare_document,
+    render_text,
+)
 from genie_ai.kb.jira_import import read_csv, row_to_fields, suggest_mapping, validate_mapping
-from genie_ai.kb.preprocess import PreparedDoc, estimate_tokens, prepare_document, render_text
 from genie_ai.kb.vector_index import active_index, build_index, save_index
 from genie_ai.masking.masker import LeakGate, get_masker
 
@@ -86,7 +94,57 @@ def _prepare_kwargs(settings: Settings) -> dict:
         require_resolution_text=settings.kb_require_resolution_text,
         max_chars=settings.kb_doc_max_chars,
         min_fix_score=settings.kb_fix_min_score,
+        keep=keep_keys(),
     )
+
+
+# ── value filter: tickets "not useful for the KB" and the ones L2 brought back ───────
+def keep_keys() -> set[str]:
+    with session_scope() as s:
+        row = s.get(ControlSetting, KEEP_KEY)
+        return set((row.value or {}).get("keys") or []) if row else set()
+
+
+def set_keep(doc_id: int, keep: bool, user: str) -> dict:
+    """Bring a filtered ticket back into the KB (keep=True), or let the filter decide again (keep=False)."""
+    settings = get_settings()
+    with session_scope() as s:
+        d = s.get(KbDocument, doc_id)
+        if d is None:
+            raise KbError("Document not found")
+        row = s.get(ControlSetting, KEEP_KEY) or ControlSetting(key=KEEP_KEY, value={"keys": []})
+        keys = set((row.value or {}).get("keys") or [])
+        keys = keys | {d.jira_key} if keep else keys - {d.jira_key}
+        row.value, row.updated_by = {"keys": sorted(keys)}, user
+        s.merge(row)
+        reasons = [r for r in (d.exclude_reason or "").split("; ") if r and not r.startswith(NOISE)]
+        why = (d.extraction or {}).get("noise")
+        if not keep and why:
+            reasons.append(f"{NOISE}: {why}")
+        d.exclude_reason = "; ".join(reasons)
+        d.included = not reasons
+        apply_fix(d, settings)
+        audit(s, user, "kb.document.keep" if keep else "kb.document.unkeep", "kb_document", doc_id,
+              jira_key=d.jira_key)
+        return {"id": d.id, "jira_key": d.jira_key, "included": d.included, "exclude_reason": d.exclude_reason}
+
+
+def filtered(offset: int = 0, limit: int = 50) -> dict:
+    """Tickets the value filter took out, newest version of each, with the reason."""
+    with session_scope() as s:
+        latest: dict[str, KbDocument] = {}
+        for d in s.scalars(select(KbDocument).join(KbImport, KbImport.id == KbDocument.import_id)
+                           .where(KbImport.source.in_(["csv", "jira"]) | KbImport.source.is_(None))
+                           .order_by(KbDocument.import_id, KbDocument.id)):
+            latest[d.jira_key] = d
+        keep = keep_keys()
+        rows = [d for d in latest.values() if NOISE in (d.exclude_reason or "") or d.jira_key in keep]
+        why = Counter((d.extraction or {}).get("noise") or "" for d in rows if d.jira_key not in keep)
+        rows.sort(key=lambda d: (d.jira_key in keep, d.jira_key))
+        return {"total": len(rows), "by_reason": {k: v for k, v in why.most_common() if k},
+                "items": [{"id": d.id, "jira_key": d.jira_key, "summary": d.summary, "status": d.status,
+                           "reason": (d.extraction or {}).get("noise") or "", "kept": d.jira_key in keep}
+                          for d in rows[offset:offset + limit]]}
 
 
 def create_import(filename: str, data: bytes, user: str) -> KbImport:

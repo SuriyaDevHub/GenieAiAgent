@@ -149,7 +149,7 @@ def test_all_reruns_ok_proposed_issue_l2_closes_or_raises_jira(client, monkeypat
     f = jira.build_known_issue_fields(ki_id, record=seen["record"])
     assert "for the record" in f["summary"] and "Resolved by L1 resolution" in f["description"]
     assert f["description"].count("Not required – resolved by L1 resolution") == 2 and "To be filled by L2" not in f["description"]
-    from genie_ai.kb.description_sections import split_sections
+    from genie_ai.kb.extract import split_sections
     assert not split_sections("Problem statement: x\nL2 Resolution: Not required – resolved by L1 resolution.").resolution
     from genie_ai.notify import emails
     subj, html = emails.new_ticket_team(key="GIAT-960", bot="RROK2", tasks=["T"], title="x", diagnosis="Bot defect", runs=2,

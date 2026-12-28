@@ -1,5 +1,5 @@
 import { fmt } from "../time";
-// Knowledge: one article per problem, built from Jira tickets. Overview · Review · Articles · Ask · Sources.
+// Knowledge: one article per problem, built from Jira tickets. Review · Published (with Ask) · Import & settings.
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -13,7 +13,7 @@ import KbImports from "./KbImports";
 import KbIndex from "./KbIndex";
 
 // ── types ─────────────────────────────────────────────────────────────────────────────
-type Status = "draft" | "review" | "published" | "revalidate" | "retired" | "rejected";
+type Status = "draft" | "review" | "published" | "revalidate" | "reference" | "retired" | "rejected";
 interface Sol { kind: "fix" | "workaround"; text: string; source: string; proven?: boolean; proven_incident?: number; proven_by?: string }
 interface AiFix { enough_evidence: boolean; fix: string; workaround: string; user_message: string; user_steps: string[];
   verification: string[]; confidence: number; based_on: string[]; model: string; at: string; by: string; tokens: number; cost_usd: number;
@@ -23,6 +23,7 @@ interface Row {
   solutions: number; fixes: number; workarounds: number; confidence: number; needs_check: boolean; check_reason: string;
   revalidate_reason: string; auto_published: boolean; edited: boolean; conflicts: number; version: number;
   answers_users: boolean; published_by: string; published_at: string | null; updated_at: string | null;
+  proven_runs: number; validated: boolean;
 }
 interface Ticket {
   jira_key: string; how: string; score: number; locked: boolean; doc_id: number | null; summary: string; status: string;
@@ -42,63 +43,46 @@ interface Detail extends Omit<Row, "conflicts"> {
 }
 type DetailOut = Omit<Detail, "solutions"> & { solutions: Sol[];
   quality?: { checks: { key: string; label: string; ok: boolean; must: boolean }[]; score: number; can_approve: boolean };
-  family?: { id: number; name: string } | null };
+  bucket?: string };
 interface Overview {
   tickets: number; in_articles: number; ai_extracted: number; articles: number; by_status: Record<string, number>;
   published: number; to_review: number; gaps: number; needs_check: number; multi_ticket: number; exact_duplicates: number;
   answering: number; rca_confirmed_pct: number | null; tickets_with_cause_pct: number | null; last_sync: string; sources: number;
-  metrics: Metrics; settings: Settings;
+  metrics: Metrics; settings: Settings; validated: number; proven_this_month: number; filtered_out: number;
+  queue: { ready: number; fix: number; oneoff: number };
 }
 interface Metrics { labelled: number; by_l2: number; same: number; different: number; precision: number | null; recall: number | null; note: string }
-interface Settings { group: number; strong: number; related: number; rca_conflict: number; weights: Record<string, number>; auto_publish: boolean; sync_every_hours: number }
+interface Settings { group: number; strong: number; related: number; auto_publish: boolean; sync_every_hours: number }
 interface Pair { a: string; b: string; score: number; how: string; together: boolean; a_summary: string; b_summary: string;
   a_problem: string; b_problem: string; a_cause: string; b_cause: string }
 interface Estimate { tickets: number; waiting: number; max_per_click: number; est_tokens_in: number; est_tokens_out_max: number;
-  est_cost_usd_max: number; used_today: number; daily_cap: number; fits_today: boolean; model: string; enabled: boolean }
+  est_cost_usd_max: number; used_today: number; daily_cap: number; fits_today: boolean; model: string; enabled: boolean; per_call?: number; calls?: number }
 
 export const STATUS: Record<Status, { label: string; color: "warning" | "success" | "subtle" | "informative" | "danger" | "important" }> = {
   draft: { label: "Gap – no fix yet", color: "subtle" }, review: { label: "To review", color: "warning" },
   published: { label: "Published", color: "success" }, revalidate: { label: "Revalidate", color: "important" },
-  retired: { label: "Retired", color: "informative" }, rejected: { label: "Rejected", color: "danger" },
+  reference: { label: "Kept for reference", color: "informative" },
+  retired: { label: "Retired", color: "informative" }, rejected: { label: "Archived", color: "danger" },
 };
 const RCA: Record<string, string> = { confirmed: "Cause confirmed", unconfirmed: "Cause suspected", unknown: "Cause unknown" };
 const usd = (n: number) => `$${n.toFixed(n < 0.01 ? 4 : 2)}`;
 const pct = (n: number | null | undefined) => (n == null ? "–" : `${Math.round(n * 100)}%`);
 
-// ── Overview ──────────────────────────────────────────────────────────────────────────
-export function KbOverview() {
+// ── Figures on top of Review ──────────────────────────────────────────────────────────
+export function KbFigures() {
   const ov = useQuery({ queryKey: ["kb-overview"], queryFn: () => api.get<Overview>("/kb/overview") });
   const o = ov.data;
-  if (!o) return <div className="card"><ErrorBar error={ov.error} />{!ov.error && <p className="muted">Loading…</p>}</div>;
-  const steps: [string, string, string][] = [
-    ["Jira tickets", String(o.tickets), o.last_sync ? `last sync ${fmt(o.last_sync)}` : "not synced yet"],
-    ["Read", `${o.ai_extracted} by AI`, `${o.tickets - o.ai_extracted} by rules only`],
-    ["Grouped", `${o.articles} articles`, `${o.multi_ticket} with 2+ tickets · ${o.exact_duplicates} exact duplicates`],
-    ["L2 review", `${o.to_review} to review`, `${o.needs_check} to check grouping · ${o.gaps} gaps`],
-    ["Published", String(o.published), `${o.answering} answer users`],
-  ];
+  if (!o) return <ErrorBar error={ov.error} />;
   return (
-    <>
-      <div className="card">
-        <div className="card-head"><h2>How the knowledge base is built</h2></div>
-        <p className="muted">Every Jira ticket belongs to one article. Tickets that describe the same problem and root cause
-          share one article, with every fix and workaround kept and each linked to its ticket. Only <strong>published</strong> articles
-          with a confirmed (or not suspected) cause answer users; everything else is shown to L2 only.</p>
-        <ol className="kb-steps">{steps.map(([t, v, s]) => <li key={t}><span className="l">{t}</span><strong>{v}</strong><span className="muted small">{s}</span></li>)}</ol>
-      </div>
-      <div className="kpis">
-        <Kpi label="Articles answering users" value={o.answering} />
-        <Kpi label="To review" value={<Link to="/kb/review">{o.to_review}</Link>} />
-        <Kpi label="Check grouping" value={<Link to="/kb/review?view=check">{o.needs_check}</Link>} />
-        <Kpi label="Knowledge gaps (no fix)" value={<Link to="/kb/review?view=gaps">{o.gaps}</Link>} />
-        <Kpi label="Published with confirmed cause" value={o.rca_confirmed_pct == null ? "–" : `${o.rca_confirmed_pct}%`} />
-        <Kpi label="Tickets with a cause written" value={o.tickets_with_cause_pct == null ? "–" : `${o.tickets_with_cause_pct}%`} />
-      </div>
-      <div className="grid2" style={{ marginTop: 16 }}>
-        <GroupingQuality m={o.metrics} s={o.settings} />
-        <PairCheck />
-      </div>
-    </>
+    <div className="kpis kb-figures">
+      <Kpi label="Jira tickets" value={o.tickets} />
+      <Kpi label="Left out (no value)" value={<Link to="/kb/sources#filtered">{o.filtered_out}</Link>} />
+      <Kpi label="Ready to publish" value={o.queue.ready} />
+      <Kpi label="Need a fix" value={o.queue.fix} />
+      <Kpi label="One-offs" value={o.queue.oneoff} />
+      <Kpi label="Published · answer users" value={`${o.published} · ${o.answering}`} />
+      <Kpi label="Proven by reruns this month" value={o.proven_this_month} />
+    </div>
   );
 }
 
@@ -106,16 +90,16 @@ function GroupingQuality({ m, s }: { m: Metrics; s: Settings }) {
   return (
     <div className="card">
       <div className="card-head"><h2>Grouping quality</h2><Hint text="Measured against L2's answers to “same problem?” and their splits / merges. Optional: grouping works without them." /></div>
-      <p className="muted small">Tickets join an article when they are similar on average ≥ {s.group.toFixed(2)}; below {s.strong.toFixed(2)} the
-        article asks L2 to check the grouping; {s.related.toFixed(2)}–{s.group.toFixed(2)} is shown as related only.</p>
+      <p className="muted small">First, tickets of the same bot with the same error, title or problem text (or a Jira “Duplicate” link)
+        share an article. Then a ticket with no such match joins the most similar article of its bot when they are similar on
+        average ≥ {s.group.toFixed(2)}; otherwise it stays on its own. {s.related.toFixed(2)}–{s.group.toFixed(2)} is shown as related only.</p>
       <div className="kpis">
         <Kpi label="Answers from L2" value={m.by_l2} />
         <Kpi label="Precision" value={pct(m.precision)} />
         <Kpi label="Recall" value={pct(m.recall)} />
       </div>
       {m.note && <p className="muted small">{m.note}</p>}
-      <p className="muted small">Score = {Object.entries(s.weights).map(([k, v]) => `${v.toFixed(2)}·${k}`).join(" + ")}. A part missing on
-        either ticket is left out and the rest re-weighted. Different bots, and two confirmed causes that disagree, are never grouped.</p>
+      <p className="muted small">Different bots, two confirmed causes that disagree, and pairs L2 marked “different” are never grouped.</p>
     </div>
   );
 }
@@ -131,8 +115,9 @@ function PairCheck() {
   const p = q.data?.items[0];
   return (
     <div className="card">
-      <div className="card-head"><h2>Same problem? <span className="muted small">optional · {q.data?.waiting ?? 0} borderline pairs</span></h2></div>
-      {!p && <p className="muted">Nothing to check. Borderline pairs appear here after grouping.</p>}
+      <div className="card-head"><h2>Spot check <span className="muted small">optional · {q.data?.waiting ?? 0} pairs grouped by meaning</span></h2>
+        <Hint text="A few pairs a month is enough: they measure how well grouping by meaning works and become rules for the next grouping." /></div>
+      {!p && <p className="muted">Nothing to check. Pairs that were grouped by meaning (not by the same error or title) appear here.</p>}
       {p && <>
         <p className="muted small">Similarity {p.score.toFixed(2)} – {p.how}. Now {p.together ? "in the same article" : "in different articles"}.
           Your answer is kept as a rule for the next grouping.</p>
@@ -163,14 +148,23 @@ const REVIEW_VIEWS: Record<string, { label: string; params: string }> = {
   auto: { label: "Auto-published", params: "view=auto" },
 };
 
-export function KbArticlesPage() { return <ArticleWorkspace mode="all" />; }
+export function KbArticlesPage() {
+  const [ask, setAsk] = useState(false);
+  return (
+    <>
+      <div className="row"><Button size="small" appearance={ask ? "primary" : "secondary"} onClick={() => setAsk(!ask)}>{ask ? "Hide" : "Try a question (what would a user get?)"}</Button></div>
+      {ask && <KbAsk />}
+      <ArticleWorkspace mode="all" />
+    </>
+  );
+}
 
 function ArticleWorkspace({ mode }: { mode: "review" | "all" }) {
   const [sp, setSp] = useSearchParams();
   const view = sp.get("view") || "review";
   const sel = Number(sp.get("a")) || null;
   const [q, setQ] = useState("");
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState("published,revalidate");
   const [bot, setBot] = useState("");
   const params = mode === "review" ? REVIEW_VIEWS[view]?.params ?? "view=to_review"
     : new URLSearchParams({ q, status, bot }).toString();
@@ -192,8 +186,9 @@ function ArticleWorkspace({ mode }: { mode: "review" | "all" }) {
         ) : (
           <div className="row wrap">
             <Input placeholder="Search title, problem, error, KB-12 or a Jira key" value={q} onChange={(_, d) => setQ(d.value)} style={{ flex: 1, minWidth: 200 }} />
-            <Dropdown value={status ? STATUS[status as Status].label : "Any status"} selectedOptions={[status]} onOptionSelect={(_, d) => setStatus(d.optionValue ?? "")}>
-              <Option value="">Any status</Option>{Object.entries(STATUS).map(([k, v]) => <Option key={k} value={k}>{v.label}</Option>)}
+            <Dropdown value={status === "published,revalidate" ? "Published" : status ? STATUS[status as Status].label : "Any status"} selectedOptions={[status]} onOptionSelect={(_, d) => setStatus(d.optionValue ?? "")}>
+              <Option value="published,revalidate">Published</Option><Option value="">Any status</Option>
+              {Object.entries(STATUS).map(([k, v]) => <Option key={k} value={k}>{v.label}</Option>)}
             </Dropdown>
             <Dropdown value={bot || "Any bot"} selectedOptions={[bot]} onOptionSelect={(_, d) => setBot(d.optionValue ?? "")}>
               <Option value="">Any bot</Option>{(list.data?.bots ?? []).map((b) => <Option key={b} value={b}>{b}</Option>)}
@@ -208,6 +203,7 @@ function ArticleWorkspace({ mode }: { mode: "review" | "all" }) {
           {items.map((a) => (
             <li key={a.id} className={a.id === sel ? "on" : ""} onClick={() => pick(a.id)}>
               <div className="row"><span className="mono small">{a.key}</span><Badge size="small" appearance="tint" color={STATUS[a.status].color}>{STATUS[a.status].label}</Badge>
+                {a.validated && <Badge size="small" appearance="tint" color="success" title={`${a.proven_runs} real rerun(s) worked`}>Validated</Badge>}
                 {a.needs_check && <Badge size="small" appearance="outline" color="warning">check grouping</Badge>}
                 {a.conflicts > 0 && <Badge size="small" appearance="outline" color="danger">conflict</Badge>}</div>
               <div className="t1"><Masked text={a.title || "(no title)"} /></div>
@@ -263,7 +259,8 @@ export function ArticleView({ id, onGone, onOpen }: { id: number; onGone: () => 
             {a.auto_published && <Badge appearance="outline" color="informative" title={a.published_by}>auto-published from Jira's Resolution description</Badge>}
             <span className="muted small">{a.bot || "bot unknown"} · {a.tickets} Jira ticket{a.tickets === 1 ? "" : "s"} · v{a.version}</span>
           </div>
-          {a.family && <p className="muted small">Family: <Masked text={a.family.name} /></p>}
+          {a.validated && <p className="ok-line small">Validated – {a.proven_runs} real rerun{a.proven_runs === 1 ? "" : "s"} worked with this answer.</p>}
+          {!a.validated && a.proven_runs > 0 && <p className="muted small">{a.proven_runs} real rerun{a.proven_runs === 1 ? "" : "s"} worked with this answer.</p>}
           {a.quality && (
             <ul className="qchecks" aria-label="Quality checklist">
               {a.quality.checks.map((c) => (
@@ -376,9 +373,10 @@ export function ArticleView({ id, onGone, onOpen }: { id: number; onGone: () => 
           </div>
           <Field label="Reason (optional)"><Input value={reason} onChange={(_, d) => setReason(d.value)} /></Field>
           <div className="row wrap">
-            {a.status !== "retired" && <Button size="small" disabled={busy} onClick={() => setStatus.mutate("retired")}>Retire (out of date)</Button>}
-            {a.status !== "rejected" && <Button size="small" disabled={busy} onClick={() => setStatus.mutate("rejected")}>Reject (not useful)</Button>}
-            {["retired", "rejected", "published"].includes(a.status) && <Button size="small" disabled={busy} onClick={() => setStatus.mutate("review")}>Back to review</Button>}
+            {["draft", "review"].includes(a.status) && <Button size="small" disabled={busy} title="L2 can still find it; it never answers users" onClick={() => setStatus.mutate("reference")}>Keep for reference</Button>}
+            {a.status !== "retired" && a.status !== "reference" && ["published", "revalidate"].includes(a.status) && <Button size="small" disabled={busy} onClick={() => setStatus.mutate("retired")}>Retire (out of date)</Button>}
+            {a.status !== "rejected" && <Button size="small" disabled={busy} onClick={() => setStatus.mutate("rejected")}>Archive (not useful)</Button>}
+            {["retired", "rejected", "published", "reference"].includes(a.status) && <Button size="small" disabled={busy} onClick={() => setStatus.mutate("review")}>Back to review</Button>}
           </div>
         </div>}
         <div className="card">
@@ -496,15 +494,79 @@ export function KbSources() {
   const isManager = useCan("manager");
   return (
     <>
-      <div className="grid2">
+      {isManager && <div className="grid2">
         <JiraSync />
         <BulkExtract />
-        {isManager && <BulkAiFix />}
+        <BulkAiFix />
+      </div>}
+      {isManager && <GroupingSettings />}
+      <div className="grid2">
+        {isManager && <CompareCard />}
+        <FilteredCard />
       </div>
-      <GroupingSettings />
-      <KbImports />
-      <KbIndex />
+      <div className="grid2"><GroupingCard /><PairCheck /></div>
+      {isManager && <KbImports />}
+      {isManager && <KbIndex />}
+      {!isManager && <p className="muted small">Importing from Jira, AI reading, grouping settings and the index are for managers.</p>}
     </>
+  );
+}
+
+function GroupingCard() {
+  const ov = useQuery({ queryKey: ["kb-overview"], queryFn: () => api.get<Overview>("/kb/overview") });
+  return ov.data ? <GroupingQuality m={ov.data.metrics} s={ov.data.settings} /> : <ErrorBar error={ov.error} />;
+}
+
+interface Side { groups: number; multi: number; single: number; agreement: { precision: number | null; recall: number | null; labelled: number } }
+interface Compare { tickets: number; filtered_out: number; tickets_with_fix: number; now: Side & { joined_by: Record<string, number> }; stored: Side }
+
+function CompareCard() {
+  const [go, setGo] = useState(false);
+  const q = useQuery({ queryKey: ["kb-compare"], queryFn: () => api.get<Compare>("/kb/compare"), enabled: go });
+  const c = q.data;
+  const row = (label: string, a: string | number, b: string | number) => <tr><td>{label}</td><td>{a}</td><td>{b}</td></tr>;
+  return (
+    <div className="card">
+      <div className="card-head"><h2>Check before regrouping</h2><Hint text="A dry run of the grouping on today's tickets, next to the articles stored now. Nothing is written; embeddings already paid for are reused." /></div>
+      {!c && <Button disabled={q.isFetching} onClick={() => (go ? q.refetch() : setGo(true))}>{q.isFetching ? "Working…" : "Run the check"}</Button>}
+      {c && <>
+        <p className="small">{c.tickets} tickets in the KB · {c.filtered_out} left out as not useful · {c.tickets_with_fix} with a fix</p>
+        <table className="tbl small"><thead><tr><th></th><th>Grouping now</th><th>Stored articles</th></tr></thead><tbody>
+          {row("Articles", c.now.groups, c.stored.groups)}
+          {row("With 2+ tickets", c.now.multi, c.stored.multi)}
+          {row("Single tickets", c.now.single, c.stored.single)}
+          {row("Agrees with L2 (precision)", pct(c.now.agreement.precision), pct(c.stored.agreement.precision))}
+          {row("Agrees with L2 (recall)", pct(c.now.agreement.recall), pct(c.stored.agreement.recall))}
+        </tbody></table>
+        <p className="muted small">Joined by: {Object.entries(c.now.joined_by).map(([k, v]) => `${k} ${v}`).join(" · ") || "–"}.
+          {c.now.agreement.labelled ? ` ${c.now.agreement.labelled} L2 answers compared.` : " No L2 answers yet – use the spot check to measure."}</p>
+        <Button size="small" appearance="subtle" onClick={() => q.refetch()}>Run again</Button>
+      </>}
+      <ErrorBar error={q.error} />
+    </div>
+  );
+}
+
+interface FilteredRow { id: number; jira_key: string; summary: string; status: string; reason: string; kept: boolean }
+
+function FilteredCard() {
+  const qc = useQueryClient();
+  const canAct = useCan("admin");
+  const q = useQuery({ queryKey: ["kb-filtered"], queryFn: () => api.get<{ total: number; by_reason: Record<string, number>; items: FilteredRow[] }>("/kb/filtered?limit=100") });
+  const keep = useMutation({ mutationFn: (v: { id: number; keep: boolean }) => api.post(`/kb/documents/${v.id}/keep`, { keep: v.keep }),
+    onSuccess: () => ["kb-filtered", "kb-overview", "kb-queue"].forEach((k) => qc.invalidateQueries({ queryKey: [k] })) });
+  const d = q.data;
+  return (
+    <div className="card" id="filtered">
+      <div className="card-head"><h2>Left out – not useful for the KB</h2><Hint text="Access requests, “how do I” questions, tickets closed as duplicate / won't fix with no cause, and tickets whose comments are only chasers or automatic messages. Bring one back if it is useful after all." /></div>
+      {d && <p className="small">{Object.entries(d.by_reason).map(([k, v]) => `${v} ${k}`).join(" · ") || "Nothing left out."}</p>}
+      <ul className="kb-items compact">{(d?.items ?? []).map((x) => (
+        <li key={x.id}><div className="row"><JiraLink k={x.jira_key} /><span className="small"><Masked text={x.summary} /></span></div>
+          <div className="row"><span className="muted small">{x.kept ? "brought back by L2" : x.reason}</span>
+            {canAct && <Button size="small" appearance="subtle" disabled={keep.isPending} onClick={() => keep.mutate({ id: x.id, keep: !x.kept })}>{x.kept ? "Leave out again" : "Bring back"}</Button>}</div>
+        </li>))}</ul>
+      <ErrorBar error={q.error ?? keep.error} />
+    </div>
   );
 }
 
@@ -557,12 +619,12 @@ function BulkExtract() {
     <div className="card">
       <div className="card-head"><h2>Read tickets with AI</h2><Hint text="The AI reads description and comments in order and writes down problem, symptoms, confirmed vs suspected cause, fix, workaround and evidence. Masked first; never paid twice for the same ticket." /></div>
       {e && <>
-        <p className="small">{e.waiting} ticket(s) not read by the AI yet (or changed since). Next click reads {e.tickets} (max {e.max_per_click} per click):
-          ~{e.est_tokens_in + e.est_tokens_out_max} tokens, at most {usd(e.est_cost_usd_max)} on {e.model}.</p>
+        <p className="small">{e.waiting} ticket(s) where the rules found no fix or no cause, not read by the AI yet. Next click reads {e.tickets} (max {e.max_per_click} per click,
+          {" "}{e.per_call ?? 5} per AI call): ~{e.est_tokens_in + e.est_tokens_out_max} tokens, at most {usd(e.est_cost_usd_max)} on {e.model}.</p>
         <p className="muted small">Used today {e.used_today} of {e.daily_cap} tokens.{!e.fits_today && " This click would pass today's cap – it stops at the cap and continues next time."}</p>
         <Button appearance="primary" disabled={!e.enabled || !e.tickets || running || run.isPending} onClick={() => run.mutate()}>
           {e.enabled ? `Read ${e.tickets} ticket(s) with AI` : "AI model switched off"}</Button>
-        <p className="muted small">L2 can also read a single ticket from its article (Review → ticket → Actions).</p>
+        <p className="muted small">Tickets the rules already read (fix and cause found) are not sent. L2 can also read a single ticket from its article (Review → ticket → Actions).</p>
       </>}
       <JobStatus job={job.data} />
       {job.data?.status === "succeeded" && job.data.result && (() => {

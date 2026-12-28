@@ -237,7 +237,7 @@ export default function IncidentDetail({ id: propId, backTo = "/incidents" }: { 
                   <div className="small"><Masked text={x.summary} /></div></li>))}</ul>
             )}
             {k && <p className="small">Known issue: <Link to={`/incidents/known/${k.id}`}>KI-{k.id}</Link> · {KI_STATUS[k.status].label}</p>}
-            {canAct && <Link className="small" to="/kb/ask">Ask the knowledge base →</Link>}
+            {canAct && <Link className="small" to="/kb/articles">Ask the knowledge base →</Link>}
           </div>
         </aside>
       </div>

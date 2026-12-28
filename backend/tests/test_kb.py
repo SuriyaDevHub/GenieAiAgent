@@ -3,7 +3,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from genie_ai.kb.preprocess import clean_jira_markup
+from genie_ai.kb.extract import clean_jira_markup
 
 CSV = (
     "Issue key,Summary,Status,Description,Root Cause,Resolution Notes,Comment,Comment\n"
@@ -51,7 +51,13 @@ def test_end_to_end_kb_flow():
         assert stats["documents"] == 3 and stats["included"] == 2 and stats["duplicates_in_file"] == 1
 
         # Processing groups the tickets into knowledge articles (one per problem) and indexes their cards.
-        assert stats["articles"]["tickets"] >= 3, stats
+        assert stats["articles"]["tickets"] >= 2, stats
+        # "How do I get access" teaches nothing: the value filter leaves it out, L2 can bring it back
+        f = c.get("/api/v1/kb/filtered").json()
+        assert [x["jira_key"] for x in f["items"]] == ["GEN-3"] and f["items"][0]["reason"] == "a 'how do I' question"
+        back = c.post(f"/api/v1/kb/documents/{f['items'][0]['id']}/keep", json={"keep": True}).json()
+        assert back["included"] is False or "not useful" not in back["exclude_reason"]
+        assert c.get("/api/v1/kb/filtered").json()["items"][0]["kept"] is True
         job = _wait(c, c.post("/api/v1/kb/index/build", json={}).json()["job_id"])
         assert job["status"] == "succeeded", job
         assert c.post("/api/v1/kb/index/estimate", json={}).json()["to_embed"] == 0  # cached

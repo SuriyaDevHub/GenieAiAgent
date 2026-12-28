@@ -265,81 +265,55 @@ def sync(import_id: int, body: SyncIn, user: User = Depends(current_user)) -> di
     return {"job_id": _a(service.jira_sync, import_id, user.id, body.full)}
 
 
-# ── Review board: problem families, lanes, approve a family, AI drafts ───────────────
-from genie_ai.kb import families  # noqa: E402
+# ── Review queue: three buckets, publish several / undo, AI drafts (cost first) ──────
+@router.get("/compare")
+def compare() -> dict:
+    """Manager: dry run of the grouping on the current tickets, next to what is stored. Writes nothing."""
+    return _a(articles.compare)
 
 
-@router.get("/board")
-def review_board(bot: str = "", family: int | None = None, lane: str = "") -> dict:
-    return families.board(bot, family, lane)
+@router.get("/queue")
+def review_queue(bot: str = "", bucket: str = "", q: str = "") -> dict:
+    if bucket and bucket not in articles.BUCKETS:
+        raise HTTPException(400, "Unknown bucket")
+    return articles.queue(bot, bucket, q[:100])
 
 
-class RebuildIn(BaseModel):
-    size: str | None = None  # tight | normal | broad
+class ManyIn(BaseModel):
+    ids: list[int]
 
 
-@router.post("/families/rebuild")
-def families_rebuild(body: RebuildIn | None = None, user: User = Depends(current_user)) -> dict:
-    if body and body.size:
-        return _a(families.set_family_size, body.size, user.id)
-    return families.rebuild(user.id)
+@router.post("/articles/publish-many")
+def publish_many(body: ManyIn, user: User = Depends(current_user)) -> dict:
+    return _a(articles.publish_many, body.ids, user.id)
 
 
-class FamilyIn(BaseModel):
-    name: str
-
-
-@router.put("/families/{fid}")
-def family_rename(fid: int, body: FamilyIn, user: User = Depends(current_user)) -> dict:
-    return _a(families.rename, fid, body.name, user.id)
-
-
-@router.post("/families/{fid}/approve")
-def family_approve(fid: int, user: User = Depends(current_user)) -> dict:
-    return _a(families.approve_family, fid, user.id)
-
-
-@router.post("/approve-batches/{batch}/undo")
-def family_approve_undo(batch: str, user: User = Depends(current_user)) -> dict:
-    return _a(families.undo_approve, batch[:40], user.id)
-
-
-class BotIn(BaseModel):
-    bot: str = ""
-
-
-@router.post("/families/name/estimate")
-def families_name_estimate(body: BotIn) -> dict:
-    return families.name_estimate(body.bot)
-
-
-@router.post("/families/name")
-def families_name(body: BotIn, user: User = Depends(current_user)) -> dict:
-    return _a(families.name_with_ai, body.bot, user.id)
+@router.post("/publish-batches/{batch}/undo")
+def publish_undo(batch: str, user: User = Depends(current_user)) -> dict:
+    return _a(articles.undo_batch, batch[:40], user.id)
 
 
 class DraftIn(BaseModel):
-    family: int | None = None
     bot: str = ""
-    lane: str = "fix"
+    bucket: str = "fix"
     max_cost: float | None = None  # stop when the spend reaches this (L2 accepted it after the estimate)
 
 
 def _draft_ids(body: DraftIn) -> list[int]:
-    if body.lane not in families.LANES:
-        raise HTTPException(400, "Unknown lane")
-    return families.draft_ids(body.family, body.bot, body.lane)[:200]
+    if body.bucket not in articles.BUCKETS:
+        raise HTTPException(400, "Unknown bucket")
+    return articles.draft_ids(body.bot, body.bucket)[:200]
 
 
-@router.post("/families/draft/estimate")
-def families_draft_estimate(body: DraftIn) -> dict:
+@router.post("/drafts/estimate")
+def drafts_estimate(body: DraftIn) -> dict:
     ids = _draft_ids(body)
-    return {**ai_fix.bulk_estimate(len(ids) or 1, ids), "lane": body.lane, "family": body.family}
+    return {**ai_fix.bulk_estimate(len(ids) or 1, ids), "bucket": body.bucket, "bot": body.bot}
 
 
-@router.post("/families/draft")
-def families_draft(body: DraftIn, user: User = Depends(current_user)) -> dict:
-    """AI drafts of a workaround and fix for each article in the lane – one background job, stops at the cost limit."""
+@router.post("/drafts")
+def drafts(body: DraftIn, user: User = Depends(current_user)) -> dict:
+    """AI drafts of a workaround and fix for each article in the bucket – one background job, stops at the cost limit."""
     try:
         ai_fix._ai_on()
     except SuggestError as e:
@@ -354,3 +328,20 @@ def families_draft(body: DraftIn, user: User = Depends(current_user)) -> dict:
                                                                                  message=f"{i}/{n} articles"),
                            ids=ids, max_cost=cap)
     return {"job_id": service.submit_job("kb.ai_fix", user.id, work), "articles": len(ids)}
+
+
+# ── Value filter: tickets "not useful for the KB" (L2 can bring one back) ────────────
+@router.get("/filtered")
+def filtered(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200)) -> dict:
+    return service.filtered(offset, limit)
+
+
+class KeepIn(BaseModel):
+    keep: bool = True
+
+
+@router.post("/documents/{doc_id}/keep")
+def keep(doc_id: int, body: KeepIn, user: User = Depends(current_user)) -> dict:
+    out = _a(service.set_keep, doc_id, body.keep, user.id)
+    articles.regroup(user.id)
+    return out

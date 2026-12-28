@@ -133,8 +133,7 @@ def progress(db, ki: KnownIssue) -> dict:
 # ── Jira status changes (called from the Jira sync) ───────────────────────────────────
 def on_jira_testing(key: str, description: str = "", fresh: bool = True) -> list[int]:
     """The ticket is in "In Testing". `fresh` = it has just moved there (a failed round may then start again)."""
-    from genie_ai.kb.description_sections import normalize_layout, split_sections
-    from genie_ai.kb.preprocess import clean_jira_markup
+    from genie_ai.kb.extract import clean_jira_markup, normalize_layout, split_sections
 
     eligible = ("confirmed", "regression") + (("testing_failed", "ready_to_close") if fresh else ())
     sec = split_sections(clean_jira_markup(normalize_layout(description))) if description else None

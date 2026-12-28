@@ -1,8 +1,14 @@
 """The Jira description's "Problem statement: … Resolution description: …" layout feeds the knowledge base."""
 
-from genie_ai.kb.description_sections import contradicted, is_resolved, split_sections
-from genie_ai.kb.fix_evidence import Comment, find_fix
-from genie_ai.kb.preprocess import clean_jira_markup, prepare_document
+from genie_ai.kb.extract import (
+    Comment,
+    clean_jira_markup,
+    contradicted,
+    find_fix,
+    is_resolved,
+    prepare_document,
+    split_sections,
+)
 from genie_ai.masking.masker import LeakGate, get_masker
 
 
