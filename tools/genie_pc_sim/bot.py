@@ -27,6 +27,8 @@ from tkinter import ttk
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common  # noqa: E402
 
+BOT_DOWNLOAD = "Bot download"
+
 
 class BotError(Exception):
     def __init__(self, text: str, stack: list[str]):
@@ -40,6 +42,10 @@ class Bot:
         self.info = json.loads((folder / "bot.json").read_text("utf-8"))
         self.bot, self.user, self.mode = self.info["bot"], self.info["user"], self.info.get("mode", "attended")
         self.tasks = list(self.info.get("tasks", []))
+        self.no_access = set(self.info.get("no_access_tasks") or [])
+        self.bot_refused = self.info.get("bot_access") is False
+        if self.bot_refused:  # the wrapper's bot download is refused: no task list – one short "download" run
+            self.tasks = [BOT_DOWNLOAD]
         self.ns = "".join(ch for ch in self.bot if ch.isalnum()) or "Bot"
         self.running = False
         self.done = 0
@@ -80,7 +86,10 @@ class Bot:
         # automated checks only: tasks to run one after another without clicks (from the env, or written by the test
         # into bot.json just before this window opens)
         self.auto = [t for t in (os.environ.get("GENIE_SIM_AUTO_TASKS") or self.info.get("test_auto_tasks", "")).split(";") if t]
-        if self.auto:
+        if self.bot_refused:
+            self.status.config(text=f"Downloading the {self.bot} bot…")
+            self.root.after(800, self.run_task)
+        elif self.auto:
             self.root.after(1500, self.next_auto)
 
     def next_auto(self) -> None:
@@ -247,6 +256,7 @@ class Bot:
                   f"Logged in user : {self.user}", f"Run mode : {c.get('mode', 'attended')}"):
             self.line("INFO", t)
         try:
+            self.check_access()
             if not self.ask_user():
                 self.line("INFO", "User cancelled the task")
                 self.line("INFO", "Bot Run Cancelled")
@@ -263,6 +273,21 @@ class Bot:
             self.line("ERROR", f"System.Exception: {type(e).__name__}: {e}", [f"at Genie.{self.ns}.Runner.Run()"])
             self.code = 1
         self.finish()
+
+    def check_access(self) -> None:
+        """The wrapper downloads the bot, then the bot downloads the task's files – both are refused without access."""
+        if self.bot_refused:
+            self.step(f"Downloading bot {self.bot} from the Genie server", 20, wait=0.8)
+            raise BotError(f"Genie.Wrapper.BotAccessException: Bot download refused – user is not entitled to bot "
+                           f"'{self.bot}' (403 Forbidden).",
+                           ["at Genie.Wrapper.Downloader.GetBot(String bot) in Downloader.cs:line 58",
+                            "at Genie.Wrapper.Program.Main(String[] args) in Program.cs:line 31"])
+        self.step(f"Downloading task files for {self.task}", 5, wait=0.6)
+        if self.task in self.no_access:
+            raise BotError(f"Genie.Wrapper.TaskAccessException: Task download refused – user is not entitled to "
+                           f"'{self.task}' (403 Forbidden).",
+                           [f"at Genie.{self.ns}.TaskLoader.Download(String task) in TaskLoader.cs:line 41",
+                            f"at Genie.{self.ns}.Runner.Run() in Runner.cs:line 88"])
 
     def work(self) -> None:
         c = self.cfg
@@ -414,6 +439,11 @@ class Bot:
         self.list.config(state="normal")
         self.run_btn.config(state="normal")
         self.close_btn.config(state="normal")
+        if self.bot_refused:  # no bot to show: the download failed – the wrapper window is where the user goes back to
+            self.status.config(text="The bot could not be downloaded – you do not have access to it.", fg="#b00020")
+            self.run_btn.config(state="disabled")
+            self.root.after(4000, self.root.destroy)
+            return
         self.root.after(1500, self.next_auto)
 
     def upload(self) -> None:

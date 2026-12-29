@@ -65,7 +65,8 @@ def _rule_from_yaml(r: dict) -> dict:
             "title": r.get("title", ""), "message": r.get("message", ""), "user_steps": list(r.get("user_steps") or []),
             "rerun_safe": bool(r.get("rerun_safe", False)), "dependency": r.get("dependency", ""),
             "on_correlation": str(r.get("on_correlation", "")).upper(),
-            "action": "warning" if r.get("action") == "warning" else "answer",
+            "action": r.get("action") if r.get("action") in ("warning", "access", "ai") else "answer",
+            "meaning": r.get("meaning", ""), "access_needed": r.get("access_needed", ""), "l2_notes": r.get("l2_notes", ""),
             "match": {"exception_types": [types] if isinstance(types, str) else list(types),
                       "message_contains": [], "message_regex": m.get("message_regex", ""),
                       "text_contains": [], "text_regex": m.get("text_regex", ""),
@@ -482,7 +483,7 @@ def draft_rule(inc, answer: dict | None = None) -> dict:
 
 
 # ── new built-in rules (once per rule-set version) ───────────────────────────────────────
-BUILTIN_KEY = "builtin_rules_v3"  # bump when config/rules.yaml gains rules
+BUILTIN_KEY = "builtin_rules_v4"  # bump when config/rules.yaml gains rules
 
 
 def add_new_builtin_rules(settings: Settings) -> list[str]:

@@ -282,6 +282,15 @@ class UsersAndTasks:
         ttk.Button(bb, text="Save this user's tasks", command=self.save_tasks).pack(side="left")
         self.count = tk.Label(bb, text="", fg="#555")
         self.count.pack(side="left", padx=8)
+        ab = tk.Frame(mid)  # FR-32: the user sees the task (or bot) in the menu but has no access to it
+        ab.pack(fill="x", pady=(4, 0))
+        tk.Label(ab, text="Access (for the clicked task):").pack(side="left")
+        self.no_task = tk.BooleanVar(value=False)
+        self.no_bot = tk.BooleanVar(value=False)
+        ttk.Checkbutton(ab, text="No access to this task", variable=self.no_task,
+                        command=lambda: self.set_denied("task")).pack(side="left", padx=4)
+        ttk.Checkbutton(ab, text="No access to the whole bot", variable=self.no_bot,
+                        command=lambda: self.set_denied("bot")).pack(side="left", padx=4)
 
         # how the task asks for input
         right = tk.LabelFrame(parent, text=" How the task asks for input (dummy data) ", padx=8, pady=6)
@@ -338,7 +347,7 @@ class UsersAndTasks:
             return
         self.cat = cat["tasks"]
         info = cat.get("bot_log") or {}
-        self.users = [{"user": u["user"], "name": u.get("name", u["user"]),
+        self.users = [{"user": u["user"], "name": u.get("name", u["user"]), "denied": list(u.get("denied") or []),
                        "tasks": [f"{t['bot']}/{t['task']}" for t in u.get("tasks", [])]} for u in hello["users"]]
         self.note.config(fg="#555", text=f"{len(self.cat)} tasks: Genie Pulse's Bots & tasks + {info.get('tasks', 0)} from "
                          f"BOT_LOG{(' (refreshed ' + info['at'][:16].replace('T', ' ') + ' UTC)') if info.get('at') else ''}.")
@@ -365,6 +374,8 @@ class UsersAndTasks:
     def pick_user(self) -> None:
         u = self.user()
         self.ticked = set(u["tasks"]) if u else set()
+        self.denied = set(u.get("denied") or []) if u else set()
+        self.active_ref = ""
         self.fill_catalog()
 
     def fill_catalog(self) -> None:
@@ -374,7 +385,9 @@ class UsersAndTasks:
         self.tlist.delete(0, "end")
         for n, t in enumerate(self.shown):
             kind = common.task_profile(t["bot"], t["task"])["type"]
-            self.tlist.insert("end", f"{t['bot']} · {t['task']}   [{kind}]   {t['source']}")
+            no = (" · NO ACCESS" if t["ref"] in self.denied else "") + (
+                " · NO BOT ACCESS" if f"bot:{t['bot']}" in self.denied else "")
+            self.tlist.insert("end", f"{t['bot']} · {t['task']}   [{kind}]   {t['source']}{no}")
             if t["ref"] in self.ticked:
                 self.tlist.selection_set(n)
         self.count.config(text=f"{len(self.ticked)} ticked")
@@ -386,13 +399,33 @@ class UsersAndTasks:
         self.count.config(text=f"{len(self.ticked)} ticked – Save to keep")
         active = self.tlist.index("active")
         if 0 <= active < len(self.shown):
-            self.show_profile(self.shown[active])
+            t = self.shown[active]
+            self.active_ref = t["ref"]
+            self.no_task.set(t["ref"] in self.denied)
+            self.no_bot.set(f"bot:{t['bot']}" in self.denied)
+            self.show_profile(t)
+
+    def set_denied(self, what: str) -> None:
+        """Tick 'no access' for the clicked task or its bot; Save keeps it."""
+        ref = getattr(self, "active_ref", "")
+        if not ref:
+            self.note.config(text="Click a task first.", fg="#9a6700")
+            self.no_task.set(False)
+            self.no_bot.set(False)
+            return
+        item = ref if what == "task" else f"bot:{ref.split('/', 1)[0]}"
+        on = (self.no_task if what == "task" else self.no_bot).get()
+        (self.denied.add if on else self.denied.discard)(item)
+        if on:
+            self.ticked.add(ref)  # the user must still see it in their menu
+        self.fill_catalog()
+        self.count.config(text=f"{len(self.ticked)} ticked · {len(self.denied)} without access – Save to keep")
 
     def save_tasks(self) -> None:
         u = self.user()
         if not u:
             return
-        done = self._call(common.save_user, u["user"], u["name"], sorted(self.ticked))
+        done = self._call(common.save_user, u["user"], u["name"], sorted(self.ticked), sorted(self.denied))
         if done is not None:
             self.note.config(text=f"Saved: {u['user']} has {len(done['tasks'])} tasks. The Genie Bot window shows them "
                              "after 'Refresh tasks'.", fg="#107c10")

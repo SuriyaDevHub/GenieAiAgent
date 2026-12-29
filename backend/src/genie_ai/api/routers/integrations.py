@@ -274,3 +274,28 @@ def jira_tickets(open_only: bool = False, limit: int = Query(100, ge=1, le=500))
                            "status_category": t.status_category, "resolution": t.resolution, "assignee": t.assignee,
                            "occurrences": t.occurrences, "created_by_service": t.created_by_service,
                            "created_at": t.created_at, "synced_at": t.synced_at} for t in rows]}
+
+
+# ── access requests (Genie team) ────────────────────────────────────────────────────────
+@router.get("/access-requests")
+def access_list(days: int = Query(60, ge=1, le=365)) -> dict:
+    from genie_ai import access_requests
+
+    return {"items": access_requests.listing(days), "settings": access_requests.settings()}
+
+
+class AccessSettingsIn(BaseModel):
+    project: str = Field("", max_length=20)
+    issue_type: str = Field("", max_length=60)
+    label: str = Field("", max_length=50)
+    team: str = Field("", max_length=60)
+
+
+@router.put("/access-requests/settings")
+def access_settings(body: AccessSettingsIn, user: User = Depends(current_user)) -> dict:
+    from genie_ai import access_requests
+
+    try:
+        return access_requests.save_settings(body.model_dump(), user.id)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e

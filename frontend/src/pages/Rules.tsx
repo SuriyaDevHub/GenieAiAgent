@@ -134,7 +134,7 @@ export default function Rules() {
               <td className="n">{n + 1}</td>
               <td><b>{r.data.title || r.id}</b>{r.builtin && <> <Badge appearance="outline" size="small">Built-in</Badge></>}
                 <div className="muted small">{summary(r.data.match)}</div></td>
-              <td className="small">{r.data.meaning || <span className="muted">–</span>}</td>
+              <td className="small">{r.data.meaning || <span className="muted">{r.data.description || "–"}</span>}</td>
               <td><Badge color={ACTION_BADGE[(r.data.action as Action) ?? "answer"].color} appearance="tint">{ACTION_BADGE[(r.data.action as Action) ?? "answer"].label}</Badge>
                 {(r.data.action ?? "answer") === "answer" && <div className="muted small">{CATEGORY[r.data.category]?.label ?? r.data.category}</div>}
                 {r.data.action === "access" && <div className="muted small">{r.data.access_needed}</div>}

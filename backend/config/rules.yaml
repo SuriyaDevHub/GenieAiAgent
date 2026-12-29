@@ -111,6 +111,26 @@
   rerun_safe: true
 
 # ── login and access ────────────────────────────────────────────────────────────────────────────────────────
+- id: GENIE_BOT_ACCESS
+  description: The Genie wrapper refused to download a bot – the user is not entitled to it
+  match: { exception_type: BotAccessException, text_regex: "(?i)bot download (refused|failed).{0,80}(not entitled|no access|not authori[sz]ed|forbidden|403)" }
+  category: ACCESS
+  action: access
+  access_needed: this Genie bot
+  meaning: The wrapper could not download the bot because the user has no entitlement to it. The Genie team grants bot access.
+  l2_notes: Check the user's bot entitlement in the Genie admin; the Jira access request is already raised when the user clicked Request access.
+  rerun_safe: false
+
+- id: GENIE_TASK_ACCESS
+  description: The Genie bot refused to download or start a task – the user is not entitled to it
+  match: { exception_type: TaskAccessException, text_regex: "(?i)task download (refused|failed).{0,80}(not entitled|no access|not authori[sz]ed|forbidden|403)" }
+  category: ACCESS
+  action: access
+  access_needed: this Genie task
+  meaning: The bot could not download the task because the user has no entitlement to it. The Genie team grants task access.
+  l2_notes: Check the user's task entitlement in the Genie admin.
+  rerun_safe: false
+
 - id: ACCOUNT_LOCKED
   description: Account locked or disabled in the target application
   match: { text_regex: '(?i)account (is |has been )?(locked|disabled)|user (is )?(locked|disabled)' }

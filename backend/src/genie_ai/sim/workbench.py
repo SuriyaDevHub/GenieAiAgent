@@ -176,7 +176,9 @@ def _save_users(users: list[dict]) -> None:
     p.write_text(json.dumps({"users": users}, indent=1), encoding="utf-8")
 
 
-def save_user(user: str, name: str, tasks: list[str] | None = None) -> dict:
+def save_user(user: str, name: str, tasks: list[str] | None = None, denied: list[str] | None = None) -> dict:
+    """denied: the user's tasks they see but have no access to ('bot/task'), and whole bots ('bot:<name>') – the
+    simulator's wrapper then fails the bot download, the bot fails the task download."""
     user, name = user.strip(), " ".join(name.split())[:60]
     if not USER_RE.match(user):
         raise WorkbenchError("test users are employee numbers 452xxxx (7 digits)")
@@ -185,7 +187,12 @@ def save_user(user: str, name: str, tasks: list[str] | None = None) -> dict:
         tasks = (old or {}).get("tasks", [])
     known = {t["ref"] for t in catalog()}
     users = [u for u in load_users() if u["user"] != user]
-    entry = {"user": user, "name": name or user, "tasks": [t for t in tasks if t in known]}
+    if denied is None:
+        denied = (old or {}).get("denied", [])
+    keep = [t for t in tasks if t in known]
+    bots = {t.split("/", 1)[0] for t in keep}
+    entry = {"user": user, "name": name or user, "tasks": keep,
+             "denied": sorted({d for d in denied if d in keep or (d.startswith("bot:") and d[4:] in bots)})}
     users.append(entry)
     _save_users(sorted(users, key=lambda u: u["user"]))
     return entry

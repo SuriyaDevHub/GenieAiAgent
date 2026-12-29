@@ -185,7 +185,7 @@ def test_api_and_permissions():
 
 
 ACCESS_LOG = log("[INFO] : Downloading task MF Task;",
-                 "[ERROR] : Genie.Wrapper.TaskAccessException: Task download refused: user is not entitled to 'MF Task';")
+                 "[ERROR] : Genie.Wrapper.TaskAccessException: Entitlement check failed for 'MF Task';")
 
 
 def test_known_error_cards_access_and_ai_actions_and_glossary_merge(client):
@@ -229,3 +229,83 @@ def test_known_error_cards_access_and_ai_actions_and_glossary_merge(client):
     assert client.post("/api/v1/known-errors/ai-draft/estimate", json={"exception_type": "CounterpartyException"}).json()["tokens"] > 0
     for r in ("EXPLAIN_CPTY", "TASK_ACCESS", "EXPLAIN_FeedException"):  # tests share one database
         rules_store.set_active("rule", r, False, "test")
+
+
+def test_request_access_one_jira_per_user_task_and_granted_email(monkeypatch):
+    from genie_ai import access_requests
+    from genie_ai.db import JiraTicket, Notification, TicketRequest
+    from genie_ai.intake.followup import create_ticket_request
+    from genie_ai.integrations import jira as jira_int
+
+    _knowledge()
+    msg = log("[INFO] : Downloading task Price Upload;",
+              "[ERROR] : Genie.Wrapper.TaskAccessException: Task download refused: user is not entitled to 'Price Upload';")
+    a = process_run(rid(), {"bot": "IM_ACC", "task": "Price Upload", "user_id": "4520077"}, msg)
+    assert a.rule_id == "GENIE_TASK_ACCESS" and a.category == "ACCESS"
+    with session_scope() as s:
+        assert s.get(Incident, a.id).decision["access"]["needed"] == "IM_ACC – Price Upload"
+    tr1 = create_ticket_request(a.run_id, source="user", user_id="4520077")
+    created = []
+
+    class FakeJira:
+        def create(self, fields):
+            created.append(fields)
+            return "GACC-1"
+
+    monkeypatch.setattr(jira_int, "JiraClient", FakeJira)
+    monkeypatch.setattr(jira_int, "get_settings", lambda: type("S", (), {**{k: getattr(get_settings(), k) for k in (
+        "jira_extra_fields", "jira_max_attempts", "jira_project_key", "jira_issue_type")}, "jira_enabled": True})())
+    assert jira_int.process_request(tr1)["jira_key"] == "GACC-1"
+    f = created[0]
+    assert f["labels"] == ["GENIE-ACCESS"] and "Access request" in f["summary"] and "4520077" in f["description"]
+    assert "[ERROR]" not in f["description"] and "Exception" not in f["description"]  # no logs in the request
+    # the same user asks again from another run → no second Jira, "already requested"
+    b = process_run(rid(), {"bot": "IM_ACC", "task": "Price Upload", "user_id": "4520077"}, msg)
+    tr2 = create_ticket_request(b.run_id, source="user", user_id="4520077")
+    with session_scope() as s:
+        t2 = s.get(TicketRequest, tr2)
+        assert t2.kind == "access" and t2.status == "linked" and t2.jira_key == "GACC-1"
+        assert s.get(Incident, b.id).known_issue_id is None
+        assert s.get(JiraTicket, "GACC-1").kind == "access"
+    assert len(created) == 1
+    assert any(x["jira_key"] == "GACC-1" for x in access_requests.listing())
+    # Done in Jira → "access granted" to the user, never "please rerun"
+    assert access_requests.on_done("GACC-1", "Done") == 1
+    with session_scope() as s:
+        kinds = [n.kind for n in s.scalars(select(Notification).where(Notification.ref == "GACC-1"))]
+        assert "access_closed" in kinds and "ticket_resolved" not in kinds
+        assert s.get(Incident, a.id).state == "RESOLVED"
+
+
+def test_simulator_logs_of_refused_bot_and_task_downloads_offer_request_access():
+    bot = log("[INFO] : IM PROD Bot triggered;", "[INFO] : Task : Bot download;",
+              "[INFO] : Downloading bot IM from the Genie server;",
+              "[ERROR] : Genie.Wrapper.BotAccessException: Bot download refused – user is not entitled to bot 'IM' "
+              "(403 Forbidden).;", "   at Genie.Wrapper.Downloader.GetBot(String bot) in Downloader.cs:line 58")
+    task = log("[INFO] : OPS PROD Bot triggered;", "[INFO] : Task : Price Upload;",
+               "[INFO] : Downloading task files for Price Upload;",
+               "[ERROR] : Genie.Wrapper.TaskAccessException: Task download refused – user is not entitled to "
+               "'Price Upload' (403 Forbidden).;")
+    _knowledge()
+    a = process_run(rid(), {"bot": "IM", "task": "Bot download", "user_id": "4520001"}, bot)
+    b = process_run(rid(), {"bot": "OPS", "task": "Price Upload", "user_id": "4520001"}, task)
+    assert (a.rule_id, b.rule_id) == ("GENIE_BOT_ACCESS", "GENIE_TASK_ACCESS")
+    with session_scope() as s:
+        assert s.get(Incident, a.id).decision["access"]["needed"] == "the IM bot"
+        assert s.get(Incident, b.id).decision["access"]["needed"] == "OPS – Price Upload"
+
+
+def test_workbench_keeps_no_access_per_task_and_bot(monkeypatch):
+    from genie_ai.sim import pc
+    from genie_ai.sim import workbench as wb
+
+    monkeypatch.setattr(wb, "catalog", lambda: [{"ref": "IM/MF Task", "bot": "IM", "task": "MF Task"},
+                                                {"ref": "IM/NAV", "bot": "IM", "task": "NAV"}])
+    e = wb.save_user("4520042", "Tester", ["IM/MF Task", "IM/NAV"], ["IM/NAV", "bot:OTHER", "IM/unknown"])
+    assert e["denied"] == ["IM/NAV"]
+    u = next(x for x in pc.hello()["users"] if x["user"] == "4520042")
+    assert {t["task"]: t["allowed"] for t in u["tasks"]} == {"MF Task": True, "NAV": False}
+    wb.save_user("4520042", "Tester", ["IM/MF Task", "IM/NAV"], ["bot:IM"])
+    u = next(x for x in pc.hello()["users"] if x["user"] == "4520042")
+    assert all(not t["bot_allowed"] for t in u["tasks"])
+    wb.remove_user("4520042")

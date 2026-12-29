@@ -71,7 +71,7 @@ def test_testers_edit_users_and_task_menus_with_the_key_only(client, monkeypatch
     r = client.put("/api/v1/sim-pc/users/4529401", json={"name": "Tester One", "tasks": ["IM/Menu task A", "IM/Nope"]}, headers=k)
     assert r.status_code == 200 and r.json()["tasks"] == ["IM/Menu task A"]  # unknown tasks are dropped
     hello = client.get("/api/v1/sim-pc/hello", headers=k).json()
-    assert {"bot": "IM", "task": "Menu task A"} in next(u for u in hello["users"] if u["user"] == "4529401")["tasks"]
+    assert {"bot": "IM", "task": "Menu task A", "allowed": True, "bot_allowed": True} in next(u for u in hello["users"] if u["user"] == "4529401")["tasks"]
     assert client.put("/api/v1/sim-pc/users/1234567", json={"name": "x", "tasks": []}, headers=k).status_code == 400
     assert client.delete("/api/v1/sim-pc/users/4529401", headers=k).status_code == 200
     assert all(u["user"] != "4529401" for u in client.get("/api/v1/sim-pc/users", headers=k).json()["users"])

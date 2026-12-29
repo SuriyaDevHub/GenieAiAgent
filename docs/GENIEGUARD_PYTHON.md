@@ -127,6 +127,7 @@ If this run was a **rerun** (`parent_run_id`), GenieGuard also writes `incidents
 3. **GenieGuard shows the answer** (FR-9) in a window with the task's name. The buttons depend on the answer:
    - **Rerun**: the task is chosen inside the bot, so GenieGuard relaunches the **wrapper** with a note ("Run MF Task again: open IM and pick it"). The user's next run of that task, in any window of that bot, is linked as the rerun (FR-30);
    - **Raise ticket**, or **Add me to GIAT-xx** when another user already raised one for the same problem (FR-10, FR-21);
+   - **Request access** instead, when the answer says the user has no access to the bot, task or drive (FR-32);
    - **Close**: GenieGuard writes `outcome = not_rerun`.
 4. **The window keeps re-reading the answer** (FR-20, FR-21). When L2 moves the ticket to In Testing, the user sees "A fix is ready" with a Rerun button.
 
@@ -143,7 +144,7 @@ If this run was a **rerun** (`parent_run_id`), GenieGuard also writes `incidents
 | `incidents/incoming/<run_id>/log.txt` | GenieGuard | Genie Pulse | The failed run's log so far |
 | `incidents/incoming/<run_id>/meta.json` | GenieGuard | Genie Pulse | Run details; its arrival starts the diagnosis |
 | `incidents/status/<run_id>.json` | Genie Pulse | GenieGuard | The answer for the user, updated as the ticket moves |
-| `incidents/submitted/<run_id>.json` | GenieGuard | Genie Pulse | Raise ticket / Add me |
+| `incidents/submitted/<run_id>.json` | GenieGuard | Genie Pulse | Raise ticket / Add me / Request access |
 | `incidents/outcome/<run_id>.json` | GenieGuard | Genie Pulse | Rerun result for a failed run |
 | `incidents/users/<employee no.>/open.json` | Genie Pulse | GenieGuard | The user's open failures, one per bot + task |
 | `status/dependencies.json` | Genie Pulse | GenieGuard | Systems down, ETA, pilot mode, kill switch, long-run limits |
@@ -159,6 +160,7 @@ If this run was a **rerun** (`parent_run_id`), GenieGuard also writes `incidents
 | **Several tasks one after another in one bot window** | One run per task, each with its own log file and run ID; the window itself is shown under **Bots open** (idle at its task list, or the task it is running). |
 | **A rerun of one task** | Counted only against that task's open failure (`parent_run_id`). The user's other open tasks are untouched. On the Run monitor the running row shows "rerun of #12". The incident page lists **Runs of this problem**: the failure and every rerun. |
 | **A rerun that fails again** | The first incident becomes "fix failed". The new failure is its own incident, linked by `parent_run_id`. The user's notice talks about the latest one only. |
+| **No access to a bot or task** | The bot (or task) download is refused and logged as an error. The answer offers **Request access** only – one Jira access request per user + bot + task for the Genie team; never a known issue or a rerun. |
 | **Several users, the same problem in one bot** | One incident per user's run, grouped into **one known issue** and one Jira ticket. Later users see "Ticket already raised – Add me". |
 | **The same problem in different bots** | One known issue per bot (each bot has its own fix). The Correlation tab shows the link. |
 | **A system down** (several users within 30 min) | One outage, one ticket. Every affected user gets the outage answer with the ETA. GenieGuard warns before the next start (FR-14). |

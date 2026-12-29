@@ -290,10 +290,10 @@ def refresh_catalog(url: str, key: str) -> dict:
     return json.loads(_req("POST", "/catalog/refresh", url, key, b"", timeout=120))
 
 
-def save_user(url: str, key: str, user: str, name: str, tasks: list[str]) -> dict:
+def save_user(url: str, key: str, user: str, name: str, tasks: list[str], denied: list[str] | None = None) -> dict:
     if not USER_RE.match(user):
         raise PulseError("test users are employee numbers 452xxxx")
-    body = json.dumps({"name": name, "tasks": tasks}).encode()
+    body = json.dumps({"name": name, "tasks": tasks, **({"denied": denied} if denied is not None else {})}).encode()
     return json.loads(_req("PUT", f"/users/{user}", url, key, body))
 
 

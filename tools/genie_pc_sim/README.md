@@ -85,6 +85,11 @@ the bot find no records for what was picked; Genie Pulse answers "Nothing was fo
 - **Tasks:** the catalog of bots and tasks Genie Pulse knows. **Refresh from S3** reads the BOT_LOG folders again.
   Tick tasks and **Save this user's tasks** to change a user's task menu; the Genie Bot window's **Refresh tasks**
   picks it up.
+- **Access:** click a task, then tick *No access to this task* or *No access to the whole bot* and Save. The user
+  still sees it in their menu. Opening a bot without access: the bot download is refused (a short "Bot download"
+  run that fails). Running a task without access: the task download is refused. Either way GenieGuard shows
+  **Request access**; Genie Pulse raises one Jira access request per user + bot + task (Tickets & Follow-up →
+  Access requests), and Done in Jira emails *Access granted*.
 - **How the task asks for input:** batch, form or file; the form fields (`Name | choice | A, B` or `Name | text`),
   the file list and the number of rows. **Back to default** restores the guess from the task's name.
 - *Bots write "Waiting for user input"* (optional, FR-28): for checks on PCs where the window check isn't available.

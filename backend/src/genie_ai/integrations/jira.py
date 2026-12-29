@@ -265,6 +265,8 @@ def process_request(tr_id: int, actor: str = "system") -> dict:
             if o is not None:
                 db.expunge(o)
     assert inc is not None
+    if (tr.kind or "support") == "access":
+        return _process_access(tr_id, tr, inc, actor)
     if inc.dependency_incident_id:  # requests from before the outage rule: an open outage never gets a ticket per run
         from genie_ai.intake.followup import _open_outage
 
@@ -350,6 +352,46 @@ def process_request(tr_id: int, actor: str = "system") -> dict:
     except Exception as e:  # noqa: BLE001 – the ticket stands; GenieGuard just isn't told
         log.warning("status update after ticket failed: %s", type(e).__name__)
     return {"status": status, "jira_key": key}
+
+
+def _process_access(tr_id: int, tr: TicketRequest, inc: Incident, actor: str) -> dict:
+    """An access request: its own small ticket for the Genie team (no logs, no names), one per user + bot + task."""
+    from genie_ai import access_requests
+    from genie_ai.intake.processor import update_status_for_access
+
+    s = get_settings()
+    try:
+        key = JiraClient().create(access_requests.build_fields(inc, tr))
+    except IntegrationError as e:
+        with session_scope() as db:
+            t = db.get(TicketRequest, tr_id)
+            t.jira_attempts += 1
+            t.jira_error = str(e)[:1000]
+            if t.jira_attempts >= s.jira_max_attempts:
+                t.status = "failed"
+            audit(db, actor, "jira.failed", "ticket_request", tr_id, error=t.jira_error, attempts=t.jira_attempts)
+        raise
+    with session_scope() as db:
+        t = db.get(TicketRequest, tr_id)
+        t.status, t.jira_key, t.jira_error, t.handled_by = "raised", key, "", actor
+        t.jira_attempts += 1
+        i = db.get(Incident, t.incident_id)
+        if i.state != "CLOSED":
+            i.state = "TICKET_RAISED"
+        access_requests.after_created(db, key, inc)
+        # later requests for the same user + bot + task that were waiting for this key
+        for other in db.scalars(select(TicketRequest).where(TicketRequest.kind == "access",
+                                                            TicketRequest.handled_by == "access-already-requested",
+                                                            TicketRequest.jira_key == "",
+                                                            TicketRequest.user_id == t.user_id)):
+            other.jira_key = key
+        audit(db, actor, "jira.access_raised", "ticket_request", tr_id, jira_key=key)
+    access_requests.team_email(tr_id, key)
+    try:
+        update_status_for_access(inc.id, key, already=False)
+    except Exception as e:  # noqa: BLE001
+        log.warning("status update after access request failed: %s", type(e).__name__)
+    return {"status": "raised", "jira_key": key}
 
 
 def register_manual(tr_id: int, key: str) -> None:
@@ -460,6 +502,14 @@ def sync(actor: str = "system") -> dict:
                                                                    CodeFinding.status.in_(("new", "acknowledged")))):
                         cf.status = "fixed"
                         audit(db, actor, "code_finding.fixed_in_jira", "code_finding", cf.id, jira_key=issue["key"])
+                with session_scope() as db:
+                    jt_kind = (db.get(JiraTicket, issue["key"]).kind or "support")
+                if jt_kind == "access":  # granted or declined – never a "please rerun"
+                    from genie_ai import access_requests
+
+                    access_requests.on_done(issue["key"], resolution)
+                    resolved += 1
+                    continue
                 if issue["key"] not in ki_keys:  # a known issue's users get one email with the fix (below)
                     events.ticket_resolved(issue["key"], resolution)
                 known_issues.on_jira_done(issue["key"], resolution, f.get("description") or "")

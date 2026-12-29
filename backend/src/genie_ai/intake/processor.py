@@ -616,6 +616,37 @@ def update_status_for_ticket(incident_id: int, key: str, linked: bool) -> int:
     return n
 
 
+def update_status_for_access(incident_id: int, key: str, *, already: bool) -> bool:
+    """Request access was clicked: the user's GenieGuard window shows the request (or that one is already open)."""
+    from genie_ai.connectors.storage import get_store
+
+    with session_scope() as s:
+        inc = s.get(Incident, incident_id)
+        if inc is None:
+            return False
+        run_id = inc.run_id
+    store = get_store(get_settings())
+    skey = f"incidents/status/{run_id}.json"
+    try:
+        doc = json.loads(store.get(skey))
+    except Exception:  # noqa: BLE001 – no status file yet
+        return False
+    a = dict(doc.get("access") or {})
+    shown = key if key and not key.startswith("request #") else ""
+    a.update(can_request=False, requested=shown or "pending", already=already,
+             message=(f"Access already requested – {shown or 'the Genie team has your request'}. You will get an email "
+                      "when it is done." if already else
+                      f"Access requested{' – ' + shown if shown else ''}. The Genie team gets the request; you will get "
+                      "an email when it is done."))
+    doc["access"] = a
+    t = dict(doc.get("ticket") or {})
+    t.update(recommended=False, auto_submit=False, action="none")
+    doc["ticket"] = t
+    doc["updated_at"] = datetime.now(UTC).isoformat()
+    store.put(skey, json.dumps(doc, indent=1).encode())
+    return True
+
+
 OUTAGE_TICKET_MSG = ("No ticket needed – Genie support already knows {name} is down. You will get an email when it is "
                      "back, then run the task again.")
 

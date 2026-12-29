@@ -82,6 +82,7 @@ Every run passes through these five stages; a clean exit stops after stage 2, an
 | FR-18 | Attach a screenshot of the bot window on failure. It may show personal data, so it is sent only after Genie Pulse supports it; never sent to the AI. | MAY |
 | FR-19 | Upload the log during the run as well (for example every 60 seconds), so even a machine that is switched off leaves a trace. | MAY |
 | FR-22 | "Was this helpful?" Yes / No in the answer window. | MAY |
+| FR-32 | Request access. When the answer has an `access` block (`{"needed": "...", "can_request": true}`), show **Request access** instead of *Raise ticket* and no Rerun. A click writes `incidents/submitted/<run_id>.json` as for a ticket; Genie Pulse sends it to the Genie team's Jira as an access request. The status file then carries `access.message` ("Access requested – KEY…" or "Access already requested – KEY") – show it. The wrapper's own refusals (bot download, task download) must reach Genie Pulse like any failure: upload a log whose `[ERROR]` line names the refusal, e.g. `Genie.Wrapper.BotAccessException: Bot download refused – user is not entitled to bot 'IM' (403 Forbidden).` | MUST |
 | FR-24 | PC time zone: add the PC's UTC offset (`"utc_offset": "+05:30"`) or Windows/IANA zone name (`"tz"`) to `meta.json`, or send `started_at` / `ended_at` with the PC's own offset as shown above. Only if it is easy – without it Genie Pulse works the zone out from the last log line and the S3 upload time, or uses the bot's default zone. | MAY |
 
 ## Interface with Genie Pulse
@@ -298,7 +299,7 @@ The requirements say what is needed; these choices are left to the Genie team.
 
 ## Acceptance tests
 
-GenieGuard is accepted for the pilot when these thirteen scenarios pass in UAT against Genie Pulse, each checked in the Genie Pulse console.
+GenieGuard is accepted for the pilot when these fourteen scenarios pass in UAT against Genie Pulse, each checked in the Genie Pulse console.
 
 | # | Scenario | Expected result |
 | --- | --- | --- |
@@ -317,6 +318,7 @@ GenieGuard is accepted for the pilot when these thirteen scenarios pass in UAT a
 | 11a | Two different tasks started at once by the same user | Both run and are watched separately (FR-27); each appears on the Run monitor from its start report; a hang in one stops only that one |
 | 12 | Large input: log silent past the long-run time while the bot is busy, then it completes | Bot not stopped; `watch/<run_id>.json` rewritten every report period; Genie Pulse shows a Long run, then Finished; nothing shown to the user |
 | 13 | Long run that then fails | Same run ID uploaded as usual; the incident links to the Long run record; the user gets the normal answer |
+| 14 | User has no access to the bot (wrapper download refused) or to the task (task download refused) | Answer "You do not have access to this yet" with **Request access** only; one Jira access request; clicking again from a later run shows "Access already requested – KEY"; Done in Jira emails "Access granted" |
 
 Genie Pulse provides a UAT environment, test accounts and a way to declare test outages and known issues for these tests.
 

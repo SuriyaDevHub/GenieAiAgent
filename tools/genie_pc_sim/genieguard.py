@@ -783,12 +783,22 @@ class AnswerWindow:
         if a.get("owner"):
             self.text(f"Who fixes this: {a['owner']}", color="#616161")
         t = a.get("ticket") or {}
-        if t.get("message"):
+        acc = a.get("access") or {}
+        if acc.get("message"):  # Request access was clicked (here or in an earlier run of the same task)
+            self.text(acc["message"], bold=True, color="#005a9e")
+        elif acc and self.following:
+            self.text("Access requested – the Genie team gets the request. You will get an email when it is done.",
+                      color="#616161")
+        elif t.get("message") and not acc:
             self.text(t["message"], bold=True, color="#005a9e")
         elif self.following:
             self.text("Ticket requested – the ticket number appears here when Genie support has it.", color="#616161")
         self.button("Close", "close")
         if self.following:
+            return
+        if acc:  # missing access: the user asks the Genie team for it – never a support ticket
+            if acc.get("can_request"):
+                self.button("Request access", "access", primary=True)
             return
         if t.get("action") == "add_me" and t.get("key"):
             self.button(f"Add me to {t['key']}", "add_me")
@@ -966,7 +976,7 @@ class Session:
         choice = self.ui.show_answer(r.id, f"{r.bot} · {r.task}", w_answer, following=False)
         if choice == "rerun":  # FR-30: the user picks the task again – relaunch the wrapper; the next run is linked
             self.ask_rerun(r)
-        elif choice in ("ticket", "add_me"):  # FR-10 / FR-21
+        elif choice in ("ticket", "add_me", "access"):  # FR-10 / FR-21 / FR-32 (Request access)
             self.box.put_json(f"incidents/submitted/{r.id}.json",
                               {"run_id": r.id, "user_id": self.a.user, "comments": "", "urgency": "normal"})
             self.ui.show_answer(r.id, f"{r.bot} · {r.task}", None, following=True)

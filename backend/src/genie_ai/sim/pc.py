@@ -220,8 +220,13 @@ def hello() -> dict:
     from genie_ai.sim import workbench as wb
 
     cat = {t["ref"]: t for t in wb.catalog()}
+    def item(u: dict, r: str) -> dict:
+        no = set(u.get("denied") or [])
+        return {"bot": cat[r]["bot"], "task": cat[r]["task"], "allowed": r not in no,
+                "bot_allowed": f"bot:{cat[r]['bot']}" not in no}
+
     users = [{"user": u["user"], "name": u.get("name", u["user"]),
-              "tasks": [{"bot": cat[r]["bot"], "task": cat[r]["task"]} for r in u.get("tasks", []) if r in cat]}
+              "tasks": [item(u, r) for r in u.get("tasks", []) if r in cat], "denied": list(u.get("denied") or [])}
              for u in wb.load_users()]
     return {"env": get_settings().env.upper(), "users": users, "at": utcnow().isoformat()}
 
@@ -252,13 +257,16 @@ def users() -> list[dict]:
     return wb.load_users()
 
 
-def save_user(user: str, name: str, tasks: list[str]) -> dict:
+def save_user(user: str, name: str, tasks: list[str], denied: list[str] | None = None) -> dict:
     from genie_ai.sim import workbench as wb
 
     if not isinstance(tasks, list) or len(tasks) > 200 or not all(isinstance(t, str) for t in tasks):
         raise SimPcError("tasks must be a list of 'bot/task' names")
     try:
-        entry = wb.save_user(user, name, tasks)
+        if denied is not None and (not isinstance(denied, list) or len(denied) > 400
+                                   or not all(isinstance(d, str) for d in denied)):
+            raise SimPcError("denied must be a list of 'bot/task' or 'bot:<name>'")
+        entry = wb.save_user(user, name, tasks, denied)
     except wb.WorkbenchError as e:
         raise SimPcError(str(e)) from e
     with session_scope() as s:

@@ -195,8 +195,12 @@ class Wrapper:
         .exe and files; the simulator runs its one bot program from its own folder instead – no code is copied to or
         run from the bot folder. The mode is per window, so it goes with the start request too."""
         folder.mkdir(parents=True, exist_ok=True)
+        mine = [t for t in self.tasks if t["bot"] == bot]
+        # FR-32 test case: no access to the bot → the bot download fails; no access to a task → its download fails
         common.write_json(folder / "bot.json", {"bot": bot, "user": self.user, "version": "4.2.1", "tasks": tasks,
-                                                "mode": mode})
+                                                "mode": mode,
+                                                "bot_access": all(t.get("bot_allowed", True) for t in mine),
+                                                "no_access_tasks": [t["task"] for t in mine if not t.get("allowed", True)]})
 
     def ensure_guard(self) -> bool:
         """Start this user's GenieGuard when it is not running; True when it had to be (re)started."""

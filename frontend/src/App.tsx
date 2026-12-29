@@ -40,6 +40,7 @@ import { clockIn, useZone, zoneAbbr, ZONES } from "./time";
 import CommandCentre from "./pages/pulse/CommandCentre";
 import Health, { HealthOverview } from "./pages/pulse/Health";
 import TicketsSla from "./pages/pulse/TicketsSla";
+import AccessRequests from "./pages/AccessRequests";
 import Reruns from "./pages/pulse/Reruns";
 import CostDaily from "./pages/pulse/CostDaily";
 import AiCalls from "./pages/pulse/AiCalls";
@@ -70,7 +71,7 @@ const SECTIONS: Section[] = [
            { path: "/incidents/long-runs", label: "Long runs", min: "admin" }] },
   { group: "Work", path: "/tickets", label: "Tickets & Follow-up", icon: <TicketDiagonal24Regular />,
     purpose: "After the L1 resolution or the ticket: Jira tickets (picked up within 2 hours, closed or updated within 1 business day) and the reruns we are waiting for.",
-    tabs: [{ path: "/tickets/sla", label: "Tickets & SLA", min: "admin" }, { path: "/automation/reruns", label: "Waiting for reruns", min: "admin" }] },
+    tabs: [{ path: "/tickets/sla", label: "Tickets & SLA", min: "admin" }, { path: "/automation/reruns", label: "Waiting for reruns", min: "admin" }, { path: "/tickets/access", label: "Access requests", min: "admin" }] },
   { group: "Teach Genie", path: "/kb", label: "Knowledge", icon: <BookDatabase24Regular />,
     purpose: "One knowledge article per problem, built from Jira tickets: review it in three buckets, publish it, and the next user gets its answer at once.",
     tabs: [{ path: "/kb/review", label: "Review", min: "admin" }, { path: "/kb/articles", label: "Published", min: "admin" },
@@ -247,6 +248,7 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
           <Route element={<SectionPage section={sec("/tickets")} />}>
             <Route path="/tickets/sla" element={page("/tickets/sla", <TicketsSla />)} />
             <Route path="/automation/reruns" element={page("/automation/reruns", <Reruns />)} />
+            <Route path="/tickets/access" element={page("/tickets/access", <AccessRequests />)} />
           </Route>
           <Route element={<SectionPage section={sec("/insights")} />}>
             <Route path="/metrics" element={page("/metrics", <Dashboard />)} />

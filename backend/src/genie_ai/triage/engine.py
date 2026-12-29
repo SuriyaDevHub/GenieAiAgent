@@ -180,7 +180,7 @@ class TriageEngine:
             d = self._verified(inp)
         if d is None:
             trace.append("no L2-approved answer for this exact error")
-            d = self._rule(rule)
+            d = self._rule(rule, bot=inp.bot, task=inp.task or "")
         if d is None:
             trace.append("no known-error rule matched")
             d = self._history_or_ai(inp, trace)
@@ -363,7 +363,7 @@ class TriageEngine:
                         technical_summary=a.get("technical_summary", ""), notes=["verified answer for this signature"])
 
     # ── 3. rule ──────────────────────────────────────────────────────────────────────
-    def _rule(self, rule: Rule | None) -> Decision | None:
+    def _rule(self, rule: Rule | None, bot: str = "", task: str = "") -> Decision | None:
         if rule is None:
             return None
         title, msg = DEFAULT_TEXT[rule.category]
@@ -372,12 +372,15 @@ class TriageEngine:
                      rule_id=rule.id, rerun_safe=rule.rerun_safe, technical_summary=rule.meaning or rule.description,
                      notes=[f"rule {rule.id}"])
         if rule.action == "access":
-            d.access = {"needed": rule.access_needed}
+            needed = rule.access_needed
+            if needed in ("this Genie bot", "this Genie task"):  # built-in cards: name the bot / task refused
+                needed = f"the {bot} bot" if needed.endswith("bot") or not task else f"{bot} – {task}"
+            d.access = {"needed": needed}
             d.rerun_safe = False
             if not rule.title:
                 d.title = "You do not have access to this yet"
             if not rule.message:
-                d.message = (f"You need access to {rule.access_needed} before this task can run. "
+                d.message = (f"You need access to {needed} before this task can run. "
                              "Use 'Request access' – the Genie team gets the request.")
             if not rule.user_steps:
                 d.user_steps = ["Click 'Request access'", "Run the task again when you get the 'access granted' email"]

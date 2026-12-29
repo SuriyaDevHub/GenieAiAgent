@@ -288,7 +288,8 @@ def own_done_keys() -> list[str]:
     from genie_ai.db import JiraTicket, session_scope
 
     with session_scope() as db:
-        return list(db.scalars(select(JiraTicket.key).where(JiraTicket.status_category == "done")))[:500]
+        return list(db.scalars(select(JiraTicket.key).where(  # access requests teach nothing about failures
+            JiraTicket.status_category == "done", (JiraTicket.kind.is_(None)) | (JiraTicket.kind != "access"))))[:500]
 
 
 def fetch(q: JiraQuery, s: Settings, progress: Callable[[str], None] | None = None, since: str = "") -> FetchResult:

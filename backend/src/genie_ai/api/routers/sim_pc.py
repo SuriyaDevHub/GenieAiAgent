@@ -74,7 +74,7 @@ def users() -> dict:
 async def save_user(user: str, request: Request) -> dict:
     try:
         body = await request.json()
-        return pc.save_user(user, str(body.get("name", "")), body.get("tasks", []))
+        return pc.save_user(user, str(body.get("name", "")), body.get("tasks", []), body.get("denied"))
     except (ValueError, AttributeError) as e:
         raise HTTPException(400, "send {name, tasks}") from e
     except pc.SimPcError as e:

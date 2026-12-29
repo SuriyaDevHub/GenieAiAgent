@@ -109,6 +109,7 @@ POLICY: list[tuple[set[str], re.Pattern[str], str]] = [
     ({"PUT", "DELETE"}, re.compile(r"^/glossary/\d+$"), "admin"),
     ({"GET", "POST"}, re.compile(r"^/(integrations/|notifications)"), "admin"),
     ({"GET"}, re.compile(r"^/jira/tickets$"), "admin"),
+    ({"GET"}, re.compile(r"^/access-requests$"), "admin"),
     ({"GET"}, re.compile(r"^/audit$"), "admin"),
     # manager: everything else – /rules-import (UAT → PROD), /kb/* (imports, Jira, AI extraction, documents, embeddings, index), /pilot/*, /reports/*, /triage/reload
 ]

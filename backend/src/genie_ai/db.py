@@ -525,6 +525,7 @@ class TicketRequest(Base):
     # pending | raised (created by the service) | linked (added to an open duplicate) | handled (key entered by L2)
     # | rejected | failed (Jira kept refusing – retry from the console)
     status: Mapped[str] = mapped_column(String(20), default="pending")
+    kind: Mapped[str | None] = mapped_column(String(20), nullable=True, default="support")  # support | access
     jira_key: Mapped[str] = mapped_column(String(50), default="")
     team_told_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)  # Add me → team
     jira_attempts: Mapped[int] = mapped_column(Integer, default=0)
@@ -543,6 +544,7 @@ class JiraTicket(Base):
     key: Mapped[str] = mapped_column(String(50), primary_key=True)
     bot: Mapped[str] = mapped_column(String(100), default="")
     task: Mapped[str | None] = mapped_column(String(150), nullable=True, default="")
+    kind: Mapped[str | None] = mapped_column(String(20), nullable=True, default="support")  # support | access
     signature: Mapped[str] = mapped_column(String(40), default="", index=True)
     summary: Mapped[str] = mapped_column(String(255), default="")
     status: Mapped[str] = mapped_column(String(60), default="")
