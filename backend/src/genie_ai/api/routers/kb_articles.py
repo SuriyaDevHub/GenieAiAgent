@@ -336,9 +336,9 @@ def _daily(est: dict) -> dict:
     import math
 
     from genie_ai.config import get_settings
-    from genie_ai.l2_suggest import CAP_SHARE, _used_today
+    from genie_ai.l2_suggest import _used_today, cap_share
 
-    share = int(get_settings().llm_daily_token_cap * CAP_SHARE)
+    share = int(get_settings().llm_daily_token_cap * cap_share())
     used = _used_today()
     n, tokens = est.get("will_ask") or 0, est.get("tokens") or 0
     per = tokens / n if n else 0

@@ -47,11 +47,15 @@ SIGNOFFS = [
 # ── controls ──────────────────────────────────────────────────────────────────────────
 @router.get("/pilot/controls")
 def get_controls() -> dict:
-    return {"values": pilot.controls(), "descriptions": pilot.CONTROLS}
+    from genie_ai.config import get_settings
+    from genie_ai.l2_suggest import _used_today
+
+    return {"values": pilot.controls(), "descriptions": pilot.CONTROLS,
+            "ai": {"daily_cap": get_settings().llm_daily_token_cap, "l2_used_last_24h": _used_today()}}
 
 
 class ControlIn(BaseModel):
-    value: bool | str
+    value: bool | int | str
 
 
 @router.put("/pilot/controls/{key}")

@@ -148,6 +148,11 @@ asks again.
 - The Review figures show **AI causes accepted · dismissed**.
 - Causes are never shown to users.
 
+**Daily limit.** All L2 advice (cause & fix suggestions, code fixes, "same problem?" checks) shares one part of the
+daily AI token cap: **Admin → Pilot control → AI share for L2 advice**, default 20%, allowed 5–80%. The estimate on
+the bulk buttons says how many articles fit today and how many days the whole run takes. To process every one-off in
+one go, raise the share (e.g. to 60%), run it, then set it back. Changes are in the audit log.
+
 Incidents: the AI suggestion for L2 on an incident now also lists up to 3 possible causes with evidence and how to
 confirm each (advice only; never sent to Jira).
 

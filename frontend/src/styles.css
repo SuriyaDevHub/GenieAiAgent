@@ -917,3 +917,5 @@ tr.lr-row { cursor: pointer; }
 
 .ai-causes { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
 .ai-causes ol { padding-left: 18px; } .ai-causes li { margin-bottom: 6px; } .ai-causes li.used { opacity: .85; }
+.ai-share { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 8px; }
+.ai-share h4 { margin: 0 0 6px; }

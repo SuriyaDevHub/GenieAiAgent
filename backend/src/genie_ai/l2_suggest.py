@@ -28,7 +28,17 @@ log = logging.getLogger(__name__)
 
 PURPOSE = "l2_suggestion"
 MAX_OUT = 450
-CAP_SHARE = 0.2  # at most this share of the daily AI token cap goes to L2 suggestions
+CAP_SHARE = 0.2  # default share of the daily AI token cap for L2 advice; managers change it in Pilot control
+
+
+def cap_share() -> float:
+    """The share of the daily AI token cap L2 advice may use now (Pilot control → AI share for L2 advice)."""
+    from genie_ai import pilot
+
+    try:
+        return max(pilot.SHARE_MIN, min(pilot.SHARE_MAX, int(pilot.get("ai_l2_share")))) / 100
+    except Exception:  # noqa: BLE001 – unreadable setting: the safe default
+        return CAP_SHARE
 L2_CATEGORIES = ("BOT_DEFECT", "UNKNOWN")
 L2_STATES = ("TICKET_REQUESTED", "TICKET_RAISED", "FIX_FAILED")
 
@@ -116,8 +126,9 @@ def _call(system: str, prompt: str, *, incident_id: int | None = None, ref: str 
         raise SuggestError("Personal data found in the input – nothing was sent")
     if screen and injection_hits(screen):  # the copied log text, not our own prompt wrapper
         raise SuggestError("The log text looks like it contains instructions for the AI – nothing was sent")
-    if _used_today() + len(system + prompt) // 4 + max_out > int(s_.llm_daily_token_cap * CAP_SHARE):
-        raise SuggestError("Today's AI token share for L2 suggestions is used up")
+    if _used_today() + len(system + prompt) // 4 + max_out > int(s_.llm_daily_token_cap * cap_share()):
+        raise SuggestError("Today's AI share for L2 advice is used up – it frees up over the next 24 hours, or a "
+                           "manager can raise it in Admin → Pilot control → AI share for L2 advice")
     t0 = _t.perf_counter()
     try:
         reply = ChatClient(s_).complete(system, prompt, max_tokens=max_out, temperature=0.0, json_mode=s_.llm_json_mode)

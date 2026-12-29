@@ -14,7 +14,10 @@ CONTROLS = {
     "ai_enabled": "AI diagnosis calls (rules, verified answers and past tickets still work)",
     "user_emails": "emails to bot users (Prod Support emails always go)",
     "jira_auto_create": "create Jira tickets automatically from ticket requests",
+    "ai_l2_share": "share of the daily AI token cap that L2 advice may use (cause & fix suggestions, code fixes, "
+                   "\"same problem?\" checks); the rest stays for diagnosing users' failures",
 }
+SHARE_MIN, SHARE_MAX = 5, 80  # % – above 80 L2 advice could leave nothing for diagnosing users' failures
 _lock = threading.Lock()
 _cache: tuple[float, dict] | None = None
 TTL_S = 5.0
@@ -23,7 +26,7 @@ TTL_S = 5.0
 def defaults() -> dict:
     s = get_settings()
     return {"pilot_mode": s.pilot_mode_default, "auto_rerun": s.auto_rerun_enabled, "ai_enabled": True,
-            "user_emails": True, "jira_auto_create": True}
+            "user_emails": True, "jira_auto_create": True, "ai_l2_share": 20}
 
 
 def controls() -> dict:
@@ -60,7 +63,10 @@ def set_control(key: str, value, actor: str) -> dict:
         raise KeyError(key)
     if key == "pilot_mode" and value not in ("shadow", "live"):
         raise ValueError("pilot_mode must be shadow or live")
-    if key != "pilot_mode" and not isinstance(value, bool):
+    if key == "ai_l2_share":
+        if isinstance(value, bool) or not isinstance(value, int) or not SHARE_MIN <= value <= SHARE_MAX:
+            raise ValueError(f"The AI share for L2 advice must be a whole number from {SHARE_MIN} to {SHARE_MAX} (%)")
+    elif key != "pilot_mode" and not isinstance(value, bool):
         raise ValueError(f"{key} must be true or false")
     with session_scope() as s:
         row = s.get(ControlSetting, key) or ControlSetting(key=key)

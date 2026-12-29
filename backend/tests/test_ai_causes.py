@@ -91,3 +91,19 @@ def test_one_off_estimate_covers_all_with_daily_share(client):
     r = client.post("/api/v1/kb/drafts/estimate", json={"bot": "OOF", "bucket": "oneoff"}).json()
     assert r["will_ask"] == 3 and r["cost_usd"] > 0 and r["per_article_usd"] > 0
     assert r["daily_share_tokens"] > 0 and r["fits_today"] <= 3 and r["days_needed"] >= 1
+
+
+def test_ai_share_for_l2_advice_is_a_pilot_control(client):
+    from genie_ai import l2_suggest, pilot
+
+    assert client.get("/api/v1/pilot/controls").json()["values"]["ai_l2_share"] == 20
+    assert l2_suggest.cap_share() == 0.2
+    for bad in (2, 90, True, "50"):
+        assert client.put("/api/v1/pilot/controls/ai_l2_share", json={"value": bad}).status_code == 400
+    r = client.put("/api/v1/pilot/controls/ai_l2_share", json={"value": 60})
+    assert r.status_code == 200 and r.json()["values"]["ai_l2_share"] == 60
+    assert l2_suggest.cap_share() == 0.6
+    est = client.post("/api/v1/kb/drafts/estimate", json={"bucket": "oneoff"}).json()
+    from genie_ai.config import get_settings
+    assert est["daily_share_tokens"] == int(get_settings().llm_daily_token_cap * 0.6)
+    pilot.set_control("ai_l2_share", 20, "test")

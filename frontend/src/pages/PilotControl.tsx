@@ -6,14 +6,14 @@ import { Badge, Button, Dialog, DialogActions, DialogBody, DialogContent, Dialog
 import { api } from "../api/client";
 import { ErrorBar } from "./common";
 
-interface Controls { values: { pilot_mode: "shadow" | "live"; auto_rerun: boolean; ai_enabled: boolean; user_emails: boolean; jira_auto_create: boolean };
-                     descriptions: Record<string, string> }
+interface Controls { values: { pilot_mode: "shadow" | "live"; auto_rerun: boolean; ai_enabled: boolean; user_emails: boolean; jira_auto_create: boolean; ai_l2_share: number };
+                     descriptions: Record<string, string>; ai?: { daily_cap: number; l2_used_last_24h: number } }
 interface Check { group: string; label: string; status: "ok" | "warn" | "fail"; detail: string }
 interface SignoffRow { key: string; owner: string; label: string; signed: boolean; signed_by: string; signed_at: string | null; note: string }
 interface Readiness { checks: Check[]; signoffs: SignoffRow[]; fails: number; warnings: number; open_signoffs: number; ready_for_live: boolean }
 
 const ICON = { ok: { i: "✓", c: "#0aac23", l: "OK" }, warn: { i: "!", c: "#c75000", l: "Check" }, fail: { i: "✕", c: "#dc3c3d", l: "Blocking" } };
-const SWITCHES: { key: keyof Omit<Controls["values"], "pilot_mode">; label: string }[] = [
+const SWITCHES: { key: keyof Omit<Controls["values"], "pilot_mode" | "ai_l2_share">; label: string }[] = [
   { key: "auto_rerun", label: "Automatic reruns" },
   { key: "ai_enabled", label: "AI diagnosis" },
   { key: "user_emails", label: "Emails to bot users" },
@@ -26,7 +26,7 @@ export default function PilotControl() {
   const [live, setLive] = useState(false);
   const rd = useQuery({ queryKey: ["readiness", live], queryFn: () => api.get<Readiness>(`/pilot/readiness?live=${live}`) });
   const set = useMutation({
-    mutationFn: ({ key, value }: { key: string; value: boolean | string }) => api.put(`/pilot/controls/${key}`, { value }),
+    mutationFn: ({ key, value }: { key: string; value: boolean | string | number }) => api.put(`/pilot/controls/${key}`, { value }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["controls"] }); qc.invalidateQueries({ queryKey: ["meta"] }); qc.invalidateQueries({ queryKey: ["readiness"] }); },
   });
   const [confirm, setConfirm] = useState<"shadow" | "live" | null>(null);
@@ -63,6 +63,7 @@ export default function PilotControl() {
                   <div className="muted" style={{ marginLeft: 44, marginTop: -6 }}>{ctl.data?.descriptions[s.key]}</div>
                 </div>
               ))}
+              <AiShare value={v.ai_l2_share} cap={ctl.data?.ai?.daily_cap} used={ctl.data?.ai?.l2_used_last_24h} busy={set.isPending} onSave={(n) => set.mutate({ key: "ai_l2_share", value: n })} />
               <p className="muted">Changes apply within seconds. GenieGuard picks up mode and reruns from the status file. To switch GenieGuard off completely, set <span className="mono">"Enabled": false</span> in GenieGuard.json.</p>
             </div>
           </div>
@@ -195,6 +196,31 @@ function PcSimulatorKey() {
         <Button onClick={() => clean.mutate()} disabled={clean.isPending}>Delete the simulator's files</Button>
         {clean.data && <span className="muted">{clean.data.deleted} file(s) deleted{clean.data.not_deleted ? `, ${clean.data.not_deleted} left` : ""}</span>}
       </div>
+    </div>
+  );
+}
+
+function AiShare({ value, cap, used, busy, onSave }: { value: number; cap?: number; used?: number; busy: boolean; onSave: (n: number) => void }) {
+  const [txt, setTxt] = useState(String(value));
+  const n = Number(txt);
+  const ok = Number.isInteger(n) && n >= 5 && n <= 80;
+  return (
+    <div className="ai-share">
+      <h4>AI share for L2 advice</h4>
+      <div className="row">
+        <Input type="number" min={5} max={80} step={5} value={txt} onChange={(_, d) => setTxt(d.value)} style={{ width: 90 }}
+               aria-label="AI share for L2 advice in percent" contentAfter={<span>%</span>} />
+        <Button size="small" appearance="primary" disabled={!ok || n === value || busy} onClick={() => onSave(n)}>Save</Button>
+        {n !== value && <Button size="small" appearance="subtle" onClick={() => setTxt(String(value))}>Cancel</Button>}
+      </div>
+      <div className="muted small">
+        {cap ? <>{(ok ? n : value)}% of {cap.toLocaleString()} tokens a day = about <b>{Math.round(cap * (ok ? n : value) / 100).toLocaleString()} tokens</b>, roughly {Math.floor(cap * (ok ? n : value) / 100 / 1100)} knowledge articles a day. </> : null}
+        {used != null && <>Used in the last 24 hours: {used.toLocaleString()} tokens. </>}
+        Used by cause &amp; fix suggestions, code fixes and “same problem?” checks. The rest of the cap stays for diagnosing users' failures.
+        Default 20%, allowed 5–80%. Raise it for a one-time run (for example all one-offs), then set it back.
+      </div>
+      {!ok && <div className="warn-line small">Enter a whole number from 5 to 80.</div>}
+      {ok && n > 50 && <div className="warn-line small">Above 50%, a busy day could leave little AI for diagnosing users' failures (they still get rules and past tickets).</div>}
     </div>
   );
 }
