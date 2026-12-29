@@ -1328,7 +1328,8 @@ def queue(bot: str = "", bucket_: str = "", q: str = "") -> dict:
                 continue
             row = _row(a, counts.get(a.id, 0))
             f = a.ai_fix or {}
-            row.update(ai_cause=bool(f.get("possible_causes")) and not f.get("cause_used_at") and not f.get("causes_dismissed_at"))
+            row.update(ai_cause=bool(f.get("possible_causes")) and not f.get("cause_used_at") and not f.get("causes_dismissed_at"),
+                       saved=bool(a.edited))
             row.update(bucket=b, quality=quality(a, counts.get(a.id, 0)), ai_draft=bool(a.ai_fix),
                        approve_batch=a.approve_batch, root_cause=(a.root_cause or "")[:300],
                        first_solution=next((x["text"][:300] for x in jira_solutions(a)), ""))
@@ -1339,7 +1340,8 @@ def queue(bot: str = "", bucket_: str = "", q: str = "") -> dict:
 
 
 def publish_many(ids: list[int], user: str) -> dict:
-    """Publish several ready articles at once. One batch id: Undo takes them all back to review."""
+    """Publish several articles at once: ready ones, and one-offs L2 has reviewed and saved. One batch id: Undo takes
+    them all back to review."""
     batch = uuid.uuid4().hex[:12]
     done, skipped = [], []
     with session_scope() as s:
@@ -1347,7 +1349,9 @@ def publish_many(ids: list[int], user: str) -> dict:
         now = utcnow()
         for aid in dict.fromkeys(ids[:300]):
             a = s.get(KbArticle, aid)
-            if a is None or bucket(a, counts.get(aid, 0)) != "ready" or not quality(a, counts.get(aid, 0))["can_approve"]:
+            b = bucket(a, counts.get(aid, 0)) if a is not None else ""
+            if a is None or not (b == "ready" or (b == "oneoff" and a.edited)) \
+                    or not quality(a, counts.get(aid, 0))["can_approve"]:
                 skipped.append(aid)
                 continue
             a.status, a.auto_published, a.published_by, a.published_at = "published", False, user, now

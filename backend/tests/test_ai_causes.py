@@ -120,3 +120,30 @@ def test_use_as_draft_fills_the_cause_and_records_it_on_save(monkeypatch, client
     assert d["root_cause"] == top and d["rca_status"] == "unconfirmed"
     assert d["ai_fix"]["cause_used_at"] and d["ai_fix"]["possible_causes"][0]["used"]
     assert articles.overview()["ai_causes"]["accepted"] >= 1
+
+
+def test_saved_one_offs_publish_together_and_undo(client):
+    from genie_ai.db import BotTask, session_scope
+    from tests.test_kb_articles import _doc, _imp
+
+    with session_scope() as s:
+        s.add(BotTask(bot="OPB", task="Run"))
+        imp = _imp(s, "opb.csv")
+        for n, txt in enumerate(("Printer queue stuck overnight", "Ledger export column order changed",
+                                 "Robot cannot find the approvals tab")):
+            _doc(s, imp, f"OPB-{n}", f"OPB - Run - {txt}", f"{txt} on the OPB run number {n}")
+    articles.regroup("t", index=False)
+    items = articles.queue(bot="OPB", bucket_="oneoff")["items"]
+    assert len(items) == 3 and not any(x["saved"] for x in items)
+    a1, a2, a3 = (x["id"] for x in items)
+    fix = [{"kind": "workaround", "text": "Restart the print spooler, then run the task again", "source": "L2"}]
+    articles.save(a1, "l2", {"solutions": fix, "root_cause": "Spooler hangs"})
+    articles.save(a2, "l2", {"solutions": fix})
+    articles.save(a3, "l2", {"root_cause": "No fix known yet"})  # saved but no fix: not publishable
+    rows = {x["id"]: x for x in articles.queue(bot="OPB", bucket_="oneoff")["items"]}
+    assert rows[a1]["saved"] and rows[a1]["quality"]["can_approve"] and not rows[a3]["quality"]["can_approve"]
+    r = client.post("/api/v1/kb/articles/publish-many", json={"ids": [a1, a2, a3]}).json()
+    assert r["published"] == 2 and r["skipped"] == [a3]
+    assert articles.detail(a1)["status"] == "published"
+    client.post(f"/api/v1/kb/publish-batches/{r['batch']}/undo")
+    assert articles.detail(a1)["status"] == "review"

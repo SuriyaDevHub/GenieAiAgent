@@ -148,6 +148,12 @@ asks again.
 - The Review figures show **AI causes accepted · dismissed**.
 - Causes are never shown to users.
 
+**Publishing one-offs together.** Open each one-off, check the cause and fix (**Use as draft** fills them from the AI),
+and **Save**. The card then shows **Saved – ready** (or **Saved – needs a fix** if it has no fix or workaround yet).
+**Publish all N saved one-offs** in the One-offs bucket publishes every saved one that has a fix or workaround – tick
+cards to publish only some. One-offs nobody has saved are never published this way. **Undo** takes the whole batch
+back to review. AI fixes stay L2-only until a real rerun proves them, as for any article.
+
 **Daily limit.** All L2 advice (cause & fix suggestions, code fixes, "same problem?" checks) shares one part of the
 daily AI token cap: **Admin → Pilot control → AI share for L2 advice**, default 20%, allowed 5–80%. The estimate on
 the bulk buttons says how many articles fit today and how many days the whole run takes. To process every one-off in

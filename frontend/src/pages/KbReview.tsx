@@ -19,7 +19,7 @@ interface Quality { checks: Check[]; score: number; can_approve: boolean }
 interface Item {
   id: number; key: string; title: string; bot: string; status: keyof typeof STATUS; rca_status: string; tickets: number;
   fixes: number; workarounds: number; needs_check: boolean; conflicts: number; bucket: Bucket; quality: Quality;
-  ai_draft: boolean; ai_cause?: boolean; root_cause: string; first_solution: string; revalidate_reason: string;
+  ai_draft: boolean; ai_cause?: boolean; saved?: boolean; root_cause: string; first_solution: string; revalidate_reason: string;
 }
 interface Queue { bots: { bot: string; buckets: Counts; open: number }[]; totals: Counts; items: Item[]; total: number }
 interface Est { will_ask?: number; tokens: number; cost_usd: number; ai_enabled: boolean; daily_share_tokens?: number;
@@ -28,7 +28,7 @@ interface Est { will_ask?: number; tokens: number; cost_usd: number; ai_enabled:
 const BUCKET: Record<Bucket, { label: string; hint: string }> = {
   ready: { label: "Ready to publish", hint: "A cause and a fix from Jira or L2, seen in 2+ tickets or confirmed. Read, edit if needed, then publish – tick several to publish them at once (you can undo)." },
   fix: { label: "Needs a fix", hint: "Several tickets, but the cause or the fix is missing. Draft one with the AI (cost shown first) or write it. AI drafts stay L2-only until a user's rerun proves them." },
-  oneoff: { label: "One-offs", hint: "A single ticket that is not ready. Publish it when it has a fix, keep it for reference (L2 can still find it), or archive it." },
+  oneoff: { label: "One-offs", hint: "A single ticket that is not ready. Review it and Save (the AI can draft the cause and fix), then publish the saved ones together – or keep it for reference, or archive it." },
 };
 const usd = (n: number) => `$${n.toFixed(n < 0.01 ? 4 : 2)}`;
 
@@ -53,7 +53,8 @@ export default function KbReview() {
   const counts: Counts = (bot ? d?.bots.find((x) => x.bot === bot)?.buckets : d?.totals) ?? { ready: 0, fix: 0, oneoff: 0 };
   useEffect(() => setTicked([]), [bot, bucket]);
   useEffect(() => { if (d && !sel && d.items.length && window.innerWidth > 1300) set({ a: String(d.items[0].id) }); }, [d?.items.length, bucket, bot]); // eslint-disable-line react-hooks/exhaustive-deps
-  const publishable = (d?.items ?? []).filter((x) => x.bucket === "ready" && x.quality.can_approve);
+  const canPick = (x: Item) => x.quality.can_approve && (x.bucket === "ready" || (x.bucket === "oneoff" && !!x.saved));
+  const publishable = (d?.items ?? []).filter(canPick);
 
   return (
     <div className="kb-board">
@@ -77,18 +78,24 @@ export default function KbReview() {
               {(Object.keys(BUCKET) as Bucket[]).map((k) => <Tab key={k} value={k}>{BUCKET[k].label} ({counts[k] ?? 0})</Tab>)}
             </TabList>
             <p className="muted small">{BUCKET[bucket].hint}</p>
-            {canAct && bucket === "ready" && publishable.length > 0 && (
-              <PublishMany ids={ticked.length ? ticked : publishable.map((x) => x.id)} all={!ticked.length} onDone={() => { setTicked([]); refresh(); }} />)}
+            {canAct && bucket !== "fix" && publishable.length > 0 && (
+              <PublishMany ids={ticked.length ? ticked : publishable.map((x) => x.id)} all={!ticked.length} oneoff={bucket === "oneoff"}
+                           onDone={() => { setTicked([]); refresh(); }} />)}
+            {canAct && bucket === "oneoff" && !publishable.length && d.items.length > 0 && (
+              <p className="muted small">Open a one-off, check the cause and fix (Use as draft fills them from the AI), then Save. Saved one-offs can be published together here.</p>)}
             {canAct && bucket !== "ready" && d.items.some((x) => !x.ai_draft) && <DraftBucket bot={bot} bucket={bucket} onDone={refresh} />}
             {!d.items.length && <Empty title="Nothing here">{bucket === "ready" ? "Nothing is ready to publish in this view." : "This bucket is empty."}</Empty>}
             <ul className="kb-items">
               {d.items.map((a) => (
                 <li key={a.id} className={a.id === sel ? "on" : ""} onClick={() => set({ a: String(a.id) })}>
                   <div className="row">
-                    {canAct && a.bucket === "ready" && a.quality.can_approve && (
+                    {canAct && canPick(a) && (
                       <Checkbox aria-label={`Select ${a.key}`} checked={ticked.includes(a.id)} onClick={(e) => e.stopPropagation()}
                                 onChange={(_, v) => setTicked(v.checked ? [...ticked, a.id] : ticked.filter((x) => x !== a.id))} />)}
                     <span className="mono small">{a.key}</span>
+                    {a.bucket === "oneoff" && a.saved && <Badge size="small" appearance="tint" color={a.quality.can_approve ? "success" : "warning"}
+                      title={a.quality.can_approve ? "Reviewed and saved by L2 – can be published with the others" : "Saved, but it still needs a fix or workaround"}>
+                      {a.quality.can_approve ? "Saved – ready" : "Saved – needs a fix"}</Badge>}
                     {a.status === "revalidate" && <Badge size="small" appearance="tint" color="important" title={a.revalidate_reason}>Revalidate</Badge>}
                     {a.ai_cause ? <Badge size="small" appearance="outline" color="brand">AI cause ready</Badge>
                       : a.ai_draft && <Badge size="small" appearance="outline" color="brand">AI draft ready</Badge>}
@@ -124,7 +131,7 @@ function QualityBar({ q }: { q: Quality }) {
   );
 }
 
-function PublishMany({ ids, all, onDone }: { ids: number[]; all: boolean; onDone: () => void }) {
+function PublishMany({ ids, all, oneoff, onDone }: { ids: number[]; all: boolean; oneoff?: boolean; onDone: () => void }) {
   const [done, setDone] = useState<{ batch: string; published: number; skipped: number[] } | null>(null);
   const pub = useMutation({ mutationFn: () => api.post<{ batch: string; published: number; skipped: number[] }>("/kb/articles/publish-many", { ids }),
     onSuccess: (r) => { setDone(r); onDone(); } });
@@ -136,8 +143,8 @@ function PublishMany({ ids, all, onDone }: { ids: number[]; all: boolean; onDone
         <Button size="small" disabled={undo.isPending} onClick={() => undo.mutate()}>Undo</Button>
       </> : <>
         <Button appearance="primary" disabled={!ids.length || pub.isPending} onClick={() => pub.mutate()}>
-          {all ? `Publish all ${ids.length} ready` : `Publish ${ids.length} selected`}</Button>
-        <span className="muted small">Tick cards to publish only some. You can undo it.</span>
+          {all ? (oneoff ? `Publish all ${ids.length} saved one-offs` : `Publish all ${ids.length} ready`) : `Publish ${ids.length} selected`}</Button>
+        <span className="muted small">{oneoff ? "Only one-offs you reviewed and saved, with a fix or workaround. " : ""}Tick cards to publish only some. You can undo it.</span>
       </>}
       <ErrorBar error={pub.error ?? undo.error} />
     </div>
