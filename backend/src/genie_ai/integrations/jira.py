@@ -49,7 +49,7 @@ def raw_log_store(run: Run | None):
     from genie_ai.connectors.storage import get_log_store, get_store
 
     s = get_settings()
-    return get_log_store(s) if run is not None and run.origin == "log_fallback" else get_store(s)
+    return get_log_store(s) if run is not None and run.origin in ("log_fallback", "wrapper_log") else get_store(s)
 
 
 def _unmasker(mapping: dict[str, str] | None):

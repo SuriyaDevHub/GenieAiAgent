@@ -39,7 +39,7 @@ from genie_ai.db import (
 )
 
 CATEGORIES = ("EXTERNAL_DEPENDENCY", "ENVIRONMENT", "ACCESS", "DATA", "BOT_DEFECT", "UNKNOWN")
-FAILURE_TYPES = ("", "ERROR_EXIT", "ERROR_LOOP", "HANG", "CRASH", "KILLED")
+FAILURE_TYPES = ("", "ERROR_EXIT", "ERROR_LOOP", "HANG", "CRASH", "KILLED", "WRAPPER")  # WRAPPER: the wrapper's own log
 MATCH_KEYS = ("exception_types", "message_contains", "message_regex", "text_contains", "text_regex", "failure_type",
               "bots", "tasks")
 MAX_PATTERN = 300

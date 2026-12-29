@@ -7,6 +7,7 @@ or GENIE_SIM_ROOT). Nothing here holds S3 keys: files go to Genie Pulse with the
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sys
@@ -222,6 +223,46 @@ def task_dir(user: str, bot: str, task: str) -> Path:
     return bot_dir(user, bot) / safe(task)
 
 
+def wrapper_dir(env: str) -> Path:
+    """The wrapper's own log folder – C:\\GenieWrapper_UAT on a real PC (one per environment, shared by the PC's
+    users); in the simulator it sits in the user's profile so no admin rights are needed."""
+    return ROOT / f"GenieWrapper_{(env or 'DEV').upper()}"
+
+
+def wrapper_dirs() -> list[Path]:
+    return sorted(p for p in ROOT.glob("GenieWrapper_*") if p.is_dir())
+
+
+class WrapperLog:
+    """One log per bot launch: <bot>_<date time>.txt, written line by line like the bot logs. Never holds the key."""
+
+    def __init__(self, env: str, bot: str, user: str):
+        now = datetime.now()
+        folder = wrapper_dir(env)
+        folder.mkdir(parents=True, exist_ok=True)
+        self.path = folder / f"{safe(bot)}_{now.strftime('%d%b%Y %I.%M.%S_%p')}.txt"
+        self.f = self.path.open("a", encoding="utf-8")
+        for t in ("Genie Wrapper triggered", "Version : Ver. 2.3.0", f"Logged in user : {user}",
+                  f"Environment : {(env or 'DEV').upper()}", f"Bot selected : {bot}"):
+            self.line("INFO", t)
+
+    def line(self, level: str, text: str, stack: list[str] | None = None) -> None:
+        stamp = datetime.now().strftime("%m/%d/%Y %I:%M:%S %p").lstrip("0")
+        self.f.write(f"{stamp}\t[{level}] : {text};\n" + "".join(f"   {s}\n" for s in stack or []))
+        self.f.flush()
+
+    def close(self) -> None:
+        self.f.close()
+
+    def upload(self, url: str, key: str, bot: str, user: str) -> None:
+        """Like the real wrapper: its log goes to the log bucket (Wrapper_logs/<bot>/…; here the simulator's
+        Wrapper_logs_SIM/), so Genie Pulse can read it even when GenieGuard is off."""
+        try:
+            upload_wrapper_log(url, key, bot, user, self.path)
+        except Exception as e:  # noqa: BLE001 – the upload never stops the wrapper
+            logging.getLogger("wrapper").warning("wrapper log upload failed: %s", type(e).__name__)
+
+
 def bot_dir(user: str, bot: str) -> Path:
     """Where the wrapper copies a bot's files – C:\\GenieBot\\<bot> on a real PC; under the user's own profile here, so the
     simulator never needs admin rights."""
@@ -299,6 +340,11 @@ def save_user(url: str, key: str, user: str, name: str, tasks: list[str], denied
 
 def remove_user(url: str, key: str, user: str) -> None:
     _req("DELETE", f"/users/{user}", url, key)
+
+
+def upload_wrapper_log(url: str, key: str, bot: str, user: str, path: Path) -> str:
+    q = urllib.parse.urlencode({"bot": bot, "user": user, "name": path.name})
+    return json.loads(_req("PUT", f"/wrapper-log?{q}", url, key, path.read_bytes()))["key"]
 
 
 def upload_bot_log(url: str, key: str, bot: str, task: str, user: str, started: datetime, body: bytes) -> str:

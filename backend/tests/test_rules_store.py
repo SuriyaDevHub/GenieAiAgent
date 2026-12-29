@@ -284,7 +284,7 @@ def test_request_access_one_jira_per_user_task_and_granted_email(monkeypatch):
 
 
 def test_simulator_logs_of_refused_bot_and_task_downloads_offer_request_access():
-    bot = log("[INFO] : IM PROD Bot triggered;", "[INFO] : Task : Bot download;",
+    bot = log("[INFO] : Genie Wrapper triggered;", "[INFO] : Logged in user : 4520001;", "[INFO] : Bot selected : IM;",
               "[INFO] : Downloading bot IM from the Genie server;",
               "[ERROR] : Genie.Wrapper.BotAccessException: Bot download refused – user is not entitled to bot 'IM' "
               "(403 Forbidden).;", "   at Genie.Wrapper.Downloader.GetBot(String bot) in Downloader.cs:line 58")
@@ -293,7 +293,7 @@ def test_simulator_logs_of_refused_bot_and_task_downloads_offer_request_access()
                "[ERROR] : Genie.Wrapper.TaskAccessException: Task download refused – user is not entitled to "
                "'Price Upload' (403 Forbidden).;")
     _knowledge()
-    a = process_run(rid(), {"bot": "IM", "task": "Bot download", "user_id": "4520001"}, bot)
+    a = process_run(rid(), {"bot": "IM", "task": "", "user_id": "4520001", "failure_type": "WRAPPER"}, bot)
     b = process_run(rid(), {"bot": "OPS", "task": "Price Upload", "user_id": "4520001"}, task)
     assert (a.rule_id, b.rule_id) == ("GENIE_BOT_ACCESS", "GENIE_TASK_ACCESS")
     with session_scope() as s:

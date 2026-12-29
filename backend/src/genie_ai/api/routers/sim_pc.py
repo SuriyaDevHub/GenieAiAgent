@@ -52,6 +52,15 @@ async def put_bot_log(request: Request, bot: str = Query(..., max_length=60), ta
         raise HTTPException(400, str(e)) from e
 
 
+@door.put("/wrapper-log", dependencies=[Depends(_key)])
+async def put_wrapper_log(request: Request, bot: str = Query(..., max_length=60), user: str = Query(..., max_length=10),
+                          name: str = Query(..., max_length=130)) -> dict:
+    try:
+        return {"ok": True, "key": pc.put_wrapper_log(bot, user, name, await request.body())}
+    except pc.SimPcError as e:
+        raise HTTPException(400, str(e)) from e
+
+
 @door.get("/catalog", dependencies=[Depends(_key)])
 def catalog() -> dict:
     return pc.catalog()

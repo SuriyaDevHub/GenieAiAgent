@@ -215,6 +215,28 @@ def put_bot_log(bot: str, task: str, user: str, started: str, body: bytes) -> st
     return key
 
 
+def put_wrapper_log(bot: str, user: str, name: str, body: bytes) -> str:
+    """The wrapper's own upload – into the simulator's wrapper folder (Wrapper_logs_SIM/<bot>/<year>/<month>/<file>)."""
+    from genie_ai.connectors.storage import get_log_store
+    from genie_ai.intake import wrapper_logs
+
+    if not USER_RE.match(user):
+        raise SimPcError("the PC simulator only takes test users 452xxxx")
+    if not re.fullmatch(r"[A-Za-z0-9 ._-]{1,60}", bot) or ".." in bot:
+        raise SimPcError("bad bot name")
+    if not re.fullmatch(r"[A-Za-z0-9 ._-]{1,120}\.txt", name) or ".." in name:
+        raise SimPcError("bad file name")
+    if len(body) > MAX_LOG:
+        raise SimPcError("log: larger than 20 MB")
+    if f"Logged in user : {user};" not in body[:4000].decode("utf-8", "replace"):
+        raise SimPcError("the wrapper log is not this test user's")
+    t = datetime.now()
+    key = f"{wrapper_logs.sim_prefix()}{bot}/{t:%Y}/{t:%B}/{name}"
+    get_log_store(get_settings()).put(key, body, "text/plain")
+    _remember("log", key)
+    return key
+
+
 def hello() -> dict:
     """What the wrapper needs: the environment and the test users with their task menus."""
     from genie_ai.sim import workbench as wb

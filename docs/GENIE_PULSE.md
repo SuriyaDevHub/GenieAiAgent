@@ -34,6 +34,13 @@ One card per error, in four parts:
 
 Glossary entries were turned into "Let the AI answer" cards once (`EXPLAIN_<type>`), and the glossary tab is gone (`/intake/glossary` opens Known errors). Below the list: **Seen in logs but not explained** (error types from real failures in the last 90 days that no card names – *Create card*) and **Not needed in 90 days** (cards that answered nothing). On a card, *Draft this card with AI* fills the form from masked examples of that error (cost shown first; nothing is saved until Save). Built-in cards `GENIE_BOT_ACCESS` and `GENIE_TASK_ACCESS` cover the Genie wrapper refusing a bot or task download.
 
+## Genie wrapper logs
+The wrapper writes one log per bot launch (`C:\GenieWrapper_<ENV>\<bot>_<date time>.txt` on the PC) and uploads it to the log bucket under `Wrapper_logs/<bot>/<year>/<month>/` – the same layout as bot logs, without a task folder. It is the only place a refused bot download, an unreachable Genie server or a failed copy shows up.
+- **Two ways in:** GenieGuard watches the PC folder and uploads a wrapper failure at once (FR-33); Genie Pulse also reads `Wrapper_logs/` (Fetch logs → *Genie wrapper logs*, and the poller where logs are processed automatically). A launch GenieGuard already reported is not counted twice.
+- **Picking files:** the file names are not reliable, so files are picked by their S3 *last updated* time, newest first, and the user is read from the log (`Logged in user : …`). A file uploaded again with more lines is read again for the new lines only.
+- **What becomes an incident:** only a log with an `[ERROR]`. It shows as *IM · Genie wrapper* (no task) with failure type `WRAPPER`, and is triaged by the known-error cards as usual – a refused bot download offers **Request access**.
+- **Folder:** default `Wrapper_logs/`; managers can change it on Fetch logs. The simulator's are in `Wrapper_logs_SIM/` (DEV/UAT).
+
 ## Request access
 When a card says the user needs access, GenieGuard shows **Request access** instead of *Raise ticket*.
 - The request goes to the Genie team's Jira as its own small ticket: employee number, bot, task, the access needed and the date – never logs, names or emails. It goes to the same Jira project, issue type and epic as incident tickets; only the label differs (`GENIE-ACCESS`, changeable under **Tickets & Follow-up → Access requests**, managers).

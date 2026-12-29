@@ -61,7 +61,9 @@ console (Incidents, Known issues, Systems & outages, Notifications).
 - **Same error as my open ticket**: *you are already on GIAT-xx* – no second ticket, no Add me.
 - **Close bot & GenieGuard**, then run any task: GenieGuard checks every open failure first (FR-23).
 - **No access**: in Test controls → Users & tasks, click a task and tick *No access to this task* (or *No access to
-  the whole bot*), Save. Open the bot and run it: the download is refused, GenieGuard shows **Request access**.
+  the whole bot*), Save. Without bot access the **wrapper's** download fails ("Download failed", no bot window); the
+  wrapper writes its own log (`GenieWrapper_<ENV>\IM_<date time>.txt`) and uploads it to `Wrapper_logs_SIM/IM/…`.
+  Without task access the bot opens but the task is refused. Either way GenieGuard shows **Request access**.
   Click it → *Access requested – GACC-n*; run it again → *Access already requested*. Move the Jira request to Done →
   the user's email preview says *Access granted*. L2 sees it under Tickets & Follow-up → Access requests.
 - **Regression**: run the defect again after the ticket is Done → the team is alerted once; users are not asked to

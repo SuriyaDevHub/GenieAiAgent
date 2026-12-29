@@ -29,7 +29,7 @@ from genie_ai.db import (
     session_scope,
     utcnow,
 )
-from genie_ai.intake import log_scan
+from genie_ai.intake import log_scan, wrapper_logs
 from genie_ai.intake.poller import poller
 from genie_ai.intake.processor import (
     IntakeError,
@@ -48,7 +48,7 @@ MAX_REPLAY_BYTES = 5 * 1024 * 1024
 def _summary(i: Incident, r: Run | None, show_user: bool = True) -> dict:
     return {
         "id": i.id, "run_id": i.run_id, "created_at": i.created_at, "bot": i.bot,
-        "task": i.task or "", "simulated": bool((i.evidence or {}).get("simulated")),
+        "task": i.task or ("Genie wrapper" if r and r.failure_type == "WRAPPER" else ""), "simulated": bool((i.evidence or {}).get("simulated")),
         "origin": r.origin if r else "", "mode": r.mode if r else "", "user_id": (r.user_id if show_user else "hidden") if r and r.user_id else "",
         "log_available": bool(show_user and raw_log_key(r)),
         "failure_type": r.failure_type if r else "", "category": i.category, "source": i.source,
@@ -163,7 +163,7 @@ def download_log(incident_id: int, user: User = Depends(current_user)) -> Respon
         if not key:
             raise HTTPException(404, "No original log for this incident (replayed or uploaded runs keep only the file name)")
         origin = r.origin
-    store = get_log_store(settings) if origin == "log_fallback" else get_store(settings)
+    store = get_log_store(settings) if origin in ("log_fallback", "wrapper_log") else get_store(settings)
     keys = [key]
     if origin == "log_fallback":
         full = settings.intake_log_prefix + relative_key(key, settings.intake_log_prefix)
@@ -644,7 +644,8 @@ class FetchIn(BaseModel):
     task: str | None = Field(None, max_length=150)
     limit: int = Field(0, ge=0, le=1000)
     recheck_no_error: bool = False  # process logs marked "no error in the log" again
-    source: Literal["real", "sim"] = "real"  # sim = the GenieGuard simulator folder (BOT_LOG/IM_SIM/, DEV/UAT)
+    source: Literal["real", "sim", "wrapper", "wrapper_sim"] = "real"  # sim = the simulator folder (DEV/UAT);
+    # wrapper = Wrapper_logs/<bot>/… (the Genie wrapper's own logs), wrapper_sim = the simulator's wrapper logs
 
 
 @router.get("/intake/fetch/config")
@@ -655,7 +656,24 @@ def fetch_config() -> dict:
             "days": s.intake_scan_days, "auto_process": s.auto_process_logs, "limit": s.intake_process_limit,
             "log_bucket_set": bool(s.s3_log_bucket or s.s3_bucket) or s.storage_backend != "s3",
             "prefix": s.intake_log_prefix, "pattern": s.log_key_pattern, "job": log_scan.snapshot(),
-            "sim_allowed": log_scan.sim_allowed(s), "sim_prefix": log_scan.sim_prefix(s)}
+            "sim_allowed": log_scan.sim_allowed(s), "sim_prefix": log_scan.sim_prefix(s),
+            "wrapper_prefix": wrapper_logs.prefix(), "wrapper_sim_prefix": wrapper_logs.sim_prefix()}
+
+
+class WrapperPrefixIn(BaseModel):
+    prefix: str = Field(..., max_length=200)
+
+
+@router.put("/intake/fetch/wrapper-prefix")
+def set_wrapper_prefix(body: WrapperPrefixIn, user: User = Depends(current_user)) -> dict:
+    """Where the Genie wrapper's logs are in the log bucket (default Wrapper_logs/) – managers."""
+    try:
+        p = wrapper_logs.save_prefix(body.prefix, user.id)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    with session_scope() as s:
+        audit(s, user.id, "intake.wrapper_prefix", "intake", "", prefix=p)
+    return {"wrapper_prefix": p}
 
 
 @router.post("/intake/fetch/scan")

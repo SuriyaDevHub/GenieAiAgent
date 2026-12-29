@@ -235,6 +235,9 @@ class IntakePoller:
                 result["genieguard"] = "skipped – GENIE_S3_BUCKET is not set"
             if settings.auto_process_logs:  # DEV/UAT: logs are processed from Fetch logs in the console
                 result["logs"] = poll_logs(get_log_store(settings))
+                from genie_ai.intake import wrapper_logs
+
+                result["wrapper_logs"] = wrapper_logs.poll(get_log_store(settings))
             self.status.update(last_poll=datetime.now(UTC).isoformat(), last_result=result, last_error=None)
             self.status["polls"] += 1
             return result

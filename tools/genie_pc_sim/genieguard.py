@@ -53,6 +53,7 @@ glog = logging.getLogger("genieguard")
 
 WIN = sys.platform == "win32"
 MAX_LOG = 20 * 1024 * 1024
+WRAPPER_LOOKBACK = 600  # seconds: a wrapper failure written just before GenieGuard started still counts
 ERROR_LINE = re.compile(r"\t\[(ERROR|FATAL)\]", re.I)
 INFO_LINE = re.compile(r"\t\[INFO\] : (.*?);?$")
 COMPLETED = re.compile(r"Bot Run (Partially )?Completed", re.I)
@@ -827,6 +828,8 @@ class Session:
         self.lock = threading.RLock()
         self.last_busy = time.time()
         self.dirty, self.last_sent = True, 0.0
+        self.wrapper_busy = 0  # wrapper failures being reported – GenieGuard stays open meanwhile
+        self.wseen: dict[str, str] = common.read_json(self.dir / "wrapper_seen.json", {})
 
     def changed(self) -> None:
         self.dirty = True
@@ -857,12 +860,13 @@ class Session:
                 continue  # the wrapper is still writing it: next pass
             if doc:
                 self.start(doc)
+        self.scan_wrapper()
         bots = self.open_bots()
         common.write_json(self.dir / "running.json", {"runs": bots})
         if self.dirty or time.time() - self.last_sent > 120:
             self.send_sessions(bots)
         with self.lock:
-            if self.watches:
+            if self.watches or self.wrapper_busy:
                 self.last_busy = time.time()
             idle = not self.watches and time.time() - self.last_busy > self.a.idle_minutes * 60
         stop = self.dir / "stop"
@@ -875,6 +879,51 @@ class Session:
             self.ui.calls.put(self.ui.root.destroy)
             return True
         return False
+
+    # ── FR-33: the wrapper's own log (C:\\GenieWrapper_<ENV>\\<bot>_<date time>.txt) ─────────────────────
+    def scan_wrapper(self) -> None:
+        """New wrapper logs of THIS user with an [ERROR] (e.g. the bot download refused) are reported like a failed
+        run – once per file. Files from the last 10 minutes count, so a failure written just before GenieGuard
+        started is not missed (the wrapper starts GenieGuard)."""
+        now = time.time()
+        for d in common.wrapper_dirs():
+            for f in d.glob("*.txt"):
+                k = str(f)
+                if k in self.wseen:
+                    continue
+                try:
+                    st = f.stat()
+                    if now - st.st_mtime > WRAPPER_LOOKBACK:
+                        continue
+                    head = f.read_text("utf-8", errors="replace")[:MAX_LOG]
+                except OSError:
+                    continue
+                if f"Logged in user : {self.a.user};" not in head:
+                    continue  # another user of this PC – their own GenieGuard reports it
+                if "[ERROR]" not in head:
+                    continue  # still running or fine – looked at again next pass
+                self.wseen[k] = "reported"
+                common.write_json(self.dir / "wrapper_seen.json",
+                                  {p: v for p, v in self.wseen.items() if Path(p).exists()})
+                with self.lock:
+                    self.wrapper_busy += 1
+                threading.Thread(target=self.wrapper_failed, args=(f, head, st.st_mtime), daemon=True,
+                                 name=f"wrapper {f.name}").start()
+
+    def wrapper_failed(self, f: Path, text: str, mtime: float) -> None:
+        try:
+            m = re.search(r"Bot selected : (.+?);", text)
+            v = re.search(r"Version : Ver\. (.+?);", text)
+            bot = m.group(1).strip() if m else f.stem.split("_")[0]
+            r = Run(f, bot, "", v.group(1) if v else "", "attended", min(mtime, time.time()))
+            common.note_run({"run_id": r.id, "user": self.a.user, "bot": bot, "task": "(wrapper)", "result": "failed",
+                             "guard": True})
+            self.upload_and_answer(r, platform.node() or "TEST-PC", "WRAPPER", None, text)
+        except Exception:  # noqa: BLE001
+            glog.exception("wrapper log %s", f.name)
+        finally:
+            with self.lock:
+                self.wrapper_busy -= 1
 
     def send_sessions(self, bots: list[dict]) -> None:
         """incidents/sessions/<user>.json – the bots this user has open right now, for L2's 'Bots open' strip."""
@@ -946,19 +995,24 @@ class Session:
                          "counted_as_rerun": bool(r.parent)})
         if failure is None:
             return
+        self.upload_and_answer(r, w.machine, failure, code, text)
+
+    def upload_and_answer(self, r: Run, machine: str, failure: str, code: int | None, text: str) -> None:
+        """Upload a failure and show Genie Pulse's answer – for a task run, or for the wrapper itself (task empty)."""
+        title = f"{r.bot} · {r.task}" if r.task else f"{r.bot} · Genie wrapper"
         # FR-6..FR-8: log.txt FIRST, then meta.json (its arrival tells Genie Pulse the upload is complete)
         self.box.put(f"incidents/incoming/{r.id}/log.txt", text.encode("utf-8")[-MAX_LOG:])
         off = datetime.now().astimezone().strftime("%z")
         self.box.put_json(f"incidents/incoming/{r.id}/meta.json", {
             "run_id": r.id, "parent_run_id": r.parent, "bot": r.bot, "task": r.task, "bot_version": r.version,
-            "user_id": self.a.user, "machine": w.machine, "mode": r.mode, "failure_type": failure, "exit_code": code,
+            "user_id": self.a.user, "machine": machine, "mode": r.mode, "failure_type": failure, "exit_code": code,
             "last_step": last_step(text), "write_step_reached": "Saving to ICON" in text or "Creating ICON record" in text,
             "started_at": iso(r.started), "ended_at": iso(time.time()), "utc_offset": off[:3] + ":" + off[3:]})
         # FR-9: wait for the answer and show it
         if r.mode == "attended":
-            self.ui.checking(r.id, r.task, True)
+            self.ui.checking(r.id, r.task or "Genie wrapper", True)
         answer = w_answer = self.wait_answer(r.id)
-        self.ui.checking(r.id, r.task, False)
+        self.ui.checking(r.id, r.task or "Genie wrapper", False)
         if answer:
             common.note_run({"run_id": r.id, "answer": answer.get("title", "")})
         if answer is None:
@@ -973,13 +1027,13 @@ class Session:
         if answer.get("shadow"):
             self.ui.toast("Genie support has your failure (shadow mode – no answer is shown yet).")
             return
-        choice = self.ui.show_answer(r.id, f"{r.bot} · {r.task}", w_answer, following=False)
+        choice = self.ui.show_answer(r.id, title, w_answer, following=False)
         if choice == "rerun":  # FR-30: the user picks the task again – relaunch the wrapper; the next run is linked
             self.ask_rerun(r)
         elif choice in ("ticket", "add_me", "access"):  # FR-10 / FR-21 / FR-32 (Request access)
             self.box.put_json(f"incidents/submitted/{r.id}.json",
                               {"run_id": r.id, "user_id": self.a.user, "comments": "", "urgency": "normal"})
-            self.ui.show_answer(r.id, f"{r.bot} · {r.task}", None, following=True)
+            self.ui.show_answer(r.id, title, None, following=True)
         else:  # FR-12: the user did not rerun (the failure stays open; a later run of the task still counts)
             self.box.put_json(f"incidents/outcome/{r.id}.json",
                               {"run_id": r.id, "result": "not_rerun", "rerun_run_id": None, "trigger": "user",

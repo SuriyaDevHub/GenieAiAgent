@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Field, Input, Radio, RadioGroup, MessageBar, MessageBarBody, ProgressBar, Tooltip } from "@fluentui/react-components";
+import { useCan } from "../api/auth";
 import { api } from "../api/client";
 import { CATEGORY, SOURCE } from "./catalog";
 import { BotTaskPicker, ErrorBar, Kpi } from "./common";
@@ -23,7 +24,8 @@ interface Job { state: "idle" | "running" | "finished" | "failed"; started_at?: 
                 tasks: JobTask[]; totals: { processed?: number; no_error?: number; failed?: number; tokens?: number; cost_usd: number } }
 interface FetchConfig { env: string; mode: "range" | "recent"; date_from: string; date_to: string; days: number; auto_process: boolean;
                         limit: number; log_bucket_set: boolean; prefix: string; pattern: string; job: Job;
-                        sim_allowed?: boolean; sim_prefix?: string }
+                        sim_allowed?: boolean; sim_prefix?: string; wrapper_prefix?: string; wrapper_sim_prefix?: string }
+type Source = "real" | "sim" | "wrapper" | "wrapper_sim";
 interface Intake { enabled: boolean; backend: string; bucket: string; prefix: string; interval_s: number; running: boolean;
                    last_poll: string | null; last_error: string | null; counts: Record<string, number>;
                    recent_failures: { key: string; attempts: number; error: string; at: string }[] }
@@ -36,7 +38,13 @@ export default function FetchLogs() {
   const cfg = useQuery({ queryKey: ["fetch-config"], queryFn: () => api.get<FetchConfig>("/intake/fetch/config") });
   const [from, setFrom] = useState(""), [to, setTo] = useState("");
   const [bot, setBot] = useState(""), [task, setTask] = useState("");
-  const [source, setSource] = useState<"real" | "sim">("real");
+  const [source, setSource] = useState<Source>("real");
+  const canManage = useCan("manager");
+  const [wp, setWp] = useState("");
+  useEffect(() => { if (cfg.data?.wrapper_prefix && !wp) setWp(cfg.data.wrapper_prefix); }, [cfg.data, wp]);
+  const savePrefix = useMutation({ mutationFn: () => api.put<{ wrapper_prefix: string }>("/intake/fetch/wrapper-prefix", { prefix: wp }),
+                                   onSuccess: () => qc.invalidateQueries({ queryKey: ["fetch-config"] }) });
+  const wrapper = source === "wrapper" || source === "wrapper_sim";
   useEffect(() => { if (cfg.data && !from) { setFrom(cfg.data.date_from); setTo(cfg.data.date_to); } }, [cfg.data, from]);
   const body = (b = bot, t = task, limit = 0, recheck = false) =>
     ({ date_from: from || null, date_to: to || null, bot: b || null, task: t || null, limit, recheck_no_error: recheck, source });
@@ -68,21 +76,34 @@ export default function FetchLogs() {
             {c.mode === "range" ? `${c.env.toUpperCase()} · test logs by date range` : `${c.env.toUpperCase()} · last ${c.days} day(s)`}</Badge>}
         </div>
         <p className="muted">
-          Reads the file names under <span className="mono">{source === "sim" ? c?.sim_prefix : c?.prefix}</span> only – no log content and no AI.
+          Reads the file names under <span className="mono">{
+            { real: c?.prefix, sim: c?.sim_prefix, wrapper: c?.wrapper_prefix, wrapper_sim: c?.wrapper_sim_prefix }[source]}</span> only – no log content and no AI.
           {c?.mode === "range"
             ? " Pick the dates the Genie team ran the error scenarios."
             : " Pilot / production looks at the most recent logs; older logs are not re-processed."}
           {c?.auto_process ? " New logs are also processed automatically by the poller." : " Logs are processed only when you click Process."}
         </p>
-        {c?.sim_allowed && (
-          <Field label="Which logs">
-            <RadioGroup layout="horizontal" value={source}
-                        onChange={(_, d) => { setSource(d.value as "real" | "sim"); scan.reset(); }}>
-              <Radio value="real" label="Real bot logs" />
-              <Radio value="sim" label={`GenieGuard simulator (${c.sim_prefix ?? "BOT_LOG/IM_SIM/"})`} />
-            </RadioGroup>
-          </Field>)}
-        {source === "sim" && <MessageBar intent="info"><MessageBarBody>
+        <Field label="Which logs">
+          <RadioGroup layout="horizontal" value={source}
+                      onChange={(_, d) => { setSource(d.value as Source); scan.reset(); }}>
+            <Radio value="real" label="Bot logs" />
+            <Radio value="wrapper" label={`Genie wrapper logs (${c?.wrapper_prefix ?? "Wrapper_logs/"})`} />
+            {c?.sim_allowed && <Radio value="sim" label={`Simulator bot logs (${c.sim_prefix ?? "BOT_LOG/IM_SIM/"})`} />}
+            {c?.sim_allowed && <Radio value="wrapper_sim" label={`Simulator wrapper logs (${c.wrapper_sim_prefix ?? "Wrapper_logs_SIM/"})`} />}
+          </RadioGroup>
+        </Field>
+        {wrapper && <MessageBar intent="info"><MessageBarBody>
+          The Genie wrapper's own logs (one per bot launch, no task folder). File names are not reliable, so files are picked
+          by their <b>last updated</b> time in S3 and the user is read from the log. Only logs with an <span className="mono">[ERROR]</span> become
+          incidents (e.g. the bot download refused); a failure GenieGuard already reported is not counted twice.
+        </MessageBarBody></MessageBar>}
+        {source === "wrapper" && canManage && (
+          <div className="row filters">
+            <Field label="Wrapper log folder in the log bucket"><Input value={wp} onChange={(_, d) => setWp(d.value)} /></Field>
+            <Button onClick={() => savePrefix.mutate()} disabled={savePrefix.isPending || !wp || wp === c?.wrapper_prefix}>Save folder</Button>
+            {savePrefix.error && <ErrorBar error={savePrefix.error} />}
+          </div>)}
+        {(source === "sim" || source === "wrapper_sim") && <MessageBar intent="info"><MessageBarBody>
           Logs written by the GenieGuard simulator with <span className="mono">--mode botlog</span>. Incidents made from them are marked <b>Simulated</b>.
           Runs the simulator sends through the GenieGuard mailbox are picked up by <b>Poll now</b> below, not by this scan.
         </MessageBarBody></MessageBar>}
@@ -130,7 +151,7 @@ export default function FetchLogs() {
               <tbody>{s.tasks.map((t) => (
                 <tr key={t.bot + t.task}>
                   <td>{t.bot}</td>
-                  <td>{t.task || <i className="muted">no task folder</i>}{!t.enabled && <> <Badge size="small" color="subtle">switched off</Badge></>}</td>
+                  <td>{t.task || <i className="muted">{wrapper ? "Genie wrapper" : "no task folder"}</i>}{!t.enabled && <> <Badge size="small" color="subtle">switched off</Badge></>}</td>
                   <td className="n">{t.found}</td><td className="n"><b>{t.new}</b></td><td className="n">{t.processed}</td>
                   <td className="n">{t.no_error}{t.data_warnings ? <> <Link to="/incidents/data-warnings" title="Finished, but the input had problems"><Badge size="small" color="warning">{t.data_warnings} data</Badge></Link></> : null}</td>
                   <td className="n">{t.failed ? <span className="bad">{t.failed}</span> : 0}</td>
@@ -166,7 +187,7 @@ export default function FetchLogs() {
               <th>Diagnosis</th><th>Answered by</th><th className="n">Tokens</th><th className="n">Cost</th><th></th></tr></thead>
             <tbody>{j.tasks.map((t) => (
               <tr key={t.bot + t.task}>
-                <td>{t.bot}<div className="muted">{t.task || "no task folder"}</div></td>
+                <td>{t.bot}<div className="muted">{t.task || (wrapper ? "Genie wrapper" : "no task folder")}</div></td>
                 <td className="n">{t.processed}{j.state === "running" && ` / ${t.queued}`}</td><td className="n">{t.no_error}</td>
                 <td className="n">{t.failed ? <span className="bad">{t.failed}</span> : 0}</td>
                 <td>{Object.entries(t.categories).map(([k, v]) => (

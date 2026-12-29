@@ -174,14 +174,33 @@ class Wrapper:
         bot = self.bot_names[sel[0] if sel else 0]
         folder = common.bot_dir(self.user, bot)
         mode = "unattended" if self.unattended.get() else "attended"
-        self.copy_bot(folder, bot, self.bots()[bot], mode)
         env = {**os.environ, "GENIE_PULSE_URL": self.s["pulse_url"], "GENIE_SIM_KEY": self.key}
         py = Path(sys.executable)
         pyw = py.with_name("pythonw.exe") if py.with_name("pythonw.exe").exists() else py
+        self.guard_cmd = ([str(pyw), str(common.HERE / "genieguard.py"), "--user", self.user], env)
+        wlog = common.WrapperLog(self.env, bot, self.user)
+        if self.guard_on.get():  # as today: the wrapper starts GenieGuard – before the download, so it sees a failure
+            self.ensure_guard()
+        wlog.line("INFO", f"Downloading bot {bot} from the Genie server")
+        if not all(t.get("bot_allowed", True) for t in self.tasks if t["bot"] == bot):
+            wlog.line("ERROR", f"Genie.Wrapper.BotAccessException: Bot download refused – user is not entitled to bot "
+                               f"'{bot}' (403 Forbidden).",
+                      ["at Genie.Wrapper.Downloader.GetBot(String bot) in Downloader.cs:line 58",
+                       "at Genie.Wrapper.MainForm.OpenBot_Click(Object sender, EventArgs e) in MainForm.cs:line 112"])
+            wlog.close()
+            wlog.upload(self.s["pulse_url"], self.key, bot, self.user)
+            self.note.config(text=f"Download failed – the {bot} bot could not be downloaded.", fg="#b00020")
+            messagebox.showerror("Genie Bot", f"Download failed.\n\nThe {bot} bot could not be downloaded from the Genie "
+                                              "server.")
+            return
+        self.copy_bot(folder, bot, self.bots()[bot], mode)
+        wlog.line("INFO", f"Bot {bot} copied to the local bot folder")
+        wlog.line("INFO", f"Starting bot {bot}")
+        wlog.close()
+        wlog.upload(self.s["pulse_url"], self.key, bot, self.user)
         if self.guard_on.get():  # hand the bot to this user's GenieGuard; start it first if it is not running
             common.write_json(common.guard_dir(self.user) / "requests" / f"{time.time_ns()}.json",
                               {"kind": "bot", "bot": bot, "bot_dir": str(folder), "mode": mode})
-            self.guard_cmd = ([str(pyw), str(common.HERE / "genieguard.py"), "--user", self.user], env)
             self.ensure_guard()
         else:  # today: the bot alone
             p = subprocess.Popen([str(pyw), str(common.HERE / "bot.py"), "--bot-dir", str(folder)], env=env,  # noqa: S603
@@ -199,7 +218,6 @@ class Wrapper:
         # FR-32 test case: no access to the bot → the bot download fails; no access to a task → its download fails
         common.write_json(folder / "bot.json", {"bot": bot, "user": self.user, "version": "4.2.1", "tasks": tasks,
                                                 "mode": mode,
-                                                "bot_access": all(t.get("bot_allowed", True) for t in mine),
                                                 "no_access_tasks": [t["task"] for t in mine if not t.get("allowed", True)]})
 
     def ensure_guard(self) -> bool:

@@ -92,6 +92,7 @@ POLICY: list[tuple[set[str], re.Pattern[str], str]] = [
     ({"POST"}, re.compile(r"^/intake/(poll|simulate-submission/\d+)$"), "admin"),
     ({"GET"}, re.compile(r"^/intake/status$"), "admin"),
     ({"GET", "POST"}, re.compile(r"^/intake/fetch/(config|scan|process|job)$"), "admin"),
+    ({"PUT"}, re.compile(r"^/intake/fetch/wrapper-prefix$"), "manager"),
     # marking a system down / recovered: L2 or the system's outage contacts – checked in the handler
     ({"POST"}, re.compile(r"^/(dependencies/[^/]+/declare|dependency-incidents/\d+/recover)$"), "viewer"),
     ({"POST"}, re.compile(r"^/(systems/[^/]+/declare|outages/\d+/recover)$"), "viewer"),

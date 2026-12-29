@@ -376,7 +376,7 @@ def process_run(run_id: str, meta: dict, log_bytes: bytes, *, origin: str = "gua
         return inc
 
 
-ORIGIN_LABEL = {"guard": "GenieGuard upload", "log_fallback": "S3 bot log folder", "replay": "Replay (console)",
+ORIGIN_LABEL = {"guard": "GenieGuard upload", "log_fallback": "S3 bot log folder", "wrapper_log": "S3 wrapper log folder", "replay": "Replay (console)",
                 "manual": "Uploaded in the console", "rerun_test": "Rerun log uploaded for testing"}
 
 

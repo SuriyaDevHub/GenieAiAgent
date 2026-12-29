@@ -31,6 +31,26 @@ Example: `BOT_LOG/IM/DMDS Bond Set-up/2026/December/90000001_Log_16Dec2026 10.12
 - **Encoding:** UTF-8 is preferred. UTF-8 with BOM and UTF-16 are also read.
 - **Not supported:** the old name `_<EmployeeNo>_Log File.txt` with no time. These files are listed as “do not follow the pattern” and are not processed.
 
+## The wrapper's own log
+
+The wrapper writes its own log before any bot exists, so wrapper failures (a refused bot download, the Genie server unreachable, a failed copy) are only seen there.
+
+- **On the PC:** one file per bot launch, `C:\GenieWrapper_<ENV>\<Bot>_<date time>.txt` (e.g. `C:\GenieWrapper_UAT\IM_29Dec2026 10.12.03_AM.txt`), written line by line.
+- **In S3:** `Wrapper_logs/<Bot>/<yyyy>/<Month>/<file>` – the bot-log layout without a task folder. Genie Pulse picks files by their last-updated time, so the file name may stay as it is.
+- **Same line format as bot logs** (below), and these first lines, because the file name is not used:
+
+```
+12/29/2026 10:12:03 AM	[INFO] : Genie Wrapper triggered;
+12/29/2026 10:12:03 AM	[INFO] : Version : Ver. 2.3.0;
+12/29/2026 10:12:03 AM	[INFO] : Logged in user : 90000001;
+12/29/2026 10:12:03 AM	[INFO] : Environment : UAT;
+12/29/2026 10:12:05 AM	[INFO] : Bot selected : IM;
+12/29/2026 10:12:05 AM	[INFO] : Downloading bot IM from the Genie server;
+12/29/2026 10:12:06 AM	[ERROR] : Genie.Wrapper.BotAccessException: Bot download refused – user is not entitled to bot 'IM' (403 Forbidden).;
+```
+
+- **Must have:** the `Logged in user` line (the employee number), the `Bot selected` line, one line before each download, and an `[ERROR]` line with the exception type and, for HTTP errors, the status code. Never a password, key or token.
+
 ## Line format: timestamp and level
 
 Every line starts with the timestamp, then a tab, then the level in square brackets, then `:` and the message:

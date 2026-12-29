@@ -90,6 +90,12 @@ def sim_allowed(s=None) -> bool:
 
 def base_for(source: str, s=None) -> str:
     s = s or get_settings()
+    if source in ("wrapper", "wrapper_sim"):
+        if source == "wrapper_sim" and not sim_allowed(s):
+            raise ValueError("the simulator folder is only read in DEV and UAT")
+        from genie_ai.intake import wrapper_logs
+
+        return wrapper_logs.base_for(source)
     if source == "sim":
         if not sim_allowed(s):
             raise ValueError("the simulator folder is only read in DEV and UAT")
@@ -106,6 +112,13 @@ def candidates(d_from: date, d_to: date, bot: str | None = None, task: str | Non
     s = get_settings()
     store = get_log_store(s)
     base = base_for(source, s)
+    if source in ("wrapper", "wrapper_sim"):  # Wrapper_logs/<bot>/…: picked by last-modified time, no task
+        from genie_ai.intake import wrapper_logs
+
+        found = wrapper_logs.candidates(store, d_from, d_to, bot, source, diag)
+        if diag is not None:
+            diag.update(store=_describe(store, s))
+        return store, found, 0, 1
     if source == "sim":  # <task>/<year>/<month>/<file> under BOT_LOG/IM_SIM/ – the bot is IM
         pattern, fallback_bot = LogKeyPattern(s.log_key_pattern.replace("{bot}/", "")), sim_bot(s)
     else:
@@ -250,17 +263,19 @@ def start(d_from: date, d_to: date, bot: str | None, task: str | None, limit: in
                    date_from=d_from.isoformat(), date_to=d_to.isoformat(), bot=bot or "", task=task or "", source=source,
                    total=min(len(todo), limit), done=0, remaining_after=max(len(todo) - limit, 0), error=None,
                    tasks=rows)
-        threading.Thread(target=_run, args=(store, todo[:limit], base_for(source, s), source == "sim"), name="fetch-logs",
-                         daemon=True).start()
+        threading.Thread(target=_run, args=(store, todo[:limit], base_for(source, s), source in ("sim", "wrapper_sim"),
+                                            source.startswith("wrapper")), name="fetch-logs", daemon=True).start()
         return snapshot()
 
 
-def _run(store, todo, base: str | None = None, simulated: bool = False) -> None:
+def _run(store, todo, base: str | None = None, simulated: bool = False, wrapper: bool = False) -> None:
+    from genie_ai.intake import wrapper_logs
+
     try:
         with poller._lock:  # never at the same time as the background poller
             for obj, lk in todo:
                 row = _task_row(job["tasks"], lk.bot, lk.task)
-                st = process_log(store, obj, lk, base, simulated)
+                st = (wrapper_logs.process if wrapper else process_log)(store, obj, lk, base, simulated)
                 row[{"done": "processed", "skipped": "no_error"}.get(st, "failed")] += 1
                 if st == "done":
                     with session_scope() as db:
