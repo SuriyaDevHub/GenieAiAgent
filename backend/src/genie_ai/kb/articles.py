@@ -974,6 +974,13 @@ def save(aid: int, user: str, values: dict, publish: bool = False) -> dict:
             if values["rca_status"] not in ("confirmed", "unconfirmed", "unknown"):
                 raise ArticleError("Root cause status is confirmed, unconfirmed or unknown")
             a.rca_status = values["rca_status"]
+        idx, f = values.get("ai_cause_used"), a.ai_fix or {}
+        causes = f.get("possible_causes") or []
+        if isinstance(idx, int) and 0 <= idx < len(causes) and not f.get("cause_used_at") \
+                and (a.root_cause or "").strip() == causes[idx].get("cause", "").strip():
+            a.ai_fix = {**f, "possible_causes": [dict(x, used=(n == idx)) for n, x in enumerate(causes)],
+                        "cause_used_by": user, "cause_used_at": utcnow().isoformat()}
+            audit(s, user, "kb.article.ai_cause_used", "kb_article", aid, index=idx, via="draft")
         for k in ("symptoms", "error_signatures", "investigation", "validation", "prevention"):
             if values.get(k) is not None:
                 setattr(a, k, _clean_list(values[k]))

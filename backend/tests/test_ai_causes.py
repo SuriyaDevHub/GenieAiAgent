@@ -107,3 +107,16 @@ def test_ai_share_for_l2_advice_is_a_pilot_control(client):
     from genie_ai.config import get_settings
     assert est["daily_share_tokens"] == int(get_settings().llm_daily_token_cap * 0.6)
     pilot.set_control("ai_l2_share", 20, "test")
+
+
+def test_use_as_draft_fills_the_cause_and_records_it_on_save(monkeypatch, client):
+    aid = _article("AIG")
+    _with_causes(monkeypatch, [])
+    ai_fix.suggest(aid, "l2")
+    top = articles.detail(aid)["ai_fix"]["possible_causes"][0]["cause"]
+    r = client.put(f"/api/v1/kb/articles/{aid}", json={"root_cause": top, "rca_status": "unconfirmed", "ai_cause_used": 0})
+    assert r.status_code == 200, r.text
+    d = articles.detail(aid)
+    assert d["root_cause"] == top and d["rca_status"] == "unconfirmed"
+    assert d["ai_fix"]["cause_used_at"] and d["ai_fix"]["possible_causes"][0]["used"]
+    assert articles.overview()["ai_causes"]["accepted"] >= 1

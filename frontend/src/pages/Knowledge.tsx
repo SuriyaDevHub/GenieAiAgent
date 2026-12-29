@@ -231,14 +231,16 @@ export function ArticleView({ id, onGone, onOpen }: { id: number; onGone: () => 
   const [rcs, setRcs] = useState("unknown"); const [sols, setSols] = useState<Sol[]>([]);
   const [um, setUm] = useState(""); const [us, setUs] = useState<string[]>([]);
   const [picked, setPicked] = useState<string[]>([]); const [reason, setReason] = useState("");
+  const [aiCause, setAiCause] = useState<number | null>(null); const [draftNote, setDraftNote] = useState("");
   useEffect(() => {
     if (!a) return;
     setTitle(a.title); setProblem(a.problem); setRc(a.root_cause); setRcs(a.rca_status);
     setSols(a.solutions.length ? a.solutions : [{ kind: "fix", text: "", source: "L2" }]);
-    setUm(a.user_text?.message ?? ""); setUs(a.user_text?.steps ?? []); setPicked([]); setReason("");
+    setUm(a.user_text?.message ?? ""); setUs(a.user_text?.steps ?? []); setPicked([]); setReason(""); setAiCause(null); setDraftNote("");
   }, [a?.id, a?.version]); // eslint-disable-line react-hooks/exhaustive-deps
   const refresh = () => ["kb-article", "kb-articles", "kb-overview", "kb-pairs"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
-  const body = () => ({ title, problem, root_cause: rc, rca_status: rcs, solutions: sols.filter((x) => x.text.trim()), user_message: um, user_steps: us });
+  const body = () => ({ title, problem, root_cause: rc, rca_status: rcs, solutions: sols.filter((x) => x.text.trim()), user_message: um, user_steps: us,
+    ai_cause_used: aiCause != null && rc.trim() === (a?.ai_fix?.possible_causes?.[aiCause]?.cause ?? "").trim() ? aiCause : undefined });
   const save = useMutation({ mutationFn: (publish: boolean) => api[publish ? "post" : "put"](`/kb/articles/${id}${publish ? "/publish" : ""}`, body()), onSuccess: refresh });
   const setStatus = useMutation({ mutationFn: (status: string) => api.post(`/kb/articles/${id}/status`, { status, reason }), onSuccess: refresh });
   const groupingOk = useMutation({ mutationFn: () => api.post(`/kb/articles/${id}/grouping-ok`), onSuccess: refresh });
@@ -309,7 +311,15 @@ export function ArticleView({ id, onGone, onOpen }: { id: number; onGone: () => 
               if (f.workaround) add.push({ kind: "workaround", text: f.workaround, source: "AI" });
               setSols([...sols.filter((x) => x.text.trim()), ...add]);
               if (!um && f.user_message && f.user_check?.ok !== false) { setUm(f.user_message); setUs(f.user_steps); }
+              const top = f.causes_dismissed_at ? undefined : f.possible_causes?.[0];
+              if (top && (!rc.trim() || rcs === "unknown")) {
+                setRc(top.cause); setRcs("unconfirmed"); setAiCause(0);
+                setDraftNote("Cause, fix and workaround copied from the AI. The cause is marked suspected – nothing is saved until you click Save or Publish.");
+              } else if (top) {
+                setDraftNote("Fix and workaround copied. The cause field already had text, so it was kept – use “Use this cause” on another AI cause to replace it.");
+              } else setDraftNote("Fix and workaround copied – nothing is saved until you click Save or Publish.");
             }} />
+            {draftNote && <div className="ok-line small">{draftNote}</div>}
             <details className="ut-details" open={!!(um || us.length)}>
               <summary>What to tell the user (optional) – Business Ops wording</summary>
               <UserTextEditor message={um} steps={us} onChange={(m, st) => { setUm(m); setUs(st); }} refKey={a.key}

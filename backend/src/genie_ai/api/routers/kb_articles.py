@@ -58,6 +58,7 @@ class ArticleIn(BaseModel):
     solutions: list[SolutionIn] | None = None
     user_message: str | None = None
     user_steps: list[str] | None = None
+    ai_cause_used: int | None = None  # the cause field was filled from this AI cause ("Use as draft")
 
 
 def _values(body: ArticleIn) -> dict:
