@@ -16,7 +16,9 @@ import KbIndex from "./KbIndex";
 // ── types ─────────────────────────────────────────────────────────────────────────────
 type Status = "draft" | "review" | "published" | "revalidate" | "reference" | "retired" | "rejected";
 interface Sol { kind: "fix" | "workaround"; text: string; source: string; proven?: boolean; proven_incident?: number; proven_by?: string }
-interface AiFix { enough_evidence: boolean; fix: string; workaround: string; user_message: string; user_steps: string[];
+interface AiCause { cause: string; confidence: number; evidence: string[]; how_to_confirm: string; used?: boolean }
+interface AiFix { possible_causes?: AiCause[]; enough_evidence_for_cause?: boolean; asked_for?: string[];
+  cause_used_at?: string; causes_dismissed_at?: string; enough_evidence: boolean; fix: string; workaround: string; user_message: string; user_steps: string[];
   verification: string[]; confidence: number; based_on: string[]; model: string; at: string; by: string; tokens: number; cost_usd: number;
   user_check?: { ok: boolean } }
 interface Row {
@@ -51,6 +53,7 @@ interface Overview {
   answering: number; rca_confirmed_pct: number | null; tickets_with_cause_pct: number | null; last_sync: string; sources: number;
   metrics: Metrics; settings: Settings; validated: number; proven_this_month: number; filtered_out: number;
   queue: { ready: number; fix: number; oneoff: number };
+  ai_causes?: { accepted: number; dismissed: number; waiting: number; accepted_then_confirmed: number };
 }
 interface Metrics { labelled: number; by_l2: number; same: number; different: number; precision: number | null; recall: number | null; note: string }
 interface Settings { group: number; strong: number; related: number; duplicate: number; auto_publish: boolean; sync_every_hours: number }
@@ -83,6 +86,8 @@ export function KbFigures() {
       <Kpi label="One-offs" value={o.queue.oneoff} />
       <Kpi label="Published · answer users" value={`${o.published} · ${o.answering}`} />
       <Kpi label="Proven by reruns this month" value={o.proven_this_month} />
+      {o.ai_causes && o.ai_causes.accepted + o.ai_causes.dismissed + o.ai_causes.waiting > 0 &&
+        <Kpi label="AI causes accepted · dismissed" value={`${o.ai_causes.accepted} · ${o.ai_causes.dismissed}`} />}
     </div>
   );
 }
@@ -666,18 +671,20 @@ function AiFixCard({ id, saved, onDraft }: { id: number; saved: AiFix | null; on
   const ask = useMutation({ mutationFn: (force: boolean) => api.post<AiFix>(`/kb/articles/${id}/ai-fix`, { force }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["kb-article", id] }) });
   const f = ask.data ?? saved;
-  if (!open) return <div style={{ marginTop: 8 }}><Button size="small" onClick={() => setOpen(true)}>Suggest a fix (AI)…</Button></div>;
+  if (!open) return <div style={{ marginTop: 8 }}><Button size="small" onClick={() => setOpen(true)}>Suggest cause &amp; fix (AI)…</Button></div>;
   const e = est.data;
   return (
     <div className="ai-fix card-inner">
       <div className="row wrap">
-        <strong>AI fix suggestion</strong>
+        <strong>AI cause &amp; fix suggestion</strong>
         <Badge size="small" appearance="outline" color="warning">AI suggestion – not verified</Badge>
         {!f && e && <Button size="small" appearance="primary" disabled={!e.ai_enabled || ask.isPending} onClick={() => ask.mutate(false)}>
-          {e.ai_enabled ? `Suggest a fix · ~${e.tokens} tokens · ${usd(e.cost_usd)}` : "AI model switched off"}</Button>}
+          {e.ai_enabled ? `Suggest cause & fix · ~${e.tokens} tokens · ${usd(e.cost_usd)}` : "AI model switched off"}</Button>}
         {f && <Button size="small" disabled={ask.isPending} onClick={() => ask.mutate(true)}>Ask again{e ? ` · ${usd(e.cost_usd)}` : ""}</Button>}
       </div>
-      <p className="muted small">Uses the article's problem, error, causes and its tickets – masked first. Nothing is sent until you click.</p>
+      <p className="muted small">Uses the article's problem, error, its tickets and comments, the Genie exception glossary, the systems the bot
+        uses and similar articles with a confirmed cause – masked first. Nothing is sent until you click.</p>
+      {f && <AiCauses id={id} f={f} />}
       {f && <>
         {!f.enough_evidence && <p className="warn-line">Not enough evidence for a confident fix – check the points below first.</p>}
         {f.fix && <p><strong>Fix:</strong> <Masked text={f.fix} /></p>}
@@ -689,6 +696,35 @@ function AiFixCard({ id, saved, onDraft }: { id: number; saved: AiFix | null; on
         <span className="muted small"> Adds it as a solution marked AI. Users never see it until you link an incident where a user's rerun worked with it.</span>
       </>}
       <ErrorBar error={est.error ?? ask.error} />
+    </div>
+  );
+}
+
+function AiCauses({ id, f }: { id: number; f: AiFix }) {
+  const qc = useQueryClient();
+  const canAct = useCan("admin");
+  const done = () => ["kb-article", "kb-queue", "kb-overview", "kb-articles"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+  const use = useMutation({ mutationFn: (index: number) => api.post(`/kb/articles/${id}/ai-cause/use`, { index }), onSuccess: done });
+  const dismiss = useMutation({ mutationFn: () => api.post(`/kb/articles/${id}/ai-cause/dismiss`), onSuccess: done });
+  const cs = f.possible_causes ?? [];
+  if (!f.asked_for?.includes("cause") && !cs.length) return null;
+  return (
+    <div className="ai-causes">
+      <div className="row wrap"><strong>Possible root causes</strong>
+        <Badge size="small" appearance="outline" color="warning">AI – not verified</Badge>
+        {f.cause_used_at && <span className="muted small">one was accepted by L2</span>}
+        {f.causes_dismissed_at && <span className="muted small">dismissed</span>}</div>
+      {!cs.length && <p className="warn-line">Not enough evidence for a cause – the AI did not guess. Check the tickets' comments, or ask the reporter's team.</p>}
+      <ol className="small">{cs.map((c, i) => (
+        <li key={i} className={c.used ? "used" : ""}>
+          <div><Masked text={c.cause} /> <span className="muted">· {Math.round(c.confidence * 100)}%</span>{c.used && <Badge size="small" appearance="tint" color="success"> in use</Badge>}</div>
+          {c.evidence.length > 0 && <div className="muted">Evidence: {c.evidence.map((e, n) => <span key={n}><Masked text={e} />{n < c.evidence.length - 1 ? " · " : ""}</span>)}</div>}
+          {c.how_to_confirm && <div className="muted">How to confirm: <Masked text={c.how_to_confirm} /></div>}
+          {canAct && !c.used && !f.causes_dismissed_at && <Button size="small" appearance="subtle" disabled={use.isPending} onClick={() => use.mutate(i)}>Use this cause</Button>}
+        </li>))}</ol>
+      {canAct && cs.length > 0 && !f.cause_used_at && !f.causes_dismissed_at && <Button size="small" appearance="subtle" disabled={dismiss.isPending} onClick={() => dismiss.mutate()}>Dismiss these causes</Button>}
+      <p className="muted small">“Use this cause” sets it as the article's cause, marked <b>Cause suspected</b>. Change it to confirmed once you have checked it – the AI never confirms a cause.</p>
+      <ErrorBar error={use.error ?? dismiss.error} />
     </div>
   );
 }
@@ -710,20 +746,20 @@ function ProveButton({ id, index, onDone }: { id: number; index: number; onDone:
 
 export function BulkAiFix() {
   const qc = useQueryClient();
-  const est = useQuery({ queryKey: ["kb-aifix-bulk-est"], queryFn: () => api.post<{ articles: number; will_ask: number; tokens: number; cost_usd: number; ai_enabled: boolean }>("/kb/ai-fix-bulk/estimate", { limit: 50 }) });
+  const est = useQuery({ queryKey: ["kb-aifix-bulk-est"], queryFn: () => api.post<{ articles: number; will_ask: number; tokens: number; cost_usd: number; ai_enabled: boolean }>("/kb/ai-fix-bulk/estimate", { limit: 50, what: "any" }) });
   const [jobId, setJobId] = useState<number | null>(null);
   const job = useJob(jobId);
   useEffect(() => { if (job.data && ["succeeded", "failed"].includes(job.data.status)) ["kb-aifix-bulk-est", "kb-overview", "kb-articles", "kb-article"].forEach((k) => qc.invalidateQueries({ queryKey: [k] })); }, [job.data?.status, qc]); // eslint-disable-line react-hooks/exhaustive-deps
-  const run = useMutation({ mutationFn: () => api.post<{ job_id: number }>("/kb/ai-fix-bulk", { limit: 50 }), onSuccess: (r) => setJobId(r.job_id) });
+  const run = useMutation({ mutationFn: () => api.post<{ job_id: number }>("/kb/ai-fix-bulk", { limit: 50, what: "any" }), onSuccess: (r) => setJobId(r.job_id) });
   const e = est.data;
   const running = !!job.data && !["succeeded", "failed"].includes(job.data.status);
   return (
     <div className="card">
-      <div className="card-head"><h2>Suggest fixes for knowledge gaps</h2><Hint text="Asks the AI for a fix for every article that has no fix and no suggestion yet. Each suggestion is advice for L2 on the article page; nothing reaches users." /></div>
+      <div className="card-head"><h2>Suggest causes &amp; fixes for knowledge gaps</h2><Hint text="Asks the AI, in one call per article, for the likely root causes and a fix for every article without a cause or a fix and no suggestion yet. Each suggestion is advice for L2 on the article page; nothing reaches users." /></div>
       {e && <>
-        <p className="small">{e.articles} article(s) without a fix. Next click asks for {e.will_ask} (max 50): ~{e.tokens} tokens, about {usd(e.cost_usd)}.</p>
+        <p className="small">{e.articles} article(s) without a cause or a fix. Next click asks for {e.will_ask} (max 50): ~{e.tokens} tokens, about {usd(e.cost_usd)}.</p>
         <Button appearance="primary" disabled={!e.ai_enabled || !e.will_ask || running || run.isPending} onClick={() => run.mutate()}>
-          {e.ai_enabled ? `Suggest fixes for ${e.will_ask} article(s)` : "AI model switched off"}</Button>
+          {e.ai_enabled ? `Suggest causes & fixes for ${e.will_ask} article(s)` : "AI model switched off"}</Button>
         <p className="muted small">Stops at today's AI share for L2 advice and continues next time.</p>
       </>}
       <JobStatus job={job.data} />

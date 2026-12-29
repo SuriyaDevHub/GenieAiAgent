@@ -309,6 +309,7 @@ export interface ConsoleSummary {
 
 export interface L2Suggestion {
   likely_root_cause: string; workaround: string; permanent_fix: string; checks: string[];
+  possible_causes?: { cause: string; confidence: number; evidence: string[]; how_to_confirm: string }[];
   confidence: number; based_on: string[]; model: string; at: string; tokens: number; cost_usd: number;
 }
 

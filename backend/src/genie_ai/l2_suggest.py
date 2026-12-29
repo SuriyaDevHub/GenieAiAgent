@@ -41,7 +41,11 @@ Reply with ONE JSON object only:
 {"likely_root_cause": "max 300 chars", "workaround": "steps to unblock the user now, max 400 chars, or empty",
  "permanent_fix": "what the bot team should change (code, selector, config, data), max 400 chars",
  "checks": ["max 4 short things L2 should verify first"], "confidence": 0.0-1.0,
- "based_on": ["keys of the past fixes you used, if any"]}
+ "based_on": ["keys of the past fixes you used, if any"],
+ "possible_causes": [{"cause": "max 250 chars", "confidence": 0.0-1.0, "evidence": ["log line, error or past fix
+   key: short fact"], "how_to_confirm": "one check L2 can do, max 200 chars"}]}
+possible_causes: at most 3, most likely first (the first is likely_root_cause), each backed by evidence from the log,
+the exception glossary or a past fix. A symptom is not a cause. If nothing supports a cause, return an empty list.
 Rules: be specific to the evidence; if the evidence is thin, say what to check and use low confidence.
 Never invent system names, people or facts."""
 
@@ -53,6 +57,7 @@ class Suggestion(BaseModel):
     checks: list[str] = Field(default_factory=list, max_length=6)
     confidence: float = Field(0.0, ge=0.0, le=1.0)
     based_on: list[str] = Field(default_factory=list, max_length=10)
+    possible_causes: list[dict] = Field(default_factory=list, max_length=6)
 
 
 class SuggestError(RuntimeError):
@@ -144,10 +149,29 @@ def _suggestion(content: str, t_in: int, t_out: int, cost: float) -> dict:
     out = {"likely_root_cause": m.mask(a.likely_root_cause).text, "workaround": m.mask(a.workaround).text,
            "permanent_fix": m.mask(a.permanent_fix).text, "checks": [m.mask(x).text for x in a.checks[:4]],
            "confidence": a.confidence, "based_on": [x[:40] for x in a.based_on[:5]],
+           "possible_causes": _causes(a.possible_causes, m),
            "model": s_.llm_model, "at": utcnow().isoformat(), "tokens": t_in + t_out, "cost_usd": cost}
-    if gate.scan(" ".join([out["likely_root_cause"], out["workaround"], out["permanent_fix"], *out["checks"]])):
+    if gate.scan(" ".join([out["likely_root_cause"], out["workaround"], out["permanent_fix"], *out["checks"],
+                           *(c["cause"] + " " + c["how_to_confirm"] + " " + " ".join(c["evidence"]) for c in out["possible_causes"])])):
         raise SuggestError("The AI answer contained personal data – it was dropped")
     return out
+
+
+def _causes(raw: list, m) -> list[dict]:
+    """Up to 3 ranked causes with evidence and a check; anything malformed is dropped, never fails the suggestion."""
+    out = []
+    for c in raw or []:
+        if not isinstance(c, dict) or not str(c.get("cause") or "").strip():
+            continue
+        try:
+            conf = max(0.0, min(1.0, float(c.get("confidence") or 0)))
+        except (TypeError, ValueError):
+            conf = 0.0
+        ev = c.get("evidence") if isinstance(c.get("evidence"), list) else []
+        out.append({"cause": m.mask(str(c["cause"]).strip()).text[:300], "confidence": round(conf, 2),
+                    "evidence": [m.mask(str(e).strip()).text[:160] for e in ev if str(e).strip()][:3],
+                    "how_to_confirm": m.mask(str(c.get("how_to_confirm") or "").strip()).text[:220]})
+    return sorted(out, key=lambda c: -c["confidence"])[:3]
 
 
 FINDING_SYSTEM = {

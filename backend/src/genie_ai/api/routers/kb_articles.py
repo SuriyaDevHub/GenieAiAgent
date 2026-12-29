@@ -93,6 +93,20 @@ def ai_fix_suggest(aid: int, body: AiFixIn, user: User = Depends(current_user)) 
     return _a(ai_fix.suggest, aid, user.id, body.force)
 
 
+class CauseIn(BaseModel):
+    index: int
+
+
+@router.post("/articles/{aid}/ai-cause/use")
+def ai_cause_use(aid: int, body: CauseIn, user: User = Depends(current_user)) -> dict:
+    return _a(ai_fix.use_cause, aid, body.index, user.id)
+
+
+@router.post("/articles/{aid}/ai-cause/dismiss")
+def ai_cause_dismiss(aid: int, user: User = Depends(current_user)) -> dict:
+    return _a(ai_fix.dismiss_causes, aid, user.id)
+
+
 class ProvenIn(BaseModel):
     index: int
     incident_id: int
@@ -105,11 +119,14 @@ def ai_fix_proven(aid: int, body: ProvenIn, user: User = Depends(current_user)) 
 
 class BulkIn(BaseModel):
     limit: int = 50
+    what: str = "any"  # articles without a fix, without a cause, or either
 
 
 @router.post("/ai-fix-bulk/estimate")
 def ai_fix_bulk_estimate(body: BulkIn) -> dict:
-    return ai_fix.bulk_estimate(max(1, min(body.limit, 200)))
+    if body.what not in ("fix", "cause", "any"):
+        raise HTTPException(400, "what must be fix, cause or any")
+    return ai_fix.bulk_estimate(max(1, min(body.limit, 200)), what=body.what)
 
 
 @router.post("/ai-fix-bulk")
@@ -120,10 +137,12 @@ def ai_fix_bulk(body: BulkIn, user: User = Depends(current_user)) -> dict:
     except SuggestError as e:
         raise HTTPException(409, str(e)) from e
     limit = max(1, min(body.limit, 200))
+    if body.what not in ("fix", "cause", "any"):
+        raise HTTPException(400, "what must be fix, cause or any")
 
     def work(job_id: int) -> dict:
         return ai_fix.bulk(user.id, limit, lambda i, n: service._update_job(job_id, progress=i / max(1, n),
-                                                                             message=f"{i}/{n} articles"))
+                                                                             message=f"{i}/{n} articles"), what=body.what)
     return {"job_id": service.submit_job("kb.ai_fix", user.id, work)}
 
 

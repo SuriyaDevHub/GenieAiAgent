@@ -1,0 +1,77 @@
+"""AI possible root causes: one combined call with the fix, L2 accepts one as "suspected", never confirmed by the AI;
+incident suggestions carry ranked causes too."""
+
+import json
+
+from genie_ai.connectors.llm import ChatReply
+from genie_ai.kb import ai_fix, articles
+from tests.test_kb_ai_fix import _article, _fake
+
+CAUSES = [{"cause": "The Orion screen shows a new currency prompt the bot does not know", "confidence": 0.7,
+           "evidence": ["AIC-1: unexpected currency prompt"], "how_to_confirm": "Open Orion and check for the prompt"},
+          {"cause": "Wrong currency set up for user 90000001", "confidence": 0.3, "evidence": [], "how_to_confirm": ""}]
+
+
+def _with_causes(monkeypatch, prompts, causes=CAUSES):
+    from genie_ai.connectors import llm
+
+    _fake(monkeypatch, prompts)
+
+    class Chat:
+        def __init__(self, *_a, **_k):
+            pass
+
+        def complete(self, system, user, *, max_tokens, temperature, json_mode):
+            prompts.append(user)
+            return ChatReply(json.dumps({"possible_causes": causes, "enough_evidence_for_cause": bool(causes),
+                                         "enough_evidence": True, "fix": "Add the prompt to the known pop-ups",
+                                         "workaround": "", "user_message": "", "user_steps": [], "verification": [],
+                                         "confidence": 0.6, "based_on": ["AIC-1"]}), 500, 150)
+
+    monkeypatch.setattr(llm, "ChatClient", Chat)
+
+
+def test_causes_ranked_masked_used_as_suspected_and_ready(monkeypatch, client):
+    aid = _article("AIC")
+    prompts: list[str] = []
+    _with_causes(monkeypatch, prompts)
+    out = client.post(f"/api/v1/kb/articles/{aid}/ai-fix", json={}).json()
+    assert '"needs"' in prompts[0] and "cause" in prompts[0]
+    c = out["possible_causes"]
+    assert len(c) == 2 and c[0]["confidence"] == 0.7 and "90000001" not in c[1]["cause"]
+    assert out["asked_for"] == ["cause", "fix"]
+    q = articles.queue(bot="AIC")
+    assert next(r for r in q["items"] if r["id"] == aid)["ai_cause"]
+    assert articles.detail(aid)["bucket"] != "ready"  # an AI cause alone never makes it ready
+    r = client.post(f"/api/v1/kb/articles/{aid}/ai-cause/use", json={"index": 0})
+    assert r.status_code == 200, r.text
+    d = articles.detail(aid)
+    assert d["root_cause"].startswith("The Orion screen") and d["rca_status"] == "unconfirmed"
+    # with a fix from L2 and 2 tickets, an accepted (suspected) cause is enough for Ready
+    articles.save(aid, "l2", {"solutions": [{"kind": "fix", "text": "Add the prompt to the known pop-ups", "source": "L2"}]})
+    assert articles.detail(aid)["bucket"] == "ready"
+    assert articles.overview()["ai_causes"]["accepted"] == 1
+
+
+def test_no_evidence_means_no_cause_and_dismiss(monkeypatch, client):
+    aid = _article("AID")
+    _with_causes(monkeypatch, [], causes=[])
+    out = ai_fix.suggest(aid, "l2")
+    assert out["possible_causes"] == [] and not out["enough_evidence_for_cause"]
+    aid2 = _article("AIE")
+    _with_causes(monkeypatch, [])
+    ai_fix.suggest(aid2, "l2")
+    client.post(f"/api/v1/kb/articles/{aid2}/ai-cause/dismiss")
+    assert not next(r for r in articles.queue(bot="AIE")["items"] if r["id"] == aid2)["ai_cause"]
+    assert client.post(f"/api/v1/kb/articles/{aid2}/ai-cause/use", json={"index": 5}).status_code == 400
+
+
+def test_incident_suggestion_keeps_ranked_causes():
+    from genie_ai import l2_suggest
+
+    raw = json.dumps({"likely_root_cause": "File locked", "workaround": "", "permanent_fix": "", "checks": [],
+                      "confidence": 0.5, "based_on": [],
+                      "possible_causes": [{"cause": "Second", "confidence": 0.2}, {"cause": "File locked by Excel",
+                                          "confidence": 0.8, "evidence": ["IOException in log"]}, {"bad": 1}]})
+    out = l2_suggest._suggestion(raw, 10, 10, 0.0)
+    assert [c["cause"] for c in out["possible_causes"]] == ["File locked by Excel", "Second"]

@@ -1320,6 +1320,8 @@ def queue(bot: str = "", bucket_: str = "", q: str = "") -> dict:
                            or ql == f"kb-{a.id}"):
                 continue
             row = _row(a, counts.get(a.id, 0))
+            f = a.ai_fix or {}
+            row.update(ai_cause=bool(f.get("possible_causes")) and not f.get("cause_used_at") and not f.get("causes_dismissed_at"))
             row.update(bucket=b, quality=quality(a, counts.get(a.id, 0)), ai_draft=bool(a.ai_fix),
                        approve_batch=a.approve_batch, root_cause=(a.root_cause or "")[:300],
                        first_solution=next((x["text"][:300] for x in jira_solutions(a)), ""))
@@ -1419,6 +1421,9 @@ def overview() -> dict:
         validated = sum(1 for a in pub if a.proven_runs)
         proven_month = proven_this_month(s)
         filtered = sum(1 for d in tickets if NOISE in (d.exclude_reason or ""))
+        from genie_ai.kb.ai_fix import cause_stats
+
+        ai_causes = cause_stats(s)
     queue_totals = queue()["totals"]
     ai = sum(1 for d in tickets if (d.extraction or {}).get("source") == "ai")
     with_cause = sum(1 for d in tickets if _cause(d)[0])
@@ -1433,5 +1438,5 @@ def overview() -> dict:
         "tickets_with_cause_pct": round(100 * with_cause / len(tickets)) if tickets else None,
         "last_sync": last_sync, "sources": len(imports), "metrics": metrics(), "settings": settings(),
         "validated": validated, "proven_this_month": proven_month, "filtered_out": filtered,
-        "queue": queue_totals,
+        "queue": queue_totals, "ai_causes": ai_causes,
     }

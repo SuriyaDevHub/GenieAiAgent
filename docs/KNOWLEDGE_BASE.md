@@ -126,6 +126,31 @@ shown on each card. *Publish all* only takes cards with the must-haves.
 **Fixing the grouping** on an article: **Split ticked tickets** into a new article, and per ticket **Move to KB-n /
 a new article**. Merging is below. All are reversible and audited.
 
+### AI possible root causes (with the fix, one call)
+
+When an article has no cause written down, **Suggest cause & fix (AI)** on the article (or **Suggest cause & fix with
+AI for N** in *Needs a fix*, or **Suggest causes & fixes for knowledge gaps** on Import & settings) asks the AI in
+**one call** for:
+- **up to 3 possible root causes, most likely first**, each with a confidence, the evidence it rests on (a ticket or
+  comment, the exception glossary, a system the bot uses, or a similar article whose cause L2 confirmed) and **how to
+  confirm it**;
+- the fix and workaround as before. An article that already has a fix asks for the cause only.
+
+If nothing supports a cause the AI returns none ("not enough evidence") – it is told never to guess. Masked text,
+leak gate, cost on the button (~$0.002 an article); answers are saved, so an article is never asked twice unless L2
+asks again.
+
+- **Use this cause** sets it as the article's cause marked **Cause suspected** ("AI cause accepted by L2" in the
+  history). The AI never confirms a cause – L2 changes it to confirmed after checking.
+- **Dismiss these causes** hides them. Cards show **AI cause ready** while a suggestion waits.
+- An AI cause on its own never makes an article Ready. Once L2 accepts it, it counts as L2's (suspected) cause: with a
+  fix from Jira or L2 and 2+ tickets the article can be **Ready to publish**.
+- The Review figures show **AI causes accepted · dismissed**.
+- Causes are never shown to users.
+
+Incidents: the AI suggestion for L2 on an incident now also lists up to 3 possible causes with evidence and how to
+confirm each (advice only; never sent to Jira).
+
 ### Merging related articles
 
 - **Possible duplicates banner** above the buckets: "N possible duplicates – Review them" lists pairs of articles of

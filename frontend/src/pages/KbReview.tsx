@@ -19,7 +19,7 @@ interface Quality { checks: Check[]; score: number; can_approve: boolean }
 interface Item {
   id: number; key: string; title: string; bot: string; status: keyof typeof STATUS; rca_status: string; tickets: number;
   fixes: number; workarounds: number; needs_check: boolean; conflicts: number; bucket: Bucket; quality: Quality;
-  ai_draft: boolean; root_cause: string; first_solution: string; revalidate_reason: string;
+  ai_draft: boolean; ai_cause?: boolean; root_cause: string; first_solution: string; revalidate_reason: string;
 }
 interface Queue { bots: { bot: string; buckets: Counts; open: number }[]; totals: Counts; items: Item[]; total: number }
 interface Est { will_ask?: number; tokens: number; cost_usd: number; ai_enabled: boolean }
@@ -89,7 +89,8 @@ export default function KbReview() {
                                 onChange={(_, v) => setTicked(v.checked ? [...ticked, a.id] : ticked.filter((x) => x !== a.id))} />)}
                     <span className="mono small">{a.key}</span>
                     {a.status === "revalidate" && <Badge size="small" appearance="tint" color="important" title={a.revalidate_reason}>Revalidate</Badge>}
-                    {a.ai_draft && <Badge size="small" appearance="outline" color="brand">AI draft ready</Badge>}
+                    {a.ai_cause ? <Badge size="small" appearance="outline" color="brand">AI cause ready</Badge>
+                      : a.ai_draft && <Badge size="small" appearance="outline" color="brand">AI draft ready</Badge>}
                     {a.needs_check && <Badge size="small" appearance="outline" color="warning">grouped by meaning</Badge>}
                     {a.conflicts > 0 && <Badge size="small" appearance="outline" color="danger">conflict</Badge>}
                     {!bot && a.bot && <span className="muted small">{a.bot}</span>}
@@ -157,9 +158,9 @@ function DraftBucket({ bot, onDone }: { bot: string; onDone: () => void }) {
   return (
     <div className="approve-box">
       <Button appearance="primary" disabled={!e.ai_enabled || running || run.isPending || !(Number(cap) > 0)} onClick={() => run.mutate()}>
-        {e.ai_enabled ? `Suggest a fix with AI for ${e.will_ask} · ~${e.tokens.toLocaleString()} tokens · ${usd(e.cost_usd)}` : "AI model switched off"}</Button>
+        {e.ai_enabled ? `Suggest cause & fix with AI for ${e.will_ask} · ~${e.tokens.toLocaleString()} tokens · ${usd(e.cost_usd)}` : "AI model switched off"}</Button>
       <label className="small">Stop at $<Input size="small" value={cap} onChange={(_, d) => setCap(d.value)} style={{ width: 70 }} aria-label="Cost limit in dollars" /></label>
-      <span className="muted small">The AI reads each article's tickets and drafts a workaround and a fix, labelled “AI suggestion – not from Jira”. Use it as a draft on the card, then publish.</span>
+      <span className="muted small">The AI reads each article's tickets and suggests up to 3 likely root causes (with evidence and how to confirm) and a workaround and fix, labelled “AI suggestion – not from Jira”. Use it as a draft on the card, then publish.</span>
       <JobStatus job={job.data} />
       {job.data?.status === "succeeded" && job.data.result && (() => {
         const r = job.data.result as { done?: number; failed?: unknown[]; cost_usd?: number; stopped?: string };

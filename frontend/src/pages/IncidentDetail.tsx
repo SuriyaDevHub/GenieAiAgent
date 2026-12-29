@@ -486,7 +486,12 @@ function L2SuggestionCard({ detail }: { detail: Detail }) {
           {m.isPending ? "Asking the AI…" : "Suggest a fix"}</Button>
       </> : <>
         <Badge color="warning" size="small">Not verified · confidence {Math.round(sug.confidence * 100)}%</Badge>
-        {sug.likely_root_cause && <><div className="lbl">Likely root cause</div><p className="small"><Masked text={sug.likely_root_cause} /></p></>}
+        {(sug.possible_causes?.length ?? 0) > 1 ? <><div className="lbl">Possible root causes (most likely first)</div>
+          <ol className="small">{sug.possible_causes!.map((c, n) => <li key={n}><Masked text={c.cause} /> <span className="muted">· {Math.round(c.confidence * 100)}%</span>
+            {c.evidence.length > 0 && <div className="muted">Evidence: {c.evidence.map((e, i) => <span key={i}><Masked text={e} />{i < c.evidence.length - 1 ? " · " : ""}</span>)}</div>}
+            {c.how_to_confirm && <div className="muted">How to confirm: <Masked text={c.how_to_confirm} /></div>}</li>)}</ol></>
+          : sug.likely_root_cause && <><div className="lbl">Likely root cause</div><p className="small"><Masked text={sug.likely_root_cause} /></p>
+            {sug.possible_causes?.[0]?.how_to_confirm && <p className="small muted">How to confirm: <Masked text={sug.possible_causes[0].how_to_confirm} /></p>}</>}
         {sug.workaround && <><div className="lbl">Workaround (unblock the user)</div><p className="small"><Masked text={sug.workaround} /></p></>}
         {sug.permanent_fix && <><div className="lbl">Permanent fix (bot team)</div><p className="small"><Masked text={sug.permanent_fix} /></p></>}
         {sug.checks.length > 0 && <><div className="lbl">Check first</div>
