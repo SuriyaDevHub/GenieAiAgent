@@ -36,7 +36,7 @@ Glossary entries were turned into "Let the AI answer" cards once (`EXPLAIN_<type
 
 ## Request access
 When a card says the user needs access, GenieGuard shows **Request access** instead of *Raise ticket*.
-- The request goes to the Genie team's Jira as its own small ticket: employee number, bot, task, the access needed and the date – never logs, names or emails. Project, issue type (default: the support project) and label (default `GENIE-ACCESS`) are set under **Tickets & Follow-up → Access requests** (managers).
+- The request goes to the Genie team's Jira as its own small ticket: employee number, bot, task, the access needed and the date – never logs, names or emails. It goes to the same Jira project, issue type and epic as incident tickets; only the label differs (`GENIE-ACCESS`, changeable under **Tickets & Follow-up → Access requests**, managers).
 - One open request per user + bot + task: asking again shows *Access already requested – KEY*.
 - The team gets an email for each new request; L2 sees them all under **Access requests**.
 - Jira **Done** → the user is emailed *Access granted – you can run … now*; resolution *Won't Do / Declined / Rejected* → *declined*.

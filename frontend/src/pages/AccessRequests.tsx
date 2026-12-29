@@ -9,7 +9,7 @@ import { Empty, ErrorBar, Hint } from "./common";
 
 interface Row { id: number; incident_id: number; user_id: string; bot: string; task: string; needed: string; status: string;
   jira_key: string; jira_status: string; resolution: string; note: string; error: string; submitted_at: string }
-interface Cfg { project: string; issue_type: string; label: string; team: string }
+interface Cfg { project: string; issue_type: string; epic: string; label: string; team: string }
 
 const STATE: Record<string, { label: string; color: "informative" | "warning" | "success" | "danger" | "subtle" }> = {
   pending: { label: "Waiting for Jira", color: "warning" }, raised: { label: "In Jira", color: "informative" },
@@ -54,15 +54,15 @@ function Settings({ cfg }: { cfg: Cfg }) {
   const canEdit = useCan("manager");
   const qc = useQueryClient();
   const [v, setV] = useState<Cfg>(cfg);
-  const save = useMutation({ mutationFn: () => api.put<Cfg>("/access-requests/settings", v),
+  const save = useMutation({ mutationFn: () => api.put<Cfg>("/access-requests/settings", { label: v.label, team: v.team }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["access-requests"] }) });
   const set = (k: keyof Cfg) => (_: unknown, d: { value: string }) => setV({ ...v, [k]: d.value });
   return (
     <div className="card">
-      <div className="card-head"><h3 style={{ margin: 0 }}>Where access requests go <Hint text="The Genie team owns bot and task access and the Genie business drives. Leave project or issue type empty to use the same Jira project as support tickets." /></h3></div>
+      <div className="card-head"><h3 style={{ margin: 0 }}>Where access requests go <Hint text="The Genie team owns bot and task access and the Genie business drives. Access requests use the same Jira project, issue type and epic as incident tickets – only the label differs." /></h3></div>
       <div className="grid2">
-        <Field label="Jira project key"><Input value={v.project} disabled={!canEdit} onChange={set("project")} /></Field>
-        <Field label="Issue type"><Input value={v.issue_type} disabled={!canEdit} onChange={set("issue_type")} /></Field>
+        <Field label="Jira project · issue type · epic (as incident tickets)">
+          <Input value={`${cfg.project || "–"} · ${cfg.issue_type || "–"} · ${cfg.epic || "no epic"}`} disabled /></Field>
         <Field label="Label"><Input value={v.label} disabled={!canEdit} onChange={set("label")} /></Field>
         <Field label="Team name (shown in emails)"><Input value={v.team} disabled={!canEdit} onChange={set("team")} /></Field>
       </div>

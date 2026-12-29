@@ -255,9 +255,15 @@ def test_request_access_one_jira_per_user_task_and_granted_email(monkeypatch):
     monkeypatch.setattr(jira_int, "JiraClient", FakeJira)
     monkeypatch.setattr(jira_int, "get_settings", lambda: type("S", (), {**{k: getattr(get_settings(), k) for k in (
         "jira_extra_fields", "jira_max_attempts", "jira_project_key", "jira_issue_type")}, "jira_enabled": True})())
+    real = get_settings()
+    monkeypatch.setattr(access_requests, "get_settings", lambda: type("S", (), {
+        "jira_project_key": "GIAT", "jira_issue_type": "Task", "jira_extra_fields": {}, "jira_components": [],
+        "jira_epic_key": "GIAT-1", "jira_epic_link_field": "customfield_10008",
+        **{k: getattr(real, k) for k in ("jira_labels",)}})())
     assert jira_int.process_request(tr1)["jira_key"] == "GACC-1"
     f = created[0]
     assert f["labels"] == ["GENIE-ACCESS"] and "Access request" in f["summary"] and "4520077" in f["description"]
+    assert f["project"] == {"key": "GIAT"} and f["issuetype"] == {"name": "Task"} and f["customfield_10008"] == "GIAT-1"
     assert "[ERROR]" not in f["description"] and "Exception" not in f["description"]  # no logs in the request
     # the same user asks again from another run → no second Jira, "already requested"
     b = process_run(rid(), {"bot": "IM_ACC", "task": "Price Upload", "user_id": "4520077"}, msg)

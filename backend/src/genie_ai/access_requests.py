@@ -16,7 +16,7 @@ from genie_ai.db import ControlSetting, Incident, JiraTicket, TicketRequest, aud
 
 log = logging.getLogger(__name__)
 KEY = "access_requests"
-DEFAULTS = {"project": "", "issue_type": "", "label": "GENIE-ACCESS", "team": "Genie team"}
+DEFAULTS = {"label": "GENIE-ACCESS", "team": "Genie team"}  # project, issue type and epic: the same as incident tickets
 OPEN = ("pending", "raised", "linked", "failed")
 DECLINED = ("won't do", "wont do", "declined", "rejected", "won't fix", "not approved", "cannot reproduce")
 
@@ -27,8 +27,8 @@ def settings() -> dict:
         row = db.get(ControlSetting, KEY)
         v = dict(row.value) if row else {}
     out = {**DEFAULTS, **{k: v[k] for k in DEFAULTS if v.get(k)}}
-    out["project"] = out["project"] or s.jira_project_key
-    out["issue_type"] = out["issue_type"] or s.jira_issue_type
+    # shown read-only: access requests go where incident tickets go
+    out.update(project=s.jira_project_key, issue_type=s.jira_issue_type, epic=s.jira_epic_key or "")
     return out
 
 
@@ -38,8 +38,6 @@ def save_settings(values: dict, actor: str) -> dict:
     clean = {}
     for k in DEFAULTS:
         v = str(values.get(k, "") or "").strip()[:60]
-        if k == "project" and v and not re.fullmatch(r"[A-Z][A-Z0-9_]{1,19}", v):
-            raise ValueError("Project key: capital letters and digits, e.g. GENIE")
         if k == "label" and v and not re.fullmatch(r"[A-Za-z0-9_\-]{2,50}", v):
             raise ValueError("Label: letters, digits, - and _ only (no spaces)")
         clean[k] = v
@@ -101,11 +99,19 @@ def build_fields(inc: Incident, tr: TicketRequest) -> dict:
         "h3. When done:", "Move this ticket to Done – the user is emailed that access was granted. "
         "If the access is not approved, close it as Won't Do / Declined – the user is told it was declined.",
         "", "----", f"Genie reference: R-{inc.run_id[:24]} · created by Genie Pulse (AI L1 Production Support)"])
-    fields = {"project": {"key": cfg["project"]}, "issuetype": {"name": cfg["issue_type"]},
+    # the same project, issue type, epic and components as incident tickets – only the label differs
+    fields = {"project": {"key": s.jira_project_key}, "issuetype": {"name": s.jira_issue_type},
               "summary": jf.summary(inc.bot, inc.task or "", f"Access request: {needed}"),
               "description": desc, "labels": [cfg["label"]]}
     for k, v in s.jira_extra_fields.items():
         fields.setdefault(k, v)
+    if s.jira_components:
+        fields["components"] = [{"name": c} for c in s.jira_components]
+    if s.jira_epic_key:  # Server/DC: Epic Link custom field; Cloud: parent
+        if s.jira_epic_link_field:
+            fields[s.jira_epic_link_field] = s.jira_epic_key
+        else:
+            fields["parent"] = {"key": s.jira_epic_key}
     return fields
 
 

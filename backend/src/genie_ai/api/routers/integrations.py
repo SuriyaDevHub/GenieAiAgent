@@ -285,8 +285,6 @@ def access_list(days: int = Query(60, ge=1, le=365)) -> dict:
 
 
 class AccessSettingsIn(BaseModel):
-    project: str = Field("", max_length=20)
-    issue_type: str = Field("", max_length=60)
     label: str = Field("", max_length=50)
     team: str = Field("", max_length=60)
 
