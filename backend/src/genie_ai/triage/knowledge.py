@@ -32,7 +32,9 @@ class Rule:
     description: str = ""
     match: dict = field(default_factory=dict)  # as stored (see rules_store)
     compiled: dict = field(default_factory=dict)
-    action: str = "answer"  # "warning": an exception the developers expect – logged as a warning, never an answer
+    action: str = "answer"  # answer | access (request access) | ai (only explains it to the AI) | warning (expected)
+    meaning: str = ""  # one line for L2 and the AI (the old exception glossary)
+    access_needed: str = ""
 
     @property
     def exception_types(self) -> list[str]:
@@ -86,7 +88,8 @@ def make_rule(rid: str, data: dict) -> Rule:
                 user_steps=list(data.get("user_steps") or []), rerun_safe=bool(data.get("rerun_safe")),
                 dependency=data.get("dependency", ""), on_correlation=str(data.get("on_correlation", "")).upper(),
                 description=data.get("description", ""), match=m, compiled=compile_match(m),
-                action="warning" if data.get("action") == "warning" else "answer")
+                action=data.get("action") if data.get("action") in ("answer", "access", "ai", "warning") else "answer",
+                meaning=data.get("meaning", ""), access_needed=data.get("access_needed", ""))
 
 
 def make_dependency(did: str, data: dict) -> Dependency:
@@ -112,7 +115,7 @@ class Knowledge:
         from genie_ai.rules_store import matches
 
         for r in self.rules:
-            if r.action == "answer" and matches(r.compiled, exception_type=exception_type, message=message, text=text,
+            if r.action in ("answer", "access") and matches(r.compiled, exception_type=exception_type, message=message, text=text,
                                                 failure_type=failure_type, bot=bot, task=task):
                 return r
         return None
@@ -126,6 +129,19 @@ class Knowledge:
                                                  text=text, failure_type="", bot=bot, task=task):
                 return r
         return None
+
+    def meanings(self, *, exception_type: str, text: str, bot: str = "", task: str = "") -> list[dict]:
+        """What known-error cards say the error means (any action), for the AI – the old exception glossary."""
+        from genie_ai.rules_store import matches
+
+        out = []
+        for r in self.rules:
+            if r.meaning and matches(r.compiled, exception_type=exception_type, message=text, text=text,
+                                     failure_type="", bot=bot, task=task):
+                out.append({"type": ", ".join(r.exception_types) or r.id, "meaning": r.meaning,
+                            **({"usual_fix": "; ".join(r.user_steps)} if r.user_steps else {}),
+                            "usual_category": r.category})
+        return out[:5]
 
 
 def _from_yaml(settings: Settings) -> Knowledge:
@@ -143,11 +159,21 @@ def _from_yaml(settings: Settings) -> Knowledge:
 
 
 def _from_db(settings: Settings) -> Knowledge:
-    from genie_ai.rules_store import add_new_builtin_rules, load_rows, refresh_unedited_texts, seed_if_needed
+    from genie_ai.rules_store import (
+        add_new_builtin_rules,
+        load_rows,
+        merge_glossary_once,
+        refresh_unedited_texts,
+        seed_if_needed,
+    )
 
     seed_if_needed(settings)
     refresh_unedited_texts(settings)
     add_new_builtin_rules(settings)
+    try:
+        merge_glossary_once()
+    except Exception as e:  # noqa: BLE001 – the glossary still works as it was
+        log.warning("glossary not merged into known-error cards: %s", type(e).__name__)
     rule_rows, system_rows = load_rows()
     rules = []
     for rid, data in rule_rows:

@@ -101,6 +101,8 @@ POLICY: list[tuple[set[str], re.Pattern[str], str]] = [
     ({"PUT", "POST"}, re.compile(r"^/rules/(reorder|test|[^/]+(/active|/restore/\d+)?)$"), "admin"),
     ({"PUT"}, re.compile(r"^/known-issues/\d+/conditions$"), "admin"),
     ({"GET"}, re.compile(r"^/triage/rules$"), "admin"),
+    ({"GET"}, re.compile(r"^/known-errors/(unexplained|unused)$"), "admin"),
+    ({"POST"}, re.compile(r"^/known-errors/ai-draft(/estimate)?$"), "admin"),
     ({"GET"}, re.compile(r"^/(ai-suggestions|glossary)$"), "admin"),
     ({"POST"}, re.compile(r"^/ai-suggestions/\d+/(approve|reject)$"), "admin"),
     ({"POST"}, re.compile(r"^/glossary(/test)?$"), "admin"),

@@ -258,6 +258,15 @@ def glossary_for(exception_type: str, text: str = "") -> list[dict]:
     et = (exception_type or "").lower()
     low = (text or "").lower()
     out = []
+    try:  # known-error cards carry the meaning now (the glossary was merged into them)
+        from genie_ai.config import get_settings
+        from genie_ai.triage.knowledge import get_knowledge
+
+        out = get_knowledge(get_settings()).meanings(exception_type=exception_type or "", text=text or "")
+    except Exception:  # noqa: BLE001
+        out = []
+    if len(out) >= GLOSSARY_IN_PROMPT:
+        return out[:GLOSSARY_IN_PROMPT]
     for g in entries:
         n, short = g["name"].lower(), _short(g["name"])
         hit = et == n or et.endswith("." + short) or _short(et) == short

@@ -7,7 +7,7 @@ check is made here, because it depends on the system.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
@@ -292,6 +292,42 @@ def test(body: TestIn) -> dict:
         return rules_store.test_match(body.match, body.days)
     except rules_store.RuleError as e:
         raise _bad(e) from e
+
+
+@router.get("/known-errors/unexplained")
+def unexplained(days: int = Query(90, ge=7, le=365)) -> dict:
+    from genie_ai import known_errors
+
+    return {"items": known_errors.unexplained(days)}
+
+
+@router.get("/known-errors/unused")
+def unused(days: int = Query(90, ge=7, le=365)) -> dict:
+    from genie_ai import known_errors
+
+    return {"items": known_errors.unused(days)}
+
+
+class DraftIn(BaseModel):
+    exception_type: str = Field(..., min_length=2, max_length=255)
+
+
+@router.post("/known-errors/ai-draft/estimate")
+def ai_draft_estimate(body: DraftIn) -> dict:
+    from genie_ai import known_errors
+
+    return known_errors.estimate(body.exception_type)
+
+
+@router.post("/known-errors/ai-draft")
+def ai_draft(body: DraftIn, user: User = Depends(current_user)) -> dict:
+    from genie_ai import known_errors
+    from genie_ai.l2_suggest import SuggestError
+
+    try:
+        return known_errors.ai_draft(body.exception_type, user.id)
+    except SuggestError as e:
+        raise HTTPException(409, str(e)) from e
 
 
 @router.get("/rules/draft-from-incident/{inc_id}")

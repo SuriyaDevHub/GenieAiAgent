@@ -424,6 +424,7 @@ def build_status(run_id: str, d: Decision) -> dict:
         "title": d.title, "message": d.message, "user_steps": d.user_steps[:5],
         "dependency_incident": dep,
         "rerun": d.rerun, "ticket": d.ticket,
+        **({"access": {"needed": d.access.get("needed", ""), "can_request": True}} if d.access else {}),
         "kill_switch": {"auto_rerun": settings.auto_rerun_enabled and bool(pilot.get("auto_rerun"))},
         "shadow": pilot.is_shadow(),
         "support": {"fallback": "If this does not help, use 'Email support' in GenieGuard."},

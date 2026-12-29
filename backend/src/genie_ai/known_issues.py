@@ -179,7 +179,9 @@ def _same_error(a_type: str, a_msg: str, b_type: str, b_msg: str) -> bool:
 
 
 def _eligible(inc: Incident) -> bool:
-    return not inc.dependency_incident_id  # outages already get one alert for everyone (Systems & outages)
+    # outages already get one alert for everyone (Systems & outages); missing access is not a defect – each user
+    # requests their own access, so several users without access never make a known issue
+    return not inc.dependency_incident_id and not (inc.decision or {}).get("access")
 
 
 # ── matching ──────────────────────────────────────────────────────────────────────────

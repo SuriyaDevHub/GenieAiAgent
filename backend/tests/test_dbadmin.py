@@ -73,3 +73,52 @@ def test_prod_is_view_only(client, monkeypatch):
     finally:
         monkeypatch.undo()
         get_settings.cache_clear()
+
+
+def test_bulk_delete_preview_linked_rows_csv_and_audit(client):
+    from genie_ai.db import Incident, Run, TicketRequest
+
+    with session_scope() as s:
+        for n in range(3):
+            rid = f"bulkdel-run-{n}"
+            s.add(Run(run_id=rid, bot="BDX", user_id=f"452000{n}"))
+            s.flush()
+            inc = Incident(run_id=rid, bot="BDX", signature=f"bdx{n}", category="UNKNOWN", state="NEW", source="ai")
+            s.add(inc)
+            s.flush()
+            if n == 0:
+                s.add(TicketRequest(incident_id=inc.id, run_id=rid, user_id="4520000", status="PENDING"))
+    sel = {"all": True, "filters": {"bot": "BDX"}}
+    p = client.post("/api/v1/admin/db/tables/runs/bulk/preview", json=sel).json()
+    assert p["rows"] == 3 and {x["table"]: x["rows"] for x in p["linked"]} == {"incidents": 3, "ticket_requests": 1}
+    csv_ = client.post("/api/v1/admin/db/tables/runs/bulk/export.csv", json=sel).text
+    assert csv_.count("bulkdel-run-") == 3
+    bad = client.post("/api/v1/admin/db/tables/runs/bulk/delete", json={**sel, "reason": "clean test data", "confirm": "run"})
+    assert bad.status_code == 400 and "Type the table name" in bad.json()["detail"]
+    stop = client.post("/api/v1/admin/db/tables/runs/bulk/delete",
+                       json={**sel, "reason": "clean test data", "confirm": "runs", "linked": False})
+    assert stop.status_code == 400 and "point at these rows" in stop.json()["detail"]
+    r = client.post("/api/v1/admin/db/tables/runs/bulk/delete", json={**sel, "reason": "clean test data", "confirm": "runs"})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"deleted": 3, "linked": {"ticket_requests": 1, "incidents": 3}}
+    with session_scope() as s:
+        assert not s.query(Run).filter_by(bot="BDX").count() and not s.query(Incident).filter_by(bot="BDX").count()
+        a = s.query(AuditLog).filter_by(action="db.bulk_delete").order_by(AuditLog.id.desc()).first()
+        assert len(a.details["keys"]) == 3
+    assert client.post("/api/v1/admin/db/tables/audit_log/bulk/preview", json={"all": True}).status_code == 400
+
+
+def test_bulk_delete_ticked_rows_and_preset(client):
+    from genie_ai.db import Run
+
+    with session_scope() as s:
+        s.add_all([Run(run_id="bulktick-1", bot="BDY", user_id="4529999"), Run(run_id="bulktick-2", bot="BDY", user_id="9000001")])
+    r = client.post("/api/v1/admin/db/tables/runs/bulk/delete",
+                    json={"keys": ["bulktick-2"], "reason": "one ticked row", "confirm": "runs"}).json()
+    assert r["deleted"] == 1
+    assert any(p["key"] == "test_users" for p in client.get("/api/v1/admin/db/presets").json()["items"])
+    p = client.post("/api/v1/admin/db/tables/runs/bulk/preview", json={"preset": "test_users"}).json()
+    assert p["rows"] >= 1 and "bulktick-1" in p["sample"]
+    client.post("/api/v1/admin/db/tables/runs/bulk/delete", json={"preset": "test_users", "reason": "clear test users", "confirm": "runs"})
+    with session_scope() as s:
+        assert not s.query(Run).filter_by(run_id="bulktick-1").count()

@@ -380,3 +380,147 @@ def export_csv(name: str, *, q: str = "", filters: dict[str, str] | None = None,
     for r in items[:MAX_EXPORT]:
         w.writerow([json.dumps(r[c]) if isinstance(r[c], (dict, list)) else ("" if r[c] is None else r[c]) for c in cols])
     return buf.getvalue()
+
+
+# ── bulk delete: selected rows, every row matching a filter, or a clean-up preset ─────────
+MAX_BULK = 5000
+CHUNK = 500  # SQL Server takes at most ~2100 parameters in one statement
+
+
+def _presets() -> dict:
+    from datetime import timedelta
+
+    from genie_ai.db import utcnow
+
+    old = utcnow() - timedelta(days=30)
+    return {
+        "test_users": {"label": "Everything for test users 452xxxx (runs, their incidents and ticket requests)",
+                       "table": "runs", "where": lambda t: t.c.user_id.like("452%")},
+        "ai_calls_30d": {"label": "AI call records older than 30 days", "table": "ai_calls",
+                         "where": lambda t: t.c.at < old},
+        "notifications_30d": {"label": "Emails (sent or previewed) older than 30 days", "table": "notifications",
+                              "where": lambda t: t.c.created_at < old},
+    }
+
+
+def presets() -> list[dict]:
+    return [{"key": k, "label": v["label"], "table": v["table"]} for k, v in _presets().items()]
+
+
+def _chunks(xs: list) -> list[list]:
+    return [xs[i:i + CHUNK] for i in range(0, len(xs), CHUNK)]
+
+
+def _selected_keys(s, t: Table, sel: dict) -> list:
+    """The primary keys a bulk action covers: ticked keys, all rows matching the filter, or a preset."""
+    pk = _pk(t)
+    if sel.get("preset"):
+        p = _presets().get(sel["preset"])
+        if p is None or p["table"] != t.name:
+            raise DbAdminError("Unknown clean-up")
+        stmt = select(pk).where(p["where"](t))
+    elif sel.get("all"):
+        stmt = select(_query(t, (sel.get("q") or "").strip(), sel.get("filters") or {}).subquery().c[pk.name])
+    else:
+        keys = [_convert(t, pk, k) for k in (sel.get("keys") or [])]
+        if not keys:
+            raise DbAdminError("Tick at least one row")
+        found = []
+        for ch in _chunks(list(dict.fromkeys(keys))):
+            found += list(s.scalars(select(pk).where(pk.in_(ch))))
+        if len(found) > MAX_BULK:
+            raise DbAdminError(f"At most {MAX_BULK} rows at once")
+        return found
+    keys = list(s.scalars(stmt.limit(MAX_BULK + 1)))
+    if len(keys) > MAX_BULK:
+        raise DbAdminError(f"This matches more than {MAX_BULK} rows – narrow the filter and delete in parts")
+    return keys
+
+
+def _plan(s, t: Table, keys: list, seen: set | None = None) -> list[tuple[Table, list]]:
+    """Every row that points (by foreign key) at the selected rows, at any depth – deepest first."""
+    seen = seen or {t.name}
+    out: list[tuple[Table, list]] = []
+    if not keys:
+        return out
+    pk = _pk(t)
+    for other in Base.metadata.sorted_tables:
+        for c in other.columns:
+            for fk in c.foreign_keys:
+                if fk.column.table is not t or other.name in seen:
+                    continue
+                ref = []
+                for ch in _chunks(keys):
+                    ref += list(s.scalars(select(fk.column).where(pk.in_(ch))))
+                okey = _pk(other)
+                child = []
+                for ch in _chunks(ref):
+                    child += list(s.scalars(select(okey).where(c.in_(ch))))
+                child = list(dict.fromkeys(child))
+                if child:
+                    out = _plan(s, other, child, seen | {other.name}) + out + [(other, child)]
+    return out
+
+
+def bulk_preview(name: str, sel: dict) -> dict:
+    t = _table(name)
+    _check_writable(t)
+    with session_scope() as s:
+        keys = _selected_keys(s, t, sel)
+        plan = _plan(s, t, keys)
+    linked = {}
+    for other, ks in plan:
+        linked[other.name] = linked.get(other.name, 0) + len(ks)
+    blocked = [n for n in linked if n in READ_ONLY_TABLES]
+    return {"table": t.name, "rows": len(keys), "linked": [{"table": k, "rows": v} for k, v in linked.items()],
+            "blocked_by": blocked, "max": MAX_BULK, "sample": [str(k) for k in keys[:10]]}
+
+
+def bulk_export_csv(name: str, sel: dict) -> str:
+    """The rows about to be deleted, as CSV – the console downloads it before deleting."""
+    t = _table(name)
+    pk = _pk(t)
+    cols = [c for c in t.columns if not _hidden(t, c)]
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow([c.name for c in cols])
+    with session_scope() as s:
+        keys = _selected_keys(s, t, sel)
+        for ch in _chunks(keys):
+            for r in s.execute(select(t).where(pk.in_(ch))):
+                vals = [_show(c, r._mapping[c.name], True) for c in cols]
+                w.writerow([json.dumps(v) if isinstance(v, (dict, list)) else ("" if v is None else v) for v in vals])
+    return buf.getvalue()
+
+
+def bulk_delete(name: str, sel: dict, actor: str, reason: str, confirm: str, linked: bool = True) -> dict:
+    """Delete many rows in one transaction (all or nothing). Linked rows in other tables go too unless linked=False,
+    in which case the delete stops when any exist. Needs a reason and the table name typed as confirmation."""
+    t = _table(name)
+    _check_writable(t)
+    why = _clean_reason(reason)
+    if (confirm or "").strip() != t.name:
+        raise DbAdminError(f"Type the table name ({t.name}) to confirm")
+    pk = _pk(t)
+    with session_scope() as s:
+        keys = _selected_keys(s, t, sel)
+        if not keys:
+            raise DbAdminError("Nothing matches – nothing deleted")
+        plan = _plan(s, t, keys)
+        if plan and not linked:
+            raise DbAdminError("Other rows point at these rows: " +
+                               ", ".join(f"{o.name} ({len(k)})" for o, k in plan) + " – tick 'also delete linked rows'")
+        for other, _ks in plan:
+            if other.name in READ_ONLY_TABLES:
+                raise DbAdminError(f"Linked rows in {other.name} cannot be deleted here")
+        counts: dict[str, int] = {}
+        for other, ks in plan:  # deepest first
+            opk = _pk(other)
+            for ch in _chunks(ks):
+                s.execute(other.delete().where(opk.in_(ch)))
+            counts[other.name] = counts.get(other.name, 0) + len(ks)
+        for ch in _chunks(keys):
+            s.execute(t.delete().where(pk.in_(ch)))
+        audit(s, actor, "db.bulk_delete", t.name, f"{len(keys)} rows", reason=why, preset=sel.get("preset") or "",
+              keys=[str(k) for k in keys[:MAX_BULK]], linked=counts)
+    return {"deleted": len(keys), "linked": counts}

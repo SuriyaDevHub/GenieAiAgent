@@ -31,8 +31,11 @@ export function downloadIncidentLog(id: number): Promise<void> {
 }
 
 /** Save a file the API returns as an attachment, under the name the server gives. */
-export async function downloadFile(path: string, fallback: string): Promise<void> {
-  const res = await fetch(`/api/v1${path}`, { headers: { "X-Requested-With": "genie", "X-Genie-TZ": activeZone() }, credentials: "same-origin" });
+export async function downloadFile(path: string, fallback: string, body?: unknown): Promise<void> {
+  const headers: Record<string, string> = { "X-Requested-With": "genie", "X-Genie-TZ": activeZone() };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const res = await fetch(`/api/v1${path}`, { method: body === undefined ? "GET" : "POST", headers, credentials: "same-origin",
+    body: body === undefined ? undefined : JSON.stringify(body) });
   if (res.status === 401) window.dispatchEvent(new Event("genie:signed-out"));
   if (!res.ok) {
     let msg = res.statusText;

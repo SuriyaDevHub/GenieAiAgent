@@ -12,8 +12,11 @@ import { Versions } from "./Versions";
 
 interface RuleData {
   description: string; category: Category; title: string; message: string; user_steps: string[]; rerun_safe: boolean;
-  dependency: string; on_correlation: string; match: Match; action?: "answer" | "warning";
+  dependency: string; on_correlation: string; match: Match; action?: Action;
+  meaning?: string; l2_notes?: string; access_needed?: string;
 }
+type Action = "answer" | "access" | "ai" | "warning";
+interface Unexplained { type: string; full_type: string; count: number; bots: string[]; last_seen: string; example_incident: number }
 interface RuleRow { id: string; position: number; active: boolean; version: number; updated_by: string; updated_at: string; data: RuleData; builtin?: boolean }
 interface Rules {
   rules: RuleRow[]; systems: { id: string; name: string }[]; categories: Category[]; source: string;
@@ -21,7 +24,18 @@ interface Rules {
 }
 
 const EMPTY: RuleData = { description: "", category: "ENVIRONMENT", title: "", message: "", user_steps: [], rerun_safe: false,
-  dependency: "", on_correlation: "", match: { message_contains: [] }, action: "answer" };
+  dependency: "", on_correlation: "", match: { message_contains: [] }, action: "answer", meaning: "", l2_notes: "", access_needed: "" };
+
+const ACTIONS: { value: Action; label: string; hint: string }[] = [
+  { value: "answer", label: "Tell the user what to do", hint: "Plain steps the user can follow – or, for a fault in the bot, that Genie support is told" },
+  { value: "access", label: "The user needs access – offer “Request access”", hint: "No access to a bot, task, business drive or application. The Genie team gets the request in Jira" },
+  { value: "ai", label: "Let the AI answer, using the meaning above", hint: "It depends on the case. Costs AI tokens; the meaning makes the answer much better" },
+  { value: "warning", label: "Expected by the developers – treat as a warning", hint: "No incident if the run finished; L2 sees it under Code findings" },
+];
+const ACTION_BADGE: Record<Action, { label: string; color: "brand" | "important" | "informative" | "subtle" }> = {
+  answer: { label: "Tells the user", color: "brand" }, access: { label: "Request access", color: "important" },
+  ai: { label: "AI answers with meaning", color: "informative" }, warning: { label: "Warning only", color: "subtle" },
+};
 
 /** The five plain choices for "It is…", plus the developers' "expected – treat as a warning". */
 const KINDS: { value: string; label: string; hint: string }[] = [
@@ -30,7 +44,6 @@ const KINDS: { value: string; label: string; hint: string }[] = [
   { value: "ACCESS", label: "A login or permission problem", hint: "Account locked, no access to a folder or system" },
   { value: "EXTERNAL_DEPENDENCY", label: "Another system is down or slow", hint: "ICON, a web service, the database" },
   { value: "BOT_DEFECT", label: "A fault in the bot", hint: "Needs a fix from the Genie team – the user cannot fix it" },
-  { value: "WARNING", label: "Expected by the developers – treat as a warning", hint: "No incident if the run finished; L2 sees it under Code findings" },
 ];
 const ruleId = (title: string) => title.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 60);
 
@@ -82,11 +95,17 @@ export default function Rules() {
     return next;
   });
   const setMatch = (k: keyof Match, v: unknown) => setEdit((e) => e && { ...e, data: { ...e.data, match: { ...e.data.match, [k]: v } } });
-  const isWarning = edit?.data.action === "warning";
-  const kind = isWarning ? "WARNING" : edit?.data.category ?? "ENVIRONMENT";
+  const action: Action = (edit?.data.action as Action) ?? "answer";
+  const isWarning = action === "warning";
+  const kind = edit?.data.category ?? "ENVIRONMENT";
+  const setAction = (a: Action) => setEdit((e) => e && { ...e, data: { ...e.data, action: a,
+    category: a === "access" ? "ACCESS" : a === "warning" ? "BOT_DEFECT" : a === "ai" && e.data.category === "ACCESS" ? "UNKNOWN" : e.data.category } });
+  const unexplained = useQuery({ queryKey: ["known-unexplained"], queryFn: () => api.get<{ items: Unexplained[] }>("/known-errors/unexplained"), enabled: canEdit });
+  const unused = useQuery({ queryKey: ["known-unused"], queryFn: () => api.get<{ items: { id: string; title: string; action: string }[] }>("/known-errors/unused"), enabled: canEdit });
+  const newFor = (u: Unexplained) => setEdit({ id: ruleId(u.type), active: true, isNew: true,
+    data: { ...EMPTY, description: `Seen ${u.count}× in ${u.bots.join(", ")}`, match: { exception_types: [u.type], message_contains: [] }, action: "ai" } });
   const setKind = (k: string) => setEdit((e) => {
     if (!e) return e;
-    if (k === "WARNING") return { ...e, data: { ...e.data, action: "warning", category: "BOT_DEFECT" } };
     const tpl = q.data?.templates?.[k];
     const untouched = !e.data.message || Object.values(q.data?.templates ?? {}).some((t) => t.message === e.data.message);
     return { ...e, data: { ...e.data, action: "answer", category: k as Category,
@@ -97,26 +116,29 @@ export default function Rules() {
     <>
       <div className="card">
         <div className="card-head">
-          <h2>Known-error rules <Hint text="Checked in this order after outages, known issues and approved answers; the first match wins. A matched rule answers without AI cost. Built-in rules cover the common .NET errors; you can edit or switch any of them off." /></h2>
+          <h2>Known errors <Hint text="One card per error: when the log shows it, what it means, and what happens. Checked in this order after outages, known issues and approved answers; the first match wins. A card that tells the user answers without AI cost. The meaning is also given to the AI." /></h2>
           <div className="row">
-            <Input placeholder="Filter rules" value={filter} onChange={(_, d) => setFilter(d.value)} />
-            {canEdit && <Button appearance="primary" onClick={() => setEdit({ id: "", data: { ...EMPTY, ...(q.data?.templates?.ENVIRONMENT ? { message: q.data.templates.ENVIRONMENT.message, user_steps: q.data.templates.ENVIRONMENT.steps } : {}) }, active: true, isNew: true })}>New rule</Button>}
+            <Input placeholder="Filter cards" value={filter} onChange={(_, d) => setFilter(d.value)} />
+            {canEdit && <Button appearance="primary" onClick={() => setEdit({ id: "", data: { ...EMPTY, ...(q.data?.templates?.ENVIRONMENT ? { message: q.data.templates.ENVIRONMENT.message, user_steps: q.data.templates.ENVIRONMENT.steps } : {}) }, active: true, isNew: true })}>New card</Button>}
           </div>
         </div>
         <p className="muted">Changes apply to the next failed run straight away – no restart. Every save is kept as a version you can go back to.
+          The old exception glossary is part of these cards now (“What it means”).
           {q.data?.source === "yaml" && <b> The database could not be read – showing config/rules.yaml.</b>}</p>
         <ErrorBar error={q.error || toggle.error || move.error} />
         {rows.length === 0 && !q.isLoading && <Empty title="No rules yet">Create one, or open an incident and choose “Make a rule from this”.</Empty>}
         <div className="table-wrap"><table className="t">
-          <thead><tr><th>#</th><th>Rule</th><th>Answers with</th><th>When</th><th>Auto-rerun</th><th>On</th><th /></tr></thead>
+          <thead><tr><th>#</th><th>When the log shows</th><th>What it means</th><th>What happens</th><th>On</th><th /></tr></thead>
           <tbody>{rows.map((r, n) => (
             <tr key={r.id} className={r.active ? "" : "off"}>
               <td className="n">{n + 1}</td>
-              <td><b>{r.data.title || r.id}</b>{r.builtin && <> <Badge appearance="outline" size="small">Built-in</Badge></>}<div className="muted mono">{r.id} · v{r.version} · {r.updated_by}</div></td>
-              <td>{r.data.action === "warning" ? <Badge color="subtle">Treated as a warning</Badge> : <Badge color={CATEGORY[r.data.category]?.color}>{CATEGORY[r.data.category]?.label ?? r.data.category}</Badge>}
-                {r.data.dependency && <div className="muted">outage of {r.data.dependency}</div>}</td>
-              <td className="muted">{summary(r.data.match)}</td>
-              <td>{r.data.action === "warning" ? "–" : r.data.rerun_safe ? "safe" : "no"}</td>
+              <td><b>{r.data.title || r.id}</b>{r.builtin && <> <Badge appearance="outline" size="small">Built-in</Badge></>}
+                <div className="muted small">{summary(r.data.match)}</div></td>
+              <td className="small">{r.data.meaning || <span className="muted">–</span>}</td>
+              <td><Badge color={ACTION_BADGE[(r.data.action as Action) ?? "answer"].color} appearance="tint">{ACTION_BADGE[(r.data.action as Action) ?? "answer"].label}</Badge>
+                {(r.data.action ?? "answer") === "answer" && <div className="muted small">{CATEGORY[r.data.category]?.label ?? r.data.category}</div>}
+                {r.data.action === "access" && <div className="muted small">{r.data.access_needed}</div>}
+                {r.data.dependency && <div className="muted small">outage of {r.data.dependency}</div>}</td>
               <td>{canEdit ? <Switch checked={r.active} onChange={() => toggle.mutate(r)} aria-label={`Rule ${r.id} on`} /> : r.active ? "on" : "off"}</td>
               <td className="actions">
                 {canEdit && !filter && <><Button size="small" appearance="subtle" onClick={() => move.mutate({ id: r.id, dir: -1 })} aria-label="Move up">↑</Button>
@@ -130,29 +152,45 @@ export default function Rules() {
 
       {edit && (
         <div className="card editor" ref={scrollOnce}>
-          <div className="card-head"><h2>{edit.isNew ? "New rule" : `Rule ${edit.id}`}</h2>
+          <div className="card-head"><h2>{edit.isNew ? "New card" : `Card ${edit.id}`}</h2>
             <Button appearance="subtle" onClick={() => setEdit(null)}>Close</Button></div>
-          <h3>1 · When the error looks like…</h3>
+          {canEdit && <AiDraft etype={(edit.data.match.exception_types ?? [])[0] ?? ""}
+            onDraft={(d) => setEdit((e) => e && { ...e, data: { ...e.data, ...d, match: { ...e.data.match, ...(d.match ?? {}) } } })} />}
+          <h3>1 · When the log shows…</h3>
           <div className="grid2">
             <Field label="Error type" hint="Pick a common one or type the exception name from the log">
               <Combobox freeform value={(edit.data.match.exception_types ?? [])[0] ?? ""} disabled={!canEdit}
                 onOptionSelect={(_, d) => setMatch("exception_types", d.optionValue ? [d.optionValue] : [])}
                 onChange={(e) => setMatch("exception_types", e.target.value.trim() ? [e.target.value.trim()] : [])}>
+                {(unexplained.data?.items ?? []).map((x) => <Option key={`seen-${x.type}`} value={x.type} text={x.type}>{x.type} – seen {x.count}× in your logs</Option>)}
                 {(q.data?.common_exceptions ?? []).map((x) => <Option key={x.type} value={x.type} text={x.type}>{x.type} – {x.label}</Option>)}
               </Combobox></Field>
             <Field label="…and the message contains (optional)" hint="Words from the error line, e.g. “being used by another process”">
               <Input value={(edit.data.match.message_contains ?? []).join(" | ")} disabled={!canEdit} placeholder="text | other text"
                 onChange={(_, d) => setMatch("message_contains", d.value.split("|").map((x) => x.trim()).filter(Boolean))} /></Field>
           </div>
-          <h3>2 · It is…</h3>
-          <RadioGroup value={kind} disabled={!canEdit} onChange={(_, d) => setKind(d.value)}>
-            {KINDS.map((k) => <Radio key={k.value} value={k.value} label={<span><b>{k.label}</b> <span className="muted">– {k.hint}</span></span>} />)}
+          <h3>2 · What it means</h3>
+          <Field hint="One line for L2 and the AI, e.g. “The bot could not find the trade in ICON – usually the trade is not booked yet”">
+            <Textarea rows={2} value={edit.data.meaning ?? ""} disabled={!canEdit} onChange={(_, d) => setD("meaning", d.value)} /></Field>
+          <h3>3 · What happens</h3>
+          <RadioGroup value={action} disabled={!canEdit} onChange={(_, d) => setAction(d.value as Action)}>
+            {ACTIONS.map((k) => <Radio key={k.value} value={k.value} label={<span><b>{k.label}</b> <span className="muted">– {k.hint}</span></span>} />)}
           </RadioGroup>
-          {isWarning ? (
+          {action === "answer" && <Field label="Whose problem is it?" style={{ marginTop: 8 }}>
+            <Dropdown value={KINDS.find((k) => k.value === kind)?.label ?? kind} selectedOptions={[kind]} disabled={!canEdit}
+              onOptionSelect={(_, d) => d.optionValue && setKind(d.optionValue)}>
+              {KINDS.map((k) => <Option key={k.value} value={k.value} text={k.label}>{k.label} – {k.hint}</Option>)}
+            </Dropdown></Field>}
+          {action === "access" && <Field label="Which access is needed" required style={{ marginTop: 8 }}
+            hint="Shown to the user and put in the Jira request, e.g. “IM bot – MF Task”, “the Ops business drive”">
+            <Input value={edit.data.access_needed ?? ""} disabled={!canEdit} onChange={(_, d) => setD("access_needed", d.value)} /></Field>}
+          {action === "ai" ? (
+            <p className="muted">The AI writes the user's answer each time, using the meaning above. Users get rules, past tickets and the AI as usual.</p>
+          ) : isWarning ? (
             <p className="muted">When a run that <b>finished</b> logs only this error, Genie Pulse records it as a code warning for L2 and
               does not create an incident or tell the user anything. If the bot stopped, it is still an incident.</p>
           ) : (<>
-            <h3>3 · Tell the user…</h3>
+            <h4>{action === "access" ? "Tell the user (optional – a standard access text is used when empty)" : "Tell the user"}</h4>
             <div className="grid2">
               <Field label="Title"><Input value={edit.data.title} disabled={!canEdit} onChange={(_, d) => setD("title", d.value)} /></Field>
               <span />
@@ -165,12 +203,15 @@ export default function Rules() {
                 refKey={`rule:${edit.id || "new"}`} onResult={(m, st) => { setD("message", m); setD("user_steps", st); }} />}
             </div>
           </>)}
-          {isWarning && <Field label="Name for this rule"><Input value={edit.data.title} disabled={!canEdit} onChange={(_, d) => setD("title", d.value)} /></Field>}
+          {(isWarning || action === "ai") && <Field label="Name for this card"><Input value={edit.data.title} disabled={!canEdit} onChange={(_, d) => setD("title", d.value)} /></Field>}
 
+          <h3>4 · What L2 does (optional, never shown to users)</h3>
+          <Textarea rows={2} value={edit.data.l2_notes ?? ""} disabled={!canEdit} onChange={(_, d) => setD("l2_notes", d.value)}
+            placeholder="e.g. Check the trade in ICON; if it is booked, the bot's search filter is wrong – raise a code finding" style={{ width: "100%" }} />
           <details className="advanced" style={{ marginTop: 12 }}>
             <summary>Advanced (optional)</summary>
             <div className="grid2">
-              <Field label="Rule ID" hint={edit.isNew ? "Made from the title – change it if you like" : "Cannot be changed"}>
+              <Field label="Card ID" hint={edit.isNew ? "Made from the title – change it if you like" : "Cannot be changed"}>
                 <Input value={edit.id} disabled={!edit.isNew || !canEdit} onChange={(_, d) => setEdit({ ...edit, id: d.value.replace(/\s/g, "_").toUpperCase() })} /></Field>
               <Field label="Internal description (L2 only)"><Input value={edit.data.description} disabled={!canEdit} onChange={(_, d) => setD("description", d.value)} /></Field>
             </div>
@@ -191,12 +232,14 @@ export default function Rules() {
           </details>
           <ErrorBar error={save.error} />
           {canEdit && <div className="row" style={{ marginTop: 12 }}>
-            <Switch label={edit.active ? "Rule is on" : "Rule is off"} checked={edit.active} onChange={(_, d) => setEdit({ ...edit, active: d.checked })} />
+            <Switch label={edit.active ? "Card is on" : "Card is off"} checked={edit.active} onChange={(_, d) => setEdit({ ...edit, active: d.checked })} />
             <Button appearance="primary" disabled={!edit.id || save.isPending} onClick={() => save.mutate()}>Save – applies immediately</Button>
           </div>}
           {!edit.isNew && <Versions kind="rules" id={edit.id} canRestore={canEdit} onRestored={() => { setEdit(null); refresh(); }} />}
         </div>
       )}
+      {canEdit && <SeenLists items={unexplained.data?.items ?? []} unused={unused.data?.items ?? []} onCreate={newFor}
+        onOpen={(id) => { const r = q.data?.rules.find((x) => x.id === id); if (r) setEdit({ id: r.id, data: { ...EMPTY, ...r.data }, active: r.active, isNew: false }); }} />}
       <ExportImport />
     </>
   );
@@ -226,6 +269,49 @@ function ExportImport() {
       <ErrorBar error={exp.error || imp.error} />
       {imp.data && <p className="muted">{imp.data.applied ? "Applied: " : "Would change: "}
         {imp.data.changes.length ? imp.data.changes.map((c) => `${c.kind} ${c.id} (${c.change})`).join(", ") : "nothing – already the same"}</p>}
+    </div>
+  );
+}
+
+function SeenLists({ items, unused, onCreate, onOpen }: { items: Unexplained[]; unused: { id: string; title: string }[];
+  onCreate: (u: Unexplained) => void; onOpen: (id: string) => void }) {
+  return (
+    <div className="grid2">
+      <div className="card">
+        <div className="card-head"><h3 style={{ margin: 0 }}>Seen in logs but not explained ({items.length})</h3>
+          <Hint text="Error types from real failures (last 90 days) that no card names – most frequent first. Simulated runs are left out." /></div>
+        {!items.length ? <p className="muted small">Every error seen in the last 90 days has a card.</p> :
+          <table className="t small"><tbody>{items.slice(0, 12).map((u) => (
+            <tr key={u.type}><td className="mono">{u.type}</td><td>{u.count}×</td><td className="muted">{u.bots.join(", ")}</td>
+              <td><Button size="small" onClick={() => onCreate(u)}>Create card</Button></td></tr>))}</tbody></table>}
+      </div>
+      <div className="card">
+        <div className="card-head"><h3 style={{ margin: 0 }}>Not needed in 90 days ({unused.length})</h3>
+          <Hint text="Cards that tell the user or offer access but answered no failure in 90 days. Switch them off if they are no longer useful – built-in .NET cards can stay." /></div>
+        {!unused.length ? <p className="muted small">Every card answered something recently.</p> :
+          <details><summary className="small">Show</summary><ul className="small">{unused.slice(0, 40).map((u) => (
+            <li key={u.id}><button className="linklike" onClick={() => onOpen(u.id)}>{u.title}</button></li>))}</ul></details>}
+      </div>
+    </div>
+  );
+}
+
+/** Draft the card with the AI on click (cost first); nothing is saved until L2 saves. */
+function AiDraft({ etype, onDraft }: { etype: string; onDraft: (d: Partial<RuleData>) => void }) {
+  const [open, setOpen] = useState(false);
+  const est = useQuery({ queryKey: ["card-ai-est", etype], enabled: open && etype.length > 1,
+    queryFn: () => api.post<{ tokens: number; cost_usd: number; ai_enabled: boolean }>("/known-errors/ai-draft/estimate", { exception_type: etype }) });
+  const run = useMutation({ mutationFn: () => api.post<{ data: RuleData }>("/known-errors/ai-draft", { exception_type: etype }), onSuccess: (r) => onDraft(r.data) });
+  if (!etype) return null;
+  if (!open) return <Button size="small" onClick={() => setOpen(true)}>Draft this card with AI…</Button>;
+  const e = est.data;
+  return (
+    <div className="row wrap">
+      {e && <Button size="small" appearance="primary" disabled={!e.ai_enabled || run.isPending} onClick={() => run.mutate()}>
+        {e.ai_enabled ? `Draft with AI · ~${e.tokens} tokens · $${e.cost_usd.toFixed(4)}` : "AI model switched off"}</Button>}
+      <span className="muted small">Uses masked examples of {etype} from your logs. Fills the form – check it, then Save.</span>
+      {run.isSuccess && <Badge appearance="tint" color="warning">AI draft – not verified</Badge>}
+      <ErrorBar error={est.error ?? run.error} />
     </div>
   );
 }

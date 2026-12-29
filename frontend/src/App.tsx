@@ -31,7 +31,6 @@ import UsageCost from "./pages/UsageCost";
 import UserWording from "./pages/UserWording";
 import Rules from "./pages/Rules";
 import AiSuggestions from "./pages/AiSuggestions";
-import Glossary from "./pages/Glossary";
 import MyWork from "./pages/MyWork";
 import { CommandPalette, PaletteEntry } from "./pages/Palette";
 import { HelpPanel } from "./pages/HelpPanel";
@@ -76,8 +75,8 @@ const SECTIONS: Section[] = [
     purpose: "One knowledge article per problem, built from Jira tickets: review it in three buckets, publish it, and the next user gets its answer at once.",
     tabs: [{ path: "/kb/review", label: "Review", min: "admin" }, { path: "/kb/articles", label: "Published", min: "admin" },
            { path: "/kb/sources", label: "Import & settings", min: "admin" }] },
-  { group: "Teach Genie", path: "/runbooks", label: "Runbooks", icon: <DocumentBulletList24Regular />, purpose: "What the service answers without AI: known-error rules, the bot's own exceptions, the systems each task depends on (declare or end an outage here) and the wording users read. Changes apply immediately.",
-    tabs: [{ path: "/intake/rules", label: "Known-error rules", min: "admin" }, { path: "/intake/glossary", label: "Exception glossary", min: "admin" },
+  { group: "Teach Genie", path: "/runbooks", label: "Runbooks", icon: <DocumentBulletList24Regular />, purpose: "Known errors (when the log shows X, what it means and what happens – including Request access), the systems each task depends on (declare or end an outage here) and the wording users read. Changes apply immediately.",
+    tabs: [{ path: "/intake/rules", label: "Known errors", min: "admin" },
            { path: "/incidents/outages", label: "Systems & outages", min: "viewer" }, { path: "/intake/wording", label: "User wording", min: "admin" }] },
   { group: "Teach Genie", path: "/findings", label: "Findings", icon: <Lightbulb24Regular />,
     purpose: "Warnings from runs that still completed: code issues for the Genie developers and input-data problems for users.",
@@ -111,7 +110,7 @@ const MOVED: Record<string, string> = {
   "/dashboard": "/metrics", "/outages": "/incidents/outages", "/review": "/incidents/review", "/notifications": "/incidents/notifications",
   "/intake": "/intake/fetch", "/lab": "/intake/lab", "/bots": "/intake/bots", "/integrations": "/admin/integrations",
   "/pilot": "/admin/pilot", "/users": "/admin/users", "/audit": "/admin/audit", "/kb": "/kb/review", "/kb/overview": "/kb/review", "/kb/ask": "/kb/articles", "/kb/documents": "/kb/review", "/kb/search": "/kb/ask", "/kb/imports": "/kb/sources", "/kb/index": "/kb/sources", "/kb/groups": "/kb/review", "/admin": "/admin/integrations",
-  "/requests": "/work", "/my-work": "/work", "/findings": "/incidents/code-findings", "/insights": "/metrics", "/runbooks": "/intake/rules", "/automation": "/automation/reruns", "/tickets/reruns": "/automation/reruns",
+  "/requests": "/work", "/my-work": "/work", "/findings": "/incidents/code-findings", "/insights": "/metrics", "/runbooks": "/intake/rules", "/intake/glossary": "/intake/rules", "/automation": "/automation/reruns", "/tickets/reruns": "/automation/reruns",
   "/tickets": "/tickets/sla", "/system": "/health", "/deps": "/health/dependencies", "/svc": "/health/service",
 };
 
@@ -296,7 +295,6 @@ function Shell({ role, name, loginMode }: { role: Role; name: string; loginMode:
             <Route path="/kb/sources" element={page("/kb/sources", <KbSources />)} />
           </Route>
           <Route element={<SectionPage section={sec("/runbooks")} />}>
-            <Route path="/intake/glossary" element={page("/intake/glossary", <Glossary />)} />
             <Route path="/intake/rules" element={page("/intake/rules", <Rules />)} />
             <Route path="/incidents/outages" element={page("/incidents/outages", <Outages />)} />
             <Route path="/intake/wording" element={page("/intake/wording", <UserWording />)} />

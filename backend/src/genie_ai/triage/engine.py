@@ -153,6 +153,7 @@ class Decision:
     ticket: dict = field(default_factory=dict)
     # why the earlier steps did not answer (shown as "Answered by … because …")
     trace: list[str] = field(default_factory=list)
+    access: dict = field(default_factory=dict)  # {"needed": "..."} – the user may request access instead of a ticket
     kb_key: str = ""  # Jira key of the past ticket that answered (source "kb") or was given to the AI as context
 
 
@@ -366,10 +367,21 @@ class TriageEngine:
         if rule is None:
             return None
         title, msg = DEFAULT_TEXT[rule.category]
-        return Decision(category=rule.category, source="rule", verified=True, confidence=1.0,
-                        title=rule.title or title, message=rule.message or msg, user_steps=list(rule.user_steps),
-                        rule_id=rule.id, rerun_safe=rule.rerun_safe, technical_summary=rule.description,
-                        notes=[f"rule {rule.id}"])
+        d = Decision(category=rule.category, source="rule", verified=True, confidence=1.0,
+                     title=rule.title or title, message=rule.message or msg, user_steps=list(rule.user_steps),
+                     rule_id=rule.id, rerun_safe=rule.rerun_safe, technical_summary=rule.meaning or rule.description,
+                     notes=[f"rule {rule.id}"])
+        if rule.action == "access":
+            d.access = {"needed": rule.access_needed}
+            d.rerun_safe = False
+            if not rule.title:
+                d.title = "You do not have access to this yet"
+            if not rule.message:
+                d.message = (f"You need access to {rule.access_needed} before this task can run. "
+                             "Use 'Request access' – the Genie team gets the request.")
+            if not rule.user_steps:
+                d.user_steps = ["Click 'Request access'", "Run the task again when you get the 'access granted' email"]
+        return d
 
     # ── 4/5. history, then AI ────────────────────────────────────────────────────────
     def _history_or_ai(self, inp: TriageInput, trace: list[str]) -> Decision:

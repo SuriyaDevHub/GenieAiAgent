@@ -101,6 +101,40 @@ def seed_if_needed(settings: Settings) -> bool:
     return True
 
 
+GLOSSARY_MERGED_KEY = "glossary_merged"
+
+
+def merge_glossary_once() -> int:
+    """Turn each exception-glossary entry into a known-error card ("let the AI answer, with this meaning") once.
+    The glossary entry is switched off afterwards, so the AI never gets the same meaning twice."""
+    from genie_ai.db import GlossaryEntry
+
+    made = 0
+    with session_scope() as s:
+        if s.get(ControlSetting, GLOSSARY_MERGED_KEY) is not None:
+            return 0
+        pos = int(s.scalar(select(func.max(RuleDef.position))) or 0)
+        for g in s.scalars(select(GlossaryEntry).where(GlossaryEntry.active.is_(True)).order_by(GlossaryEntry.name)):
+            rid = "EXPLAIN_" + re.sub(r"[^A-Za-z0-9_.\-]", "_", g.name.rsplit(".", 1)[-1])[:80]
+            if s.get(RuleDef, rid) is not None:
+                continue
+            try:
+                data = clean_rule({"action": "ai", "category": (g.category or "UNKNOWN").upper(), "meaning": g.meaning,
+                                   "description": f"From the exception glossary: {g.name}",
+                                   "l2_notes": f"Usual fix: {g.usual_fix}" if g.usual_fix else "",
+                                   "match": {"exception_types": [g.name]}})
+            except RuleError:
+                continue
+            pos += 10
+            s.add(RuleDef(id=rid, position=pos, data=data, updated_by="system"))
+            s.add(KnowledgeVersion(kind="rule", item_id=rid, version=1, data=data, action="from glossary"))
+            g.active = False
+            made += 1
+        s.add(ControlSetting(key=GLOSSARY_MERGED_KEY, value={"v": True, "cards": made}, updated_by="system"))
+        audit(s, "system", "knowledge.glossary_merged", "knowledge", "glossary", cards=made)
+    return made
+
+
 def load_rows() -> tuple[list[tuple[str, dict]], list[tuple[str, dict]]]:
     """(rules in order, systems) of the active items, as (id, data)."""
     with session_scope() as s:
@@ -232,19 +266,33 @@ def _not_slow(c: dict) -> None:
         raise RuleError("the pattern is too slow on recent logs – make it more specific")
 
 
+ACTIONS = ("answer", "access", "ai", "warning")  # tell the user how to fix it | request access | let the AI answer
+# with this meaning | treat as a warning (the developers expect it). An outage is a system (Systems & outages); a bot
+# defect is an "answer" card in category BOT_DEFECT (Genie support is told).
+
+
 def clean_rule(data: dict) -> dict:
-    action = "warning" if data.get("action") == "warning" else "answer"
-    cat = str(data.get("category", "") or ("BOT_DEFECT" if action == "warning" else "")).upper()
+    action = data.get("action") if data.get("action") in ACTIONS else "answer"
+    default_cat = {"warning": "BOT_DEFECT", "access": "ACCESS", "ai": "UNKNOWN"}.get(action, "")
+    cat = str(data.get("category", "") or default_cat).upper()
+    if action == "access":
+        cat = "ACCESS"
     if cat not in CATEGORIES:
         raise RuleError(f"Category must be one of {', '.join(CATEGORIES)}")
     out = {"description": str(data.get("description", ""))[:300], "category": cat,
            "title": str(data.get("title", ""))[:200], "message": str(data.get("message", ""))[:1500],
            "user_steps": _clean_list(data.get("user_steps"), "Steps")[:5], "rerun_safe": bool(data.get("rerun_safe")),
            "dependency": str(data.get("dependency", ""))[:100], "on_correlation": str(data.get("on_correlation", "")).upper(),
-           "action": action, "match": clean_match(data.get("match") or {})}
+           "action": action, "match": clean_match(data.get("match") or {}),
+           "meaning": str(data.get("meaning", "")).strip()[:500], "l2_notes": str(data.get("l2_notes", "")).strip()[:1000],
+           "access_needed": str(data.get("access_needed", "")).strip()[:200]}
+    if action == "access" and not out["access_needed"]:
+        raise RuleError("Say what access is needed (e.g. 'IM bot – MF Task' or 'Business drive \\\\share\\Ops')")
+    if action == "ai" and not out["meaning"]:
+        raise RuleError("Say what the error means – the AI uses it to answer")
     if action == "warning" and out["match"]["failure_type"] in ("HANG", "CRASH", "KILLED"):
         raise RuleError("A hang, crash or killed run always stopped the bot – it cannot be treated as a warning")
-    _no_personal_data([out["title"], out["message"], *out["user_steps"]])
+    _no_personal_data([out["title"], out["message"], *out["user_steps"], out["meaning"], out["access_needed"]])
     return out
 
 
@@ -402,6 +450,11 @@ def import_all(doc: dict, actor: str, apply: bool = False) -> dict:
         for it in items:
             clean = clean_rule(it["data"]) if kind == "rule" else clean_system(it["data"])
             old = cur.get((kind, it["id"]))
+            if old is not None and kind == "rule":
+                try:
+                    old = clean_rule(old)  # cards saved before new fields existed compare equal to their export
+                except RuleError:
+                    pass
             if old != clean:
                 changes.append({"kind": kind, "id": it["id"], "change": "new" if old is None else "changed"})
                 if apply:

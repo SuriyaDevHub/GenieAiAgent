@@ -182,3 +182,50 @@ def test_api_and_permissions():
         bad = c.put("/api/v1/rules/X1", json={"data": {"category": "NOPE", "match": {"message_contains": ["x"]}}})
         assert bad.status_code == 400 and "Category" in bad.json()["detail"]
         assert c.get("/api/v1/rules/FILE_LOCKED/versions").json()["versions"]
+
+
+ACCESS_LOG = log("[INFO] : Downloading task MF Task;",
+                 "[ERROR] : Genie.Wrapper.TaskAccessException: Task download refused: user is not entitled to 'MF Task';")
+
+
+def test_known_error_cards_access_and_ai_actions_and_glossary_merge(client):
+    from genie_ai import learning
+    from genie_ai.db import ControlSetting, GlossaryEntry
+
+    _knowledge()
+    with pytest.raises(rules_store.RuleError, match="what access"):
+        rules_store.save("rule", "NO_ACCESS_X", {"action": "access", "match": {"exception_types": ["X"]}}, "l2")
+    rules_store.save("rule", "TASK_ACCESS", {"action": "access", "access_needed": "IM bot – the task",
+                                             "meaning": "The wrapper refused the task download: no entitlement",
+                                             "match": {"exception_types": ["TaskAccessException"]}}, "l2")
+    inc = process_run(rid(), {"bot": "RS_ACC", "task": "MF Task", "user_id": "4520011"}, ACCESS_LOG)
+    assert inc.rule_id == "TASK_ACCESS" and inc.category == "ACCESS"
+    with session_scope() as s:
+        doc = s.get(Incident, inc.id).decision
+        assert doc["access"] == {"needed": "IM bot – the task", "can_request": True}
+        assert "Request access" in " ".join(doc["user_steps"])
+        assert s.get(Incident, inc.id).known_issue_id is None
+    # "AI answers with meaning": not an answer, but the meaning reaches the AI like the old glossary
+    rules_store.save("rule", "EXPLAIN_CPTY", {"action": "ai", "meaning": "The desk has no counterparty mapping",
+                                              "match": {"exception_types": ["CounterpartyException"]}}, "l2")
+    k = _knowledge()
+    assert k.match_rule(exception_type="Genie.Bot.CounterpartyException", message="x", text="x", failure_type="", bot="B") is None
+    assert learning.glossary_for("Genie.Bot.CounterpartyException")[0]["meaning"] == "The desk has no counterparty mapping"
+    # glossary entries become cards once
+    with session_scope() as s:
+        s.add(GlossaryEntry(name="Genie.Bot.FeedException", meaning="The price feed file is late", category="DATA"))
+        row = s.get(ControlSetting, rules_store.GLOSSARY_MERGED_KEY)
+        if row:
+            s.delete(row)
+    assert rules_store.merge_glossary_once() >= 1
+    with session_scope() as s:
+        card = s.get(RuleDef, "EXPLAIN_FeedException")
+        assert card.data["action"] == "ai" and card.data["meaning"] == "The price feed file is late"
+        assert s.scalar(select(GlossaryEntry).where(GlossaryEntry.name == "Genie.Bot.FeedException")).active is False
+    assert rules_store.merge_glossary_once() == 0
+    # seen but not explained
+    un = client.get("/api/v1/known-errors/unexplained").json()["items"]
+    assert all(u["type"] != "TaskAccessException" for u in un)
+    assert client.post("/api/v1/known-errors/ai-draft/estimate", json={"exception_type": "CounterpartyException"}).json()["tokens"] > 0
+    for r in ("EXPLAIN_CPTY", "TASK_ACCESS", "EXPLAIN_FeedException"):  # tests share one database
+        rules_store.set_active("rule", r, False, "test")
