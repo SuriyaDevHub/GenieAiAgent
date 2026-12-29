@@ -616,7 +616,7 @@ class Ui:
         self.state: dict[str, str] = {}
         self.idle = tk.Label(self.lines, text="Waiting for a bot to open…", anchor="w", width=48, font=("Segoe UI", 9))
         self.idle.pack(fill="x")
-        self.checking_wins: dict[str, tk.Toplevel] = {}
+        self.answer_wins: dict[str, AnswerWindow] = {}  # ONE window per failed run: checking → answer → following
         self.windows = 0
         self._place()
         self.root.after(200, self._pump)
@@ -683,58 +683,110 @@ class Ui:
             t.after(9000, t.destroy)
         self.calls.put(go)
 
+    def _window(self, run_id: str, task: str) -> AnswerWindow:
+        w = self.answer_wins.get(run_id)
+        if w is None or not w.w.winfo_exists():
+            offset = 30 * (self.windows % 6)  # several failures at once: cascade them, never on top of each other
+            self.windows += 1
+            w = self.answer_wins[run_id] = AnswerWindow(self.root, self.box, run_id, task, offset,
+                                                        lambda: self.answer_wins.pop(run_id, None))
+        return w
+
     def checking(self, run_id: str, task: str, on: bool) -> None:
-        def go():
-            if on and run_id not in self.checking_wins:
-                t = self.checking_wins[run_id] = tk.Toplevel(self.root)
-                t.title(f"GenieGuard – {task}")
-                t.attributes("-topmost", True)
-                tk.Label(t, text="Checking what happened…", font=("Segoe UI", 11, "bold"), padx=20, pady=14).pack()
-                tk.Label(t, text=f"{task} stopped. Genie support is looking at the run – this takes a few seconds.",
-                         padx=20, pady=10, wraplength=360).pack()
-            elif not on and run_id in self.checking_wins:
-                self.checking_wins.pop(run_id).destroy()
-        self.calls.put(go)
+        """The failure's window opens straight away in 'Checking what happened…'; the answer replaces it in place."""
+        if on:
+            self.calls.put(lambda: self._window(run_id, task).show_checking())
+
+    def end_checking(self, run_id: str, task: str, text: str) -> None:
+        """No answer to show (none yet, or shadow mode): the same window says so and offers Close."""
+        self.calls.put(lambda: self._window(run_id, task).show_note(text))
 
     def ask_run_anyway(self, text: str) -> bool:
         return bool(self._call(lambda: messagebox.askyesno("GenieGuard", text, parent=self.root)))
 
     def show_answer(self, run_id: str, task: str, answer: dict | None, following: bool) -> str:
-        """Blocks the task's thread until the user picks: rerun | ticket | add_me | close."""
+        """Blocks the task's thread until the user picks: rerun | ticket | add_me | access | close. Uses the run's one
+        window: after Raise ticket / Request access it stays open and follows the ticket (following=True)."""
         done, pick = threading.Event(), {"v": "close"}
-
-        def open_window():
-            offset = 30 * (self.windows % 6)  # several answers at once: cascade them, never on top of each other
-            self.windows += 1
-            AnswerWindow(self.root, self.box, run_id, task, answer, following, offset,
-                         lambda c: (pick.update(v=c), done.set()))
-        self.calls.put(open_window)
+        self.calls.put(lambda: self._window(run_id, task).ask(answer, following,
+                                                              lambda c: (pick.update(v=c), done.set())))
         done.wait()
         return pick["v"]
 
 
 class AnswerWindow:
-    """UX-2: always on top; re-reads incidents/status/<run_id>.json every 5 s while open (FR-20, FR-21)."""
+    """One window per failed run (UX-2): always on top. Shows 'Checking what happened…' while Genie Pulse diagnoses,
+    then the answer in the same window; after Raise ticket / Request access it stays and follows the ticket.
+    Re-reads incidents/status/<run_id>.json every 5 s while it shows an answer (FR-20, FR-21). The answer text can be
+    selected and copied (Copy text)."""
 
-    def __init__(self, root: tk.Tk, box: Mailbox, run_id: str, task: str, answer: dict | None, following: bool,
-                 offset: int, done):
-        self.box, self.run_id, self.following, self.done = box, run_id, following, done
+    def __init__(self, root: tk.Tk, box: Mailbox, run_id: str, task: str, offset: int, closed):
+        self.box, self.run_id, self.task, self.closed = box, run_id, task, closed
+        self.following, self.done = False, None
         self.w = tk.Toplevel(root)
         self.w.title(f"GenieGuard – {task}")
         self.w.attributes("-topmost", True)
-        self.w.geometry(f"560x460+{120 + offset}+{80 + offset}")
-        self.w.protocol("WM_DELETE_WINDOW", lambda: self.pick("close"))
-        self.body = tk.Frame(self.w, padx=18, pady=14)
-        self.body.pack(fill="both", expand=True)
+        self.w.geometry(f"580x480+{120 + offset}+{80 + offset}")
+        self.w.minsize(420, 300)
+        self.w.protocol("WM_DELETE_WINDOW", self._close_button)
         self.buttons = tk.Frame(self.w, padx=12, pady=10)
         self.buttons.pack(fill="x", side="bottom")
-        self.shown = ""
-        self.fresh: dict | None = None
-        if answer:
-            self.render(answer)
-        self.w.after(500, self.reload)
+        frame = tk.Frame(self.w)
+        frame.pack(fill="both", expand=True)
+        bar = tk.Scrollbar(frame)
+        bar.pack(side="right", fill="y")
+        self.t = tk.Text(frame, wrap="word", padx=18, pady=14, relief="flat", font=("Segoe UI", 10), cursor="arrow",
+                         yscrollcommand=bar.set, highlightthickness=0, spacing3=6)
+        self.t.pack(side="left", fill="both", expand=True)
+        bar.config(command=self.t.yview)
+        for tag, opts in {"title": {"font": ("Segoe UI", 13, "bold")}, "bold": {"font": ("Segoe UI", 10, "bold")},
+                          "muted": {"foreground": "#616161", "font": ("Segoe UI", 9)},
+                          "info": {"foreground": "#005a9e", "font": ("Segoe UI", 10, "bold")}}.items():
+            self.t.tag_configure(tag, **opts)
+        # read-only, but text can still be selected and copied (Ctrl+C, right-click → Copy)
+        self.t.bind("<Key>", lambda e: None if (e.state & 4 and e.keysym.lower() in ("c", "a")) else "break")
+        self.t.bind("<Control-a>", lambda e: (self.t.tag_add("sel", "1.0", "end-1c"), "break")[1])
+        menu = tk.Menu(self.w, tearoff=0)
+        menu.add_command(label="Copy", command=lambda: self.t.event_generate("<<Copy>>"))
+        menu.add_command(label="Copy all", command=self.copy_all)
+        self.t.bind("<Button-3>", lambda e: menu.tk_popup(e.x_root, e.y_root))
+        self.mode, self.shown, self.fresh, self.last = "", "", None, None
+        self.polling = False
         self.w.lift()
         self.w.focus_force()
+
+    # ── states ────────────────────────────────────────────────────────────────────────────────────────────────
+    def show_checking(self) -> None:
+        self.mode = "checking"
+        self._write([("Checking what happened…\n", "title"),
+                     (f"{self.task} stopped. Genie support is looking at the run – this takes a few seconds. "
+                      "The answer appears in this window.\n", "")])
+        self._buttons([])
+        self._dots(0)
+
+    def _dots(self, n: int) -> None:
+        if self.mode == "checking" and self.w.winfo_exists():
+            self.w.title(f"GenieGuard – {self.task} – checking{'.' * (n % 4)}")
+            self.w.after(500, self._dots, n + 1)
+
+    def show_note(self, text: str) -> None:
+        self.mode = "note"
+        self.w.title(f"GenieGuard – {self.task}")
+        self._write([(text + "\n", "")])
+        self._buttons([("Close", "close", False)])
+
+    def ask(self, answer: dict | None, following: bool, done) -> None:
+        """Show the answer (or keep the current one when following) and wait for a button."""
+        self.mode, self.done, self.following = "answer", done, following
+        self.w.title(f"GenieGuard – {self.task}")
+        self.shown = ""
+        if answer or self.fresh or self.last:
+            self.render(answer or self.fresh or self.last)
+        if not self.polling:
+            self.polling = True
+            self.w.after(500, self.reload)
+        self.w.deiconify()
+        self.w.lift()
 
     def reload(self) -> None:
         if not self.w.winfo_exists():
@@ -750,67 +802,97 @@ class AnswerWindow:
         self.w.after(5000, self.reload)
 
     def _apply(self) -> None:
-        if self.fresh and self.w.winfo_exists():
+        if self.fresh and self.mode == "answer" and self.w.winfo_exists():
             self.render(self.fresh)
 
-    def pick(self, choice: str) -> None:
-        self.w.destroy()
-        self.done(choice)
+    # ── buttons ───────────────────────────────────────────────────────────────────────────────────────────────
+    def _close_button(self) -> None:
+        if self.mode == "checking":  # the run is still being diagnosed: hide it, the answer brings it back
+            self.w.iconify()
+            return
+        self.pick("close")
 
-    def text(self, s: str, size: int = 10, bold: bool = False, color: str = "#1b1b1b") -> None:
-        tk.Label(self.body, text=s, wraplength=510, justify="left", anchor="w", fg=color, bg=self.bg,
-                 font=("Segoe UI", size, "bold" if bold else "normal")).pack(anchor="w", pady=(0, 8))
+    def pick(self, choice: str) -> None:
+        cb, self.done = self.done, None
+        if choice in ("ticket", "add_me", "access") and cb is not None:
+            self.following, self.shown = True, ""  # the same window follows the ticket / access request
+            self.render(self.fresh or self.last or {})
+            cb(choice)
+            return
+        self.w.destroy()
+        self.closed()
+        if cb is not None:
+            cb(choice)
+
+    def copy_all(self) -> None:
+        self.w.clipboard_clear()
+        self.w.clipboard_append(self.t.get("1.0", "end-1c").strip())
+        self.copied.config(text="Copied") if getattr(self, "copied", None) else None
+
+    def _buttons(self, items: list[tuple[str, str, bool]]) -> None:
+        for b in self.buttons.winfo_children():
+            b.destroy()
+        if self.mode != "checking":
+            tk.Button(self.buttons, text="Copy text", padx=10, pady=4, command=self.copy_all).pack(side="left")
+            self.copied = tk.Label(self.buttons, text="", fg="#107c10", bg=self.buttons["bg"])
+            self.copied.pack(side="left", padx=6)
+        for label, choice, primary in items:
+            tk.Button(self.buttons, text=label, padx=12, pady=4, command=lambda c=choice: self.pick(c),
+                      bg="#0f6cbd" if primary else None, fg="white" if primary else None).pack(side="right", padx=4)
+
+    def _write(self, parts: list[tuple[str, str]]) -> None:
+        self.t.delete("1.0", "end")
+        for text, tag in parts:
+            self.t.insert("end", text, tag or ())
+        self.t.yview_moveto(0)
 
     def render(self, a: dict) -> None:
-        sig = json.dumps(a, sort_keys=True)
+        sig = json.dumps(a, sort_keys=True) + str(self.following)
         if sig == self.shown:
             return
-        self.shown = sig
-        for w in (*self.body.winfo_children(), *self.buttons.winfo_children()):
-            w.destroy()
+        self.shown, self.last = sig, a
         fix = a.get("state") == "FIX_READY"
-        self.bg = "#e8f5e9" if fix else "#ffffff"
-        for w in (self.w, self.body, self.buttons):
-            w.config(bg=self.bg)
-        self.text("A fix is ready – please run the task again" if fix else a.get("title", ""), 13, True)
+        bg = "#e8f5e9" if fix else "#ffffff"
+        for w in (self.w, self.t, self.buttons):
+            w.config(bg=bg)
+        parts: list[tuple[str, str]] = [
+            (("A fix is ready – please run the task again" if fix else a.get("title", "")) + "\n", "title")]
         if a.get("ai_generated"):
-            self.text("AI suggestion – not verified", 9, color="#616161")
-        self.text(a.get("message", ""))
+            parts.append(("AI suggestion – not verified\n", "muted"))
+        if a.get("message"):
+            parts.append((a["message"] + "\n", ""))
         steps = a.get("user_steps") or []
         if steps:
-            self.text("What to do", bold=True)
-            for i, s in enumerate(steps, 1):
-                self.text(f"{i}. {s}")
+            parts.append(("What to do\n", "bold"))
+            parts += [(f"{i}. {x}\n", "") for i, x in enumerate(steps, 1)]
         if a.get("owner"):
-            self.text(f"Who fixes this: {a['owner']}", color="#616161")
+            parts.append((f"Who fixes this: {a['owner']}\n", "muted"))
         t = a.get("ticket") or {}
         acc = a.get("access") or {}
         if acc.get("message"):  # Request access was clicked (here or in an earlier run of the same task)
-            self.text(acc["message"], bold=True, color="#005a9e")
+            parts.append((acc["message"] + "\n", "info"))
         elif acc and self.following:
-            self.text("Access requested – the Genie team gets the request. You will get an email when it is done.",
-                      color="#616161")
+            parts.append(("Access requested – the Genie team gets the request. You will get an email when it is "
+                          "done.\n", "muted"))
         elif t.get("message") and not acc:
-            self.text(t["message"], bold=True, color="#005a9e")
+            parts.append((t["message"] + "\n", "info"))
         elif self.following:
-            self.text("Ticket requested – the ticket number appears here when Genie support has it.", color="#616161")
-        self.button("Close", "close")
-        if self.following:
-            return
-        if acc:  # missing access: the user asks the Genie team for it – never a support ticket
-            if acc.get("can_request"):
-                self.button("Request access", "access", primary=True)
-            return
-        if t.get("action") == "add_me" and t.get("key"):
-            self.button(f"Add me to {t['key']}", "add_me")
-        elif t.get("recommended") and not t.get("key") and t.get("state") != "already_on":
-            self.button("Raise ticket", "ticket")
-        if (a.get("rerun") or {}).get("allowed") or fix:
-            self.button("Run the task again" if fix else "Rerun", "rerun", primary=True)
-
-    def button(self, label: str, choice: str, primary: bool = False) -> None:
-        tk.Button(self.buttons, text=label, padx=12, pady=4, command=lambda: self.pick(choice),
-                  bg="#0f6cbd" if primary else None, fg="white" if primary else None).pack(side="right", padx=4)
+            parts.append(("Ticket requested – the ticket number appears here when Genie support has it.\n", "muted"))
+        parts.append((f"\nReference: {self.run_id[:8]}\n", "muted"))
+        self._write(parts)
+        items: list[tuple[str, str, bool]] = [("Close", "close", False)]
+        if not self.following:
+            if acc:  # missing access: the user asks the Genie team for it – never a support ticket
+                if acc.get("can_request"):
+                    items.append(("Request access", "access", True))
+            else:
+                if t.get("action") == "add_me" and t.get("key"):
+                    items.append((f"Add me to {t['key']}", "add_me", False))
+                elif t.get("recommended") and not t.get("key") and t.get("state") != "already_on":
+                    items.append(("Raise ticket", "ticket", False))
+                if (a.get("rerun") or {}).get("allowed") or fix:
+                    items.append(("Run the task again" if fix else "Rerun", "rerun", True))
+        self._buttons(items)
 
 
 class Session:
@@ -1009,14 +1091,15 @@ class Session:
             "last_step": last_step(text), "write_step_reached": "Saving to ICON" in text or "Creating ICON record" in text,
             "started_at": iso(r.started), "ended_at": iso(time.time()), "utc_offset": off[:3] + ":" + off[3:]})
         # FR-9: wait for the answer and show it
-        if r.mode == "attended":
-            self.ui.checking(r.id, r.task or "Genie wrapper", True)
+        attended = r.mode == "attended"
+        if attended:
+            self.ui.checking(r.id, title, True)
         answer = w_answer = self.wait_answer(r.id)
-        self.ui.checking(r.id, r.task or "Genie wrapper", False)
         if answer:
             common.note_run({"run_id": r.id, "answer": answer.get("title", "")})
         if answer is None:
-            self.ui.toast("No answer from Genie support yet – your failure is recorded and they can see it.")
+            msg = "No answer from Genie support yet – your failure is recorded and they can see it."
+            self.ui.end_checking(r.id, title, msg) if attended else self.ui.toast(msg)
             return
         if r.mode == "unattended":  # FR-16: no window; a ticket is raised automatically when the answer says so
             t = answer.get("ticket") or {}
@@ -1025,7 +1108,8 @@ class Session:
                                   {"run_id": r.id, "user_id": self.a.user, "comments": "Overnight run", "urgency": "normal"})
             return
         if answer.get("shadow"):
-            self.ui.toast("Genie support has your failure (shadow mode – no answer is shown yet).")
+            msg = "Genie support has your failure (shadow mode – no answer is shown yet)."
+            self.ui.end_checking(r.id, title, msg) if attended else self.ui.toast(msg)
             return
         choice = self.ui.show_answer(r.id, title, w_answer, following=False)
         if choice == "rerun":  # FR-30: the user picks the task again – relaunch the wrapper; the next run is linked

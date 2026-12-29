@@ -44,6 +44,11 @@ GenieBot.bat → wrapper (sign in, task menu, download) → GenieGuard (status s
    list – run another task, or **Close** the bot. A bot can be opened twice to run a different task in each window.
 5. Arm the next problem in Test controls, run the task again, and watch the bot, GenieGuard and the console.
 
+**One window per failure.** When a task fails, GenieGuard opens one window straight away ("Checking what
+happened…"); the answer appears in that same window, and after **Raise ticket** or **Request access** it stays open
+and shows the ticket number when it arrives. The answer text can be selected and copied (**Copy text**, Ctrl+C, or
+right-click → Copy) – e.g. to paste the steps into an email or chat.
+
 **Rerun.** The task is chosen inside the bot, so **Rerun** in GenieGuard's answer window relaunches the Genie Bot
 window with a note ("Run MF Task again: open IM and pick it"). The user's next run of that task, in any window of that
 bot, counts as the rerun.

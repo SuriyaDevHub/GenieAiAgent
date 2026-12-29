@@ -236,6 +236,8 @@ The users are business operations staff, not technical people: every screen must
   3. The numbered steps.
   4. "Who fixes this".
   5. Buttons: Rerun (when allowed), Raise ticket (when offered), Email support, Close.
+
+  **One window per failure:** the same window opens at once as "Checking the problem…" (UX-7), turns into the answer when it arrives, and after Raise ticket or Request access stays open to show the ticket number – never a separate waiting window. The answer text MUST be selectable and copyable (a **Copy text** button plus Ctrl+C), so the user can paste the steps or the reference into an email or chat.
 - **UX-3 Known issue or outage:** when the answer says a ticket already exists or a system is down, show "Known issue GIAT-78 – Genie support is working on it, no need to report it" and no Raise ticket button.
 - **UX-4 Records already created:** when a write step was reached, show a warning before Rerun: "Some records may already be created in ICON – check them before running the task again." No automatic rerun in that case.
 - **UX-5 Raise ticket:** a short form with the answer's summary already filled in (read only), a comment box and Normal / Urgent. After sending: "Ticket requested – you will get an email with the ticket number."
