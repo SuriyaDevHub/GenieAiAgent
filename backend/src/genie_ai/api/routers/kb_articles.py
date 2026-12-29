@@ -321,13 +321,31 @@ class DraftIn(BaseModel):
 def _draft_ids(body: DraftIn) -> list[int]:
     if body.bucket not in articles.BUCKETS:
         raise HTTPException(400, "Unknown bucket")
-    return articles.draft_ids(body.bot, body.bucket)[:200]
+    return articles.draft_ids(body.bot, body.bucket)[:1000]
 
 
 @router.post("/drafts/estimate")
 def drafts_estimate(body: DraftIn) -> dict:
     ids = _draft_ids(body)
-    return {**ai_fix.bulk_estimate(len(ids) or 1, ids), "bucket": body.bucket, "bot": body.bot}
+    est = ai_fix.bulk_estimate(len(ids) or 1, ids)
+    return {**est, **_daily(est), "bucket": body.bucket, "bot": body.bot}
+
+
+def _daily(est: dict) -> dict:
+    """How much of the run fits in today's AI share for L2 advice, and how many days the whole run takes."""
+    import math
+
+    from genie_ai.config import get_settings
+    from genie_ai.l2_suggest import CAP_SHARE, _used_today
+
+    share = int(get_settings().llm_daily_token_cap * CAP_SHARE)
+    used = _used_today()
+    n, tokens = est.get("will_ask") or 0, est.get("tokens") or 0
+    per = tokens / n if n else 0
+    fits = min(n, int(max(0, share - used) // per)) if per else n
+    days = math.ceil(n / max(1, int(share // per))) if per and n else 0
+    return {"daily_share_tokens": share, "used_today": used, "fits_today": fits, "days_needed": days,
+            "per_article_usd": round(est.get("cost_usd", 0) / n, 6) if n else 0}
 
 
 @router.post("/drafts")

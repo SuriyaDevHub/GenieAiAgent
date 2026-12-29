@@ -75,3 +75,19 @@ def test_incident_suggestion_keeps_ranked_causes():
                                           "confidence": 0.8, "evidence": ["IOException in log"]}, {"bad": 1}]})
     out = l2_suggest._suggestion(raw, 10, 10, 0.0)
     assert [c["cause"] for c in out["possible_causes"]] == ["File locked by Excel", "Second"]
+
+
+def test_one_off_estimate_covers_all_with_daily_share(client):
+    from genie_ai.db import BotTask, session_scope
+    from tests.test_kb_articles import _doc, _imp
+
+    with session_scope() as s:
+        s.add(BotTask(bot="OOF", task="Run"))
+        imp = _imp(s, "oof.csv")
+        for n, txt in enumerate(("Printer queue stuck overnight", "Ledger export column order changed",
+                                 "Robot cannot find the approvals tab")):
+            _doc(s, imp, f"OOF-{n}", f"OOF - Run - {txt}", f"{txt} on the OOF run number {n}")
+    articles.regroup("t", index=False)
+    r = client.post("/api/v1/kb/drafts/estimate", json={"bot": "OOF", "bucket": "oneoff"}).json()
+    assert r["will_ask"] == 3 and r["cost_usd"] > 0 and r["per_article_usd"] > 0
+    assert r["daily_share_tokens"] > 0 and r["fits_today"] <= 3 and r["days_needed"] >= 1

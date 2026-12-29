@@ -22,7 +22,8 @@ interface Item {
   ai_draft: boolean; ai_cause?: boolean; root_cause: string; first_solution: string; revalidate_reason: string;
 }
 interface Queue { bots: { bot: string; buckets: Counts; open: number }[]; totals: Counts; items: Item[]; total: number }
-interface Est { will_ask?: number; tokens: number; cost_usd: number; ai_enabled: boolean }
+interface Est { will_ask?: number; tokens: number; cost_usd: number; ai_enabled: boolean; daily_share_tokens?: number;
+  used_today?: number; fits_today?: number; days_needed?: number; per_article_usd?: number }
 
 const BUCKET: Record<Bucket, { label: string; hint: string }> = {
   ready: { label: "Ready to publish", hint: "A cause and a fix from Jira or L2, seen in 2+ tickets or confirmed. Read, edit if needed, then publish – tick several to publish them at once (you can undo)." },
@@ -78,7 +79,7 @@ export default function KbReview() {
             <p className="muted small">{BUCKET[bucket].hint}</p>
             {canAct && bucket === "ready" && publishable.length > 0 && (
               <PublishMany ids={ticked.length ? ticked : publishable.map((x) => x.id)} all={!ticked.length} onDone={() => { setTicked([]); refresh(); }} />)}
-            {canAct && bucket === "fix" && d.items.some((x) => !x.ai_draft) && <DraftBucket bot={bot} onDone={refresh} />}
+            {canAct && bucket !== "ready" && d.items.some((x) => !x.ai_draft) && <DraftBucket bot={bot} bucket={bucket} onDone={refresh} />}
             {!d.items.length && <Empty title="Nothing here">{bucket === "ready" ? "Nothing is ready to publish in this view." : "This bucket is empty."}</Empty>}
             <ul className="kb-items">
               {d.items.map((a) => (
@@ -143,9 +144,9 @@ function PublishMany({ ids, all, onDone }: { ids: number[]; all: boolean; onDone
   );
 }
 
-function DraftBucket({ bot, onDone }: { bot: string; onDone: () => void }) {
-  const body = { bot, bucket: "fix" };
-  const est = useQuery({ queryKey: ["kb-draft-est", bot], queryFn: () => api.post<Est>("/kb/drafts/estimate", body) });
+function DraftBucket({ bot, bucket, onDone }: { bot: string; bucket: Bucket; onDone: () => void }) {
+  const body = { bot, bucket };
+  const est = useQuery({ queryKey: ["kb-draft-est", bot, bucket], queryFn: () => api.post<Est>("/kb/drafts/estimate", body) });
   const [cap, setCap] = useState("");
   const [jobId, setJobId] = useState<number | null>(null);
   const job = useJob(jobId);
@@ -159,7 +160,12 @@ function DraftBucket({ bot, onDone }: { bot: string; onDone: () => void }) {
     <div className="approve-box">
       <Button appearance="primary" disabled={!e.ai_enabled || running || run.isPending || !(Number(cap) > 0)} onClick={() => run.mutate()}>
         {e.ai_enabled ? `Suggest cause & fix with AI for ${e.will_ask} · ~${e.tokens.toLocaleString()} tokens · ${usd(e.cost_usd)}` : "AI model switched off"}</Button>
+      {e.ai_enabled === false && <span className="small">Estimate for all {e.will_ask}: ~{e.tokens.toLocaleString()} tokens · {usd(e.cost_usd)}</span>}
       <label className="small">Stop at $<Input size="small" value={cap} onChange={(_, d) => setCap(d.value)} style={{ width: 70 }} aria-label="Cost limit in dollars" /></label>
+      {e.days_needed != null && <span className="small">
+        About {usd(e.per_article_usd ?? 0)} per article{bot ? "" : ", all bots"}. {e.fits_today ?? 0} of {e.will_ask} fit in today's AI share for L2 advice
+        ({(e.used_today ?? 0).toLocaleString()} of {(e.daily_share_tokens ?? 0).toLocaleString()} tokens used){(e.days_needed ?? 0) > 1
+          ? ` – the whole run takes about ${e.days_needed} days: it stops at the share and the next click continues.` : "."}</span>}
       <span className="muted small">The AI reads each article's tickets and suggests up to 3 likely root causes (with evidence and how to confirm) and a workaround and fix, labelled “AI suggestion – not from Jira”. Use it as a draft on the card, then publish.</span>
       <JobStatus job={job.data} />
       {job.data?.status === "succeeded" && job.data.result && (() => {
