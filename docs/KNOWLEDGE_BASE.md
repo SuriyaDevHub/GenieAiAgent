@@ -123,8 +123,30 @@ Pick a bot (or all bots), then a bucket:
 others (cause confirmed, workaround for the user, fix from Jira or L2, seen in 2+ tickets, bot known) raise the bar
 shown on each card. *Publish all* only takes cards with the must-haves.
 
-**Fixing the grouping** on an article: **Split ticked tickets** into a new article, **Merge into KB-n**, and per
-ticket **Move to KB-n / a new article**. All are reversible and audited.
+**Fixing the grouping** on an article: **Split ticked tickets** into a new article, and per ticket **Move to KB-n /
+a new article**. Merging is below. All are reversible and audited.
+
+### Merging related articles
+
+- **Possible duplicates banner** above the buckets: "N possible duplicates – Review them" lists pairs of articles of
+  the **same bot** whose tickets mean nearly the same (similar ≥ **0.78**, *Suggest merging from* on Import &
+  settings), most likely first, with why: *similar problem 0.84*, *same error*, *same task*, *same cause*, or a red
+  *confirmed causes differ*. Free – it reuses the stored embeddings.
+- **Not the same** remembers the answer for the tickets of both articles: the pair is never suggested or grouped
+  together again.
+- **Ask AI: same problem?** (optional, on click, cost on the button, about $0.001) answers same / different / not
+  sure with a reason. Masked text, advice only.
+- **Compare & merge** opens a preview before anything changes: which article is kept (default: the published one,
+  then the one with more tickets), which title and problem, and – if two confirmed causes disagree – which cause
+  (L2 must choose; the others stay as "other causes"). It lists every fix and workaround after the merge, each
+  still linked to its Jira ticket, with duplicates dropped, the ticket count and the status after.
+- **Several at once:** on an article, tick related articles (or type any KB-n) and **Compare & merge 3**. Up to 6
+  articles in one merge.
+- **A published article stays published**; its history says what was merged in. The merged articles are retired
+  and point to it.
+- **Undo merge** (in the dialog and under **Merges** on the article) puts the articles, their tickets and the kept
+  article back as they were – as long as the kept article was not edited since; otherwise use History → Restore.
+- Articles of different bots are never merged, merges are never automatic, and a regroup never undoes a merge.
 
 **AI fix suggestions** read each article's tickets – the *Resolution description* when there is one, the comments,
 and what was tried – and draft a separate workaround and fix, naming the tickets they used, labelled "AI suggestion –

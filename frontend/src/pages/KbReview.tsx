@@ -10,6 +10,7 @@ import { useCan } from "../api/auth";
 import { useJob } from "../api/useJob";
 import { Empty, ErrorBar, JobStatus, Masked } from "./common";
 import { ArticleView, KbFigures, STATUS } from "./Knowledge";
+import { DuplicatesBanner } from "./KbMerge";
 
 type Bucket = "ready" | "fix" | "oneoff";
 type Counts = Record<Bucket, number>;
@@ -66,6 +67,7 @@ export default function KbReview() {
         <Input size="small" placeholder="Find: title, KB-12 or a Jira key" value={q} onChange={(_, v) => setQ(v.value)} style={{ minWidth: 220 }} />
       </div>
       <ErrorBar error={queue.error} />
+      <DuplicatesBanner bot={bot} onOpen={(id) => set({ a: String(id) })} />
       {d && !d.bots.length && !q && <Empty title="Nothing to review">Import Jira tickets under Import &amp; settings. Articles appear after the grouping run; published ones are under Published.</Empty>}
       {d && (d.bots.length > 0 || q) && (
         <div className="board-grid two">

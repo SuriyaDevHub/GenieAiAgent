@@ -9,6 +9,7 @@ import { useCan } from "../api/auth";
 import { useJob } from "../api/useJob";
 import { BotTaskPicker, Empty, ErrorBar, Hint, JiraLink, JobStatus, Kpi, Masked } from "./common";
 import { UserTextEditor } from "./PlainText";
+import { RelatedMerge } from "./KbMerge";
 import KbImports from "./KbImports";
 import KbIndex from "./KbIndex";
 
@@ -52,7 +53,7 @@ interface Overview {
   queue: { ready: number; fix: number; oneoff: number };
 }
 interface Metrics { labelled: number; by_l2: number; same: number; different: number; precision: number | null; recall: number | null; note: string }
-interface Settings { group: number; strong: number; related: number; auto_publish: boolean; sync_every_hours: number }
+interface Settings { group: number; strong: number; related: number; duplicate: number; auto_publish: boolean; sync_every_hours: number }
 interface Pair { a: string; b: string; score: number; how: string; together: boolean; a_summary: string; b_summary: string;
   a_problem: string; b_problem: string; a_cause: string; b_cause: string }
 interface Estimate { tickets: number; waiting: number; max_per_click: number; est_tokens_in: number; est_tokens_out_max: number;
@@ -224,12 +225,12 @@ export function ArticleView({ id, onGone, onOpen }: { id: number; onGone: () => 
   const [title, setTitle] = useState(""); const [problem, setProblem] = useState(""); const [rc, setRc] = useState("");
   const [rcs, setRcs] = useState("unknown"); const [sols, setSols] = useState<Sol[]>([]);
   const [um, setUm] = useState(""); const [us, setUs] = useState<string[]>([]);
-  const [picked, setPicked] = useState<string[]>([]); const [into, setInto] = useState(""); const [reason, setReason] = useState("");
+  const [picked, setPicked] = useState<string[]>([]); const [reason, setReason] = useState("");
   useEffect(() => {
     if (!a) return;
     setTitle(a.title); setProblem(a.problem); setRc(a.root_cause); setRcs(a.rca_status);
     setSols(a.solutions.length ? a.solutions : [{ kind: "fix", text: "", source: "L2" }]);
-    setUm(a.user_text?.message ?? ""); setUs(a.user_text?.steps ?? []); setPicked([]); setInto(""); setReason("");
+    setUm(a.user_text?.message ?? ""); setUs(a.user_text?.steps ?? []); setPicked([]); setReason("");
   }, [a?.id, a?.version]); // eslint-disable-line react-hooks/exhaustive-deps
   const refresh = () => ["kb-article", "kb-articles", "kb-overview", "kb-pairs"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
   const body = () => ({ title, problem, root_cause: rc, rca_status: rcs, solutions: sols.filter((x) => x.text.trim()), user_message: um, user_steps: us });
@@ -237,11 +238,9 @@ export function ArticleView({ id, onGone, onOpen }: { id: number; onGone: () => 
   const setStatus = useMutation({ mutationFn: (status: string) => api.post(`/kb/articles/${id}/status`, { status, reason }), onSuccess: refresh });
   const groupingOk = useMutation({ mutationFn: () => api.post(`/kb/articles/${id}/grouping-ok`), onSuccess: refresh });
   const split = useMutation({ mutationFn: () => api.post<{ new: number }>(`/kb/articles/${id}/split`, { keys: picked }), onSuccess: refresh });
-  const merge = useMutation({ mutationFn: () => api.post(`/kb/articles/${id}/merge`, { into: Number(into.replace(/\D/g, "")) }),
-    onSuccess: () => { refresh(); onOpen(Number(into.replace(/\D/g, ""))); } });
   const restore = useMutation({ mutationFn: (version: number) => api.post(`/kb/articles/${id}/restore`, { version }), onSuccess: refresh });
-  const busy = [save, setStatus, groupingOk, split, merge, restore].some((m) => m.isPending);
-  const err = save.error ?? setStatus.error ?? groupingOk.error ?? split.error ?? merge.error ?? restore.error ?? q.error;
+  const busy = [save, setStatus, groupingOk, split, restore].some((m) => m.isPending);
+  const err = save.error ?? setStatus.error ?? groupingOk.error ?? split.error ?? restore.error ?? q.error;
   useEffect(() => { if (q.error && (q.error as { status?: number }).status === 400) onGone(); }, [q.error]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!a) return <div className="card"><ErrorBar error={q.error} />{!q.error && <p className="muted">Loading…</p>}</div>;
   const setSol = (n: number, p: Partial<Sol>) => setSols(sols.map((x, i) => (i === n ? { ...x, ...p } : x)));
@@ -361,16 +360,9 @@ export function ArticleView({ id, onGone, onOpen }: { id: number; onGone: () => 
           <div className="card-head"><h2>Other causes mentioned</h2></div>
           <ul className="small">{a.other_causes.map((c, i) => <li key={i}><JiraLink k={c.jira_key} /> ({c.status}): <Masked text={c.text.slice(0, 200)} /></li>)}</ul>
         </div>}
-        {a.related.length > 0 && <div className="card">
-          <div className="card-head"><h2>Related, not merged</h2></div>
-          <ul className="small">{a.related.map((r) => <li key={r.id}><a href="#" onClick={(e) => { e.preventDefault(); onOpen(r.id); }}>{r.key}</a> · {r.score.toFixed(2)} · <Masked text={r.title.slice(0, 80)} /></li>)}</ul>
-        </div>}
+        <RelatedMerge id={id} related={a.related} onOpen={onOpen} />
         {canAct && <div className="card">
           <div className="card-head"><h2>More actions</h2></div>
-          <div className="row">
-            <Input placeholder="KB-12" value={into} onChange={(_, d) => setInto(d.value)} style={{ width: 110 }} />
-            <Button disabled={busy || !/\d/.test(into)} onClick={() => merge.mutate()}>Merge into</Button>
-          </div>
           <Field label="Reason (optional)"><Input value={reason} onChange={(_, d) => setReason(d.value)} /></Field>
           <div className="row wrap">
             {["draft", "review"].includes(a.status) && <Button size="small" disabled={busy} title="L2 can still find it; it never answers users" onClick={() => setStatus.mutate("reference")}>Keep for reference</Button>}
@@ -643,13 +635,13 @@ function GroupingSettings() {
   useEffect(() => { if (q.data) setV(q.data); }, [q.data]);
   const save = useMutation({ mutationFn: () => api.put<Settings>("/kb/articles-settings", v), onSuccess: () => qc.invalidateQueries({ queryKey: ["kb-art-settings"] }) });
   if (!v) return null;
-  const num = (k: "group" | "strong" | "related", label: string) => (
+  const num = (k: "group" | "strong" | "related" | "duplicate", label: string) => (
     <Field label={label}><Input type="number" step="0.01" min="0.3" max="1" value={String(v[k])} onChange={(_, d) => setV({ ...v, [k]: Number(d.value) })} style={{ width: 100 }} /></Field>);
   return (
     <div className="card">
       <div className="card-head"><h2>Grouping and schedule</h2></div>
       <div className="row wrap">
-        {num("group", "Group at")}{num("strong", "No check needed from")}{num("related", "Related from")}
+        {num("group", "Group at")}{num("strong", "No check needed from")}{num("related", "Related from")}{num("duplicate", "Suggest merging from")}
         <Field label="Sync Jira every">
           <Dropdown value={v.sync_every_hours ? `${v.sync_every_hours} h` : "Off (manual)"} selectedOptions={[String(v.sync_every_hours)]}
                     onOptionSelect={(_, d) => setV({ ...v, sync_every_hours: Number(d.optionValue) })}>

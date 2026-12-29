@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from genie_ai.api.deps import User, current_user
-from genie_ai.kb import ai_fix, articles, ask, service
+from genie_ai.kb import ai_fix, articles, ask, merging, service
 from genie_ai.l2_suggest import SuggestError
 
 router = APIRouter(prefix="/kb", tags=["knowledge-articles"])
@@ -345,3 +345,59 @@ def keep(doc_id: int, body: KeepIn, user: User = Depends(current_user)) -> dict:
     out = _a(service.set_keep, doc_id, body.keep, user.id)
     articles.regroup(user.id)
     return out
+
+
+# ── merging related articles ─────────────────────────────────────────────────────────
+class MergeManyIn(BaseModel):
+    target: int
+    sources: list[int]
+    title_from: int | None = None
+    problem_from: int | None = None
+    cause_from: int | None = None
+    keep_other_causes: bool = True
+
+
+class ArticlePairIn(BaseModel):
+    a: int
+    b: int
+
+
+@router.get("/duplicates")
+def kb_duplicates(bot: str = "", limit: int = Query(50, ge=1, le=200)) -> dict:
+    return _a(merging.duplicates, bot, limit)
+
+
+@router.post("/duplicates/not-same")
+def kb_not_same(body: ArticlePairIn, user: User = Depends(current_user)) -> dict:
+    return _a(merging.not_same, body.a, body.b, user.id)
+
+
+@router.post("/duplicates/ai-same/estimate")
+def kb_ai_same_estimate(body: ArticlePairIn) -> dict:
+    return _a(merging.ai_estimate, body.a, body.b)
+
+
+@router.post("/duplicates/ai-same")
+def kb_ai_same(body: ArticlePairIn, user: User = Depends(current_user)) -> dict:
+    return _a(merging.ai_same, body.a, body.b, user.id)
+
+
+@router.post("/merge/preview")
+def kb_merge_preview(body: MergeManyIn) -> dict:
+    return _a(merging.preview, body.target, body.sources)
+
+
+@router.post("/merge")
+def kb_merge(body: MergeManyIn, user: User = Depends(current_user)) -> dict:
+    return _a(merging.merge_many, body.target, body.sources, user.id, title_from=body.title_from,
+              problem_from=body.problem_from, cause_from=body.cause_from, keep_other_causes=body.keep_other_causes)
+
+
+@router.get("/articles/{aid}/merges")
+def kb_article_merges(aid: int) -> list[dict]:
+    return _a(merging.merges, aid)
+
+
+@router.post("/merges/{mid}/undo")
+def kb_merge_undo(mid: int, user: User = Depends(current_user)) -> dict:
+    return _a(merging.undo, mid, user.id)

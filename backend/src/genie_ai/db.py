@@ -206,6 +206,22 @@ class KbMember(Base):
     added_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
+class KbMerge(Base):
+    """One L2 merge of related knowledge articles into one, with what is needed to undo it."""
+
+    __tablename__ = "kb_merges"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    target_id: Mapped[int] = mapped_column(Integer, index=True)
+    sources: Mapped[list] = mapped_column(JSON, default=list)  # article ids merged in
+    before: Mapped[dict] = mapped_column(JSON, default=dict)  # target / sources / members / labels as they were
+    version_after: Mapped[int] = mapped_column(Integer, default=0)  # undo only while the target is unchanged since
+    by: Mapped[str] = mapped_column(String(100), default="")
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    undone_by: Mapped[str] = mapped_column(String(100), default="")
+    undone_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+
 class KbPairLabel(Base):
     """L2's answer to "same problem?" for two tickets – a grouping rule (same = keep together, different = never
     together) and the yardstick for how good the automatic grouping is."""

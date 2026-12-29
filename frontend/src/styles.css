@@ -902,3 +902,15 @@ tr.lr-row { cursor: pointer; }
 :root[data-theme="dark"] .rc-heat-bad.rc-h3 { fill: #b0313f; background: #b0313f; } :root[data-theme="dark"] .rc-heat-bad.rc-h4 { fill: #e2626d; background: #e2626d; }
 :root[data-theme="dark"] .rc-heat-bad.rc-h5 { fill: #f6a9b0; background: #f6a9b0; }
 .rm-link { margin-left: 6px; white-space: nowrap; }
+
+/* merging related knowledge articles */
+.dupes { margin-bottom: 12px; border-left: 3px solid var(--brand); }
+.dupe-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; max-height: 60vh; overflow: auto; }
+.dupe-list > li { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.dupe-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+@media (max-width: 760px) { .dupe-pair { grid-template-columns: 1fr; } }
+.dupe-side { background: var(--panel); border: 1px dashed var(--line); border-radius: 6px; padding: 6px 8px; min-width: 0; }
+.merge-dialog { max-width: min(860px, 96vw); }
+.merge-pick { margin: 8px 0; }
+.related-list { list-style: none; padding: 0; } .related-list li { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.mini-input { width: 80px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: inherit; }

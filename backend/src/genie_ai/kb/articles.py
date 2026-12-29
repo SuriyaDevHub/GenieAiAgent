@@ -58,7 +58,8 @@ KEY = "kb_articles"
 PAIRS_KEY = "kb_article_pairs"
 MIGRATED_KEY = "kb_articles_migrated"
 CARD_IMPORT = "Knowledge articles"
-DEFAULTS = {"group": 0.85, "strong": 0.95, "related": 0.70, "auto_publish": True, "sync_every_hours": 0}
+DEFAULTS = {"group": 0.85, "strong": 0.95, "related": 0.70, "duplicate": 0.78, "auto_publish": True,
+            "sync_every_hours": 0}
 STATUSES = ("draft", "review", "published", "revalidate", "reference", "retired", "rejected")
 FIXED = ("published", "revalidate", "reference", "retired", "rejected")  # their tickets stay; their text is L2's
 ANSWERING = ("published", "revalidate")
@@ -85,7 +86,7 @@ def settings() -> dict:
 
 def save_settings(values: dict, actor: str) -> dict:
     new = settings()
-    for k in ("group", "strong", "related"):
+    for k in ("group", "strong", "related", "duplicate"):
         if values.get(k) is not None:
             x = float(values[k])
             if not 0.3 <= x <= 1.0:
@@ -93,6 +94,8 @@ def save_settings(values: dict, actor: str) -> dict:
             new[k] = round(x, 3)
     if not new["related"] < new["group"] <= new["strong"]:
         raise ArticleError("Keep related < group ≤ strong")
+    if not new["related"] <= new["duplicate"] <= new["strong"]:
+        raise ArticleError("Keep related ≤ possible duplicate ≤ strong")
     if values.get("auto_publish") is not None:
         new["auto_publish"] = bool(values["auto_publish"])
     if values.get("sync_every_hours") is not None:
@@ -1162,30 +1165,11 @@ def move(jira_key: str, target: int | None, user: str) -> dict:
 
 
 def merge(source: int, target: int, user: str) -> dict:
-    if source == target:
-        raise ArticleError("Choose another article")
-    with session_scope() as s:
-        a, b = s.get(KbArticle, source), s.get(KbArticle, target)
-        if a is None or b is None:
-            raise ArticleError("Article not found")
-        moving, staying = _members(s, source), _members(s, target)
-        for k in moving:
-            m = s.get(KbMember, k)
-            m.article_id, m.locked, m.how, m.added_by = target, True, f"merged from KB-{source} by L2", user
-        _label_all(s, moving[:1], staying[:1], "same", "merge", user)
-        if a.solutions and b.edited:
-            seen = {_norm(x["text"])[:120] for x in b.solutions or []}
-            b.solutions = (list(b.solutions or []) + [x for x in a.solutions if _norm(x["text"])[:120] not in seen]
-                           )[:MAX_SOLUTIONS]
-        s.flush()
-        _touch(s, target, user, f"KB-{source} merged in by L2")
-        a.status, a.revalidate_reason = "retired", f"merged into KB-{target}"
-        a.edited = True
-        _write_card(s, a, [])
-        audit(s, user, "kb.article.merged", "kb_article", target, merged=source, tickets=len(moving))
-        out = {"id": target, "merged": source, "tickets": len(moving) + len(staying)}
-    schedule_index(user)
-    return out
+    """Merge one article into another (kept for the old "Merge into KB-n" box): see kb/merging.py."""
+    from genie_ai.kb import merging
+
+    out = merging.merge_many(target, [source], user)
+    return {"id": target, "merged": source, "tickets": out["tickets"], "merge_id": out["merge_id"]}
 
 
 def split(aid: int, keys: list[str], user: str) -> dict:

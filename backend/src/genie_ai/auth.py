@@ -63,6 +63,8 @@ POLICY: list[tuple[set[str], re.Pattern[str], str]] = [
     ({"POST"}, re.compile(r"^/kb/articles/\d+/(ai-fix(/estimate)?|ai-fix-proven)$"), "admin"),  # one article, on click
     # Review queue (L2): buckets, publish several / undo, AI drafts (cost shown first, cost limit), value filter
     ({"GET"}, re.compile(r"^/kb/(queue|filtered)$"), "admin"),
+    ({"GET"}, re.compile(r"^/kb/(duplicates|articles/\d+/merges)$"), "admin"),
+    ({"POST"}, re.compile(r"^/kb/(duplicates/(not-same|ai-same(/estimate)?)|merge(/preview)?|merges/\d+/undo)$"), "admin"),
     ({"POST"}, re.compile(r"^/kb/(articles/publish-many|publish-batches/[\w-]+/undo|drafts(/estimate)?|documents/\d+/keep)$"),
      "admin"),
     ({"POST"}, re.compile(r"^/incidents/\d+/l2-suggestion$"), "admin"),
